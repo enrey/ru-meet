@@ -54,7 +54,7 @@ impl Drop for ImportGuard {
 /// natural sentence/topic pause (500ms-2s)
 
 /// Maximum file size: 20GB (prevents OOM and excessive processing time)
-const MAX_FILE_SIZE_BYTES: u64 = 20 * 1024 * 1024 * 1024; // 20GB
+pub(crate) const MAX_FILE_SIZE_BYTES: u64 = 20 * 1024 * 1024 * 1024; // 20GB
 
 /// Information about a selected audio file
 #[derive(Debug, Clone, Serialize, Deserialize)]

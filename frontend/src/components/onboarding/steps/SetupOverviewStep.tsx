@@ -74,7 +74,7 @@ export function SetupOverviewStep({ isMac }: { isMac: boolean }) {
               ))}
             </select>
           </label>}
-          <label className="flex cursor-pointer items-start gap-3 text-sm"><input type="checkbox" checked={downloadTts} onChange={(event) => setDownloadTts(event.target.checked)} /><span>{t('Speech model for reading summaries aloud')}<span className="block text-slate-500">{t('Optional; Qwen3-TTS 1.7B · ~1.5 GB')}</span></span></label>
+          <label className="flex cursor-pointer items-start gap-3 text-sm"><input type="checkbox" checked={downloadTts} onChange={(event) => setDownloadTts(event.target.checked)} /><span>{t('Speech model for reading summaries aloud')}<span className="block text-slate-500">{t('Optional; Qwen3-TTS 1.7B RU-Stress · ~1.5 GB')}</span></span></label>
           <label className="flex cursor-not-allowed items-start gap-3 text-sm"><input type="checkbox" checked disabled /><span>{t('Speech detection model')}<span className="block text-slate-500">Silero VAD v5.1.2{vadBundled === null ? '' : vadBundled ? ` · ${t('Built into the installer')}` : ` · ~2.3 MB · ${t('Required for recording')}`}</span></span></label>
         </fieldset>
         <div className="flex gap-3"><Button variant="outline" onClick={goPrevious}>{t('Back')}</Button><Button onClick={goNext} className="h-11 flex-1 bg-indigo-600 text-white hover:bg-indigo-700">{t('Continue')}</Button></div>

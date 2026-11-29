@@ -90,8 +90,7 @@ enum MeetingFolderResolution {
 ///
 /// Expected format: { "markdown": "...", "summary_json": [...BlockNote blocks...] }
 #[tauri::command]
-pub async fn api_save_meeting_summary<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn api_save_meeting_summary(
     state: tauri::State<'_, AppState>,
     meeting_id: String,
     summary: serde_json::Value,
@@ -133,8 +132,6 @@ pub async fn api_save_meeting_summary<R: Runtime>(
                     ));
                 }
             }
-            // An edited summary is read again; unchanged sentences come from the cache.
-            crate::audio::tts::prepare_if_automatic(&app, &meeting_id);
             Ok(serde_json::json!({
                 "message": "Meeting summary saved successfully"
             }))

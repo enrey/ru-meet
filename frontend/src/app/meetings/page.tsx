@@ -670,7 +670,7 @@ export default function MeetingsLibraryPage() {
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('Meetings')}</h1>
         <span className="rounded-full bg-slate-200/70 px-2.5 py-0.5 text-sm font-semibold tabular-nums text-slate-600">{meetings.length}</span>
         <div className="ml-auto flex items-center gap-2">
-          {betaFeatures.importAndRetranscribe && (
+          {betaFeatures.importAudio && (
             <button
               type="button"
               onClick={() => openImportDialog()}

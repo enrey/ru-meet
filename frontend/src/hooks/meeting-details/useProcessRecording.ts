@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { translate } from '@/lib/i18n';
 
 /** A step of the background processing (`crate::processing`). */
-export type ProcessingStep = 'speakers' | 'summary' | 'speech';
+export type ProcessingStep = 'speakers' | 'summary';
 
 type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
 const RUNNING: SummaryStatus[] = ['processing', 'summarizing', 'regenerating'];
@@ -25,7 +25,7 @@ interface MeetingEvent {
 }
 
 /**
- * "Process recording": the backend runs speakers, summary and reading aloud
+ * "Process recording": the backend identifies speakers and generates a summary
  * for whatever is missing, whether or not this page stays open. This hook
  * starts it and reports what is running for this meeting - the processing
  * itself, or one of its jobs started some other way.
@@ -33,16 +33,14 @@ interface MeetingEvent {
 export function useProcessRecording({ meetingId, isDiarizing, summaryStatus }: Options) {
   /** The processing's current step, while it runs. */
   const [step, setStep] = useState<ProcessingStep | null>(null);
-  const [speechRunning, setSpeechRunning] = useState(false);
 
   useEffect(() => {
     let disposed = false;
-    void invoke<Array<{ id: string; processing?: ProcessingStep | null; stages?: { speech?: { state: string } } }>>('api_get_meetings')
+    void invoke<Array<{ id: string; processing?: ProcessingStep | null }>>('api_get_meetings')
       .then((meetings) => {
         const meeting = meetings.find((item) => item.id === meetingId);
         if (disposed || !meeting) return;
         setStep(meeting.processing ?? null);
-        if (meeting.stages?.speech?.state === 'running') setSpeechRunning(true);
       })
       .catch(() => {});
     const mine = (payload: MeetingEvent | undefined) => payload?.meetingId === meetingId;
@@ -53,13 +51,6 @@ export function useProcessRecording({ meetingId, isDiarizing, summaryStatus }: O
       listen<MeetingEvent>('meeting-processed', ({ payload }) => {
         if (mine(payload)) setStep(null);
       }),
-      listen<MeetingEvent>('summary-audio-progress', ({ payload }) => {
-        if (mine(payload)) setSpeechRunning(true);
-      }),
-      ...['summary-audio-ready', 'summary-audio-failed', 'summary-audio-cancelled'].map((name) =>
-        listen<MeetingEvent>(name, ({ payload }) => {
-          if (mine(payload)) setSpeechRunning(false);
-        })),
     ];
     return () => {
       disposed = true;
@@ -68,7 +59,7 @@ export function useProcessRecording({ meetingId, isDiarizing, summaryStatus }: O
   }, [meetingId]);
 
   /** Something is running for this meeting, so the button must not start it again. */
-  const busy = step !== null || isDiarizing || RUNNING.includes(summaryStatus) || speechRunning;
+  const busy = step !== null || isDiarizing || RUNNING.includes(summaryStatus);
 
   const process = useCallback(async () => {
     if (busy) return;
@@ -79,5 +70,5 @@ export function useProcessRecording({ meetingId, isDiarizing, summaryStatus }: O
     }
   }, [busy, meetingId]);
 
-  return { step, busy, speechRunning, process };
+  return { step, busy, process };
 }

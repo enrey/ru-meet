@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Button } from '@/components/ui/button';
 import { useOllamaDownload } from '@/contexts/OllamaDownloadContext';
 import { BuiltInModelManager } from '@/components/BuiltInModelManager';
+import type { OpenAICompatibleConnection } from '@/components/OpenAICompatibleSettings';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -108,6 +109,8 @@ interface ModelSettingsModalProps {
   onSave: (config: ModelConfig) => void;
   skipInitialFetch?: boolean; // Optional: skip fetching config from backend if parent manages it
   layout?: 'inline' | 'dialog';
+  customServer?: OpenAICompatibleConnection | null;
+  showTitle?: boolean;
 }
 
 export function ModelSettingsModal({
@@ -116,6 +119,8 @@ export function ModelSettingsModal({
   onSave,
   skipInitialFetch = false,
   layout = 'inline',
+  customServer,
+  showTitle = true,
 }: ModelSettingsModalProps) {
   // Use ConfigContext if available, fallback to props for backward compatibility
   const configContext = useConfig();
@@ -245,10 +250,16 @@ export function ModelSettingsModal({
     ollamaEndpoint.trim() !== lastFetchedEndpoint.trim();
 
   // Custom OpenAI validation
-  const isCustomOpenAIInvalid = modelConfig.provider === 'custom-openai' && (
-    !customOpenAIEndpoint.trim() ||
-    !customOpenAIModel.trim()
-  );
+  const externalConnection = customServer === undefined ? {
+    endpoint: customOpenAIEndpoint.trim(),
+    model: customOpenAIModel.trim(),
+    apiKey: customOpenAIApiKey.trim() || null,
+    maxTokens: customMaxTokens ? parseInt(customMaxTokens, 10) : null,
+    temperature: customTemperature ? parseFloat(customTemperature) : null,
+    topP: customTopP ? parseFloat(customTopP) : null,
+  } : customServer;
+  const isCustomOpenAIInvalid = modelConfig.provider === 'custom-openai'
+    && (!externalConnection?.endpoint || !externalConnection.model);
 
   const isDoneDisabled =
     (requiresApiKey && (!apiKey || (typeof apiKey === 'string' && !apiKey.trim()))) ||
@@ -600,17 +611,12 @@ export function ModelSettingsModal({
   }, [models, openRouterModels, builtinAiModels, openaiModels, claudeModels, groqModels, modelConfig.provider]);
 
   const handleSave = async () => {
+    if (isCustomOpenAIInvalid) return;
+    const selectedExternal = modelConfig.provider === 'custom-openai' ? externalConnection : null;
     // For custom-openai provider, save the custom config first
-    if (modelConfig.provider === 'custom-openai') {
+    if (selectedExternal && customServer === undefined) {
       try {
-        await invoke('api_save_custom_openai_config', {
-          endpoint: customOpenAIEndpoint.trim(),
-          apiKey: customOpenAIApiKey.trim() || null,
-          model: customOpenAIModel.trim(),
-          maxTokens: customMaxTokens ? parseInt(customMaxTokens, 10) : null,
-          temperature: customTemperature ? parseFloat(customTemperature) : null,
-          topP: customTopP ? parseFloat(customTopP) : null,
-        });
+        await invoke('api_save_custom_openai_config', { ...selectedExternal });
         console.log('Custom OpenAI config saved successfully');
       } catch (err) {
         console.error('Failed to save custom OpenAI config:', err);
@@ -626,17 +632,15 @@ export function ModelSettingsModal({
         ? (ollamaEndpoint.trim() || null)
         : (modelConfig.ollamaEndpoint || null),
       // Include custom OpenAI fields
-      customOpenAIEndpoint: modelConfig.provider === 'custom-openai' ? customOpenAIEndpoint.trim() : null,
-      customOpenAIModel: modelConfig.provider === 'custom-openai' ? customOpenAIModel.trim() : null,
-      customOpenAIApiKey: modelConfig.provider === 'custom-openai' && customOpenAIApiKey.trim() ? customOpenAIApiKey.trim() : null,
-      maxTokens: modelConfig.provider === 'custom-openai' && customMaxTokens ? parseInt(customMaxTokens, 10) : null,
-      temperature: modelConfig.provider === 'custom-openai' && customTemperature ? parseFloat(customTemperature) : null,
-      topP: modelConfig.provider === 'custom-openai' && customTopP ? parseFloat(customTopP) : null,
-      // For custom-openai, use the customOpenAIModel as the model field
-      model: modelConfig.provider === 'custom-openai' ? customOpenAIModel.trim() : modelConfig.model,
+      customOpenAIEndpoint: selectedExternal?.endpoint ?? null,
+      customOpenAIModel: selectedExternal?.model ?? null,
+      customOpenAIApiKey: selectedExternal?.apiKey ?? null,
+      maxTokens: selectedExternal?.maxTokens ?? null,
+      temperature: selectedExternal?.temperature ?? null,
+      topP: selectedExternal?.topP ?? null,
+      model: selectedExternal?.model ?? modelConfig.model,
     };
     setModelConfig(updatedConfig);
-    console.log('ModelSettingsModal - handleSave - Updated ModelConfig:', updatedConfig);
 
     // Persist confirmed model choice to per-provider cache
     if (updatedConfig.model) {
@@ -788,13 +792,15 @@ export function ModelSettingsModal({
 
   return (
     <div>
-      <div className="flex justify-between items-center mb-4">
-        <h3 className="text-lg font-semibold">{t('Model Settings')}</h3>
-      </div>
+      {showTitle && (
+        <div className="flex justify-between items-center mb-4">
+          <h3 className="text-lg font-semibold">{t('Model Settings')}</h3>
+        </div>
+      )}
 
       <div className="space-y-4">
         <div>
-          <Label>{t('Summarization Model')}</Label>
+          <Label>{t(showTitle ? 'Summarization Model' : 'Model provider')}</Label>
           <div className="flex space-x-2 mt-1">
             <Select
               value={modelConfig.provider}
@@ -839,7 +845,7 @@ export function ModelSettingsModal({
                 }
 
                 // Load custom OpenAI config when selected
-                if (provider === 'custom-openai') {
+                if (provider === 'custom-openai' && customServer === undefined) {
                   invoke<any>('api_get_custom_openai_config').then((config) => {
                     if (config) {
                       setCustomOpenAIEndpoint(config.endpoint || '');
@@ -860,12 +866,14 @@ export function ModelSettingsModal({
               </SelectTrigger>
               <SelectContent className="max-h-64 overflow-y-auto">
                 <SelectItem value="builtin-ai">{t('Built-in AI (Offline, No API needed)')}</SelectItem>
-                <SelectItem value="claude">Claude</SelectItem>
-                <SelectItem value="custom-openai">{t('Custom Server (OpenAI)')}</SelectItem>
-                <SelectItem value="groq">Groq</SelectItem>
+                <SelectItem
+                  value="custom-openai"
+                  disabled={customServer === null && modelConfig.provider !== 'custom-openai'}
+                >
+                  {t('External OpenAI-compatible server')}
+                  {customServer ? ` · ${customServer.model}` : customServer === null ? ` (${t('set up below')})` : ''}
+                </SelectItem>
                 <SelectItem value="ollama">Ollama</SelectItem>
-                <SelectItem value="openai">OpenAI</SelectItem>
-                <SelectItem value="openrouter">OpenRouter</SelectItem>
               </SelectContent>
             </Select>
 
@@ -930,7 +938,10 @@ export function ModelSettingsModal({
         </div>
 
         {/* Custom OpenAI Configuration Section */}
-        {modelConfig.provider === 'custom-openai' && (
+        {modelConfig.provider === 'custom-openai' && customServer !== undefined && (
+          <p className="text-sm text-slate-600">{customServer?.model || t('Set up the external server below.')}</p>
+        )}
+        {modelConfig.provider === 'custom-openai' && customServer === undefined && (
           <div className="space-y-4 border-t pt-4">
             <div>
               <Label htmlFor="custom-endpoint">{t('Endpoint URL')} *</Label>

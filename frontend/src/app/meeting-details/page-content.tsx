@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { MeetingSummary, SummaryProcessResponse } from '@/types';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -9,12 +9,11 @@ import { toast } from 'sonner';
 import { translate } from '@/lib/i18n';
 import { MeetingTranscript, type TranscriptScrollTarget } from '@/components/MeetingDetails/MeetingTranscript';
 import { SpeakersRail } from '@/components/MeetingDetails/SpeakersRail';
-import { MeetingPlayerBar, playerSource } from '@/components/MeetingDetails/MeetingPlayerBar';
+import { MeetingPlayerBar } from '@/components/MeetingDetails/MeetingPlayerBar';
+import { MeetingRecapAction } from '@/components/MeetingDetails/MeetingRecapAction';
 import { PlaybackSourceNotice } from '@/components/MeetingDetails/PlaybackSourceNotice';
 import { MeetingHeader, MeetingTabs, type MeetingDetailsTab, type MeetingSummaryState } from '@/components/MeetingDetails/MeetingHeader';
-import { MeetingPlaybackProvider, useMeetingPlayer, useTrackPlayback } from '@/contexts/MeetingPlaybackContext';
-import { useSummaryAudio } from '@/hooks/useSummaryAudio';
-import { useSummaryKaraoke } from '@/hooks/useSummaryKaraoke';
+import { MeetingPlaybackProvider, useMeetingPlayer } from '@/contexts/MeetingPlaybackContext';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 import { MeetingActionBar } from '@/components/MeetingDetails/MeetingActionBar';
 import { MeetingSpeakersProvider } from '@/contexts/MeetingSpeakersContext';
@@ -33,9 +32,6 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useProcessRecording } from '@/hooks/meeting-details/useProcessRecording';
 import { SummaryTabAction } from '@/components/MeetingDetails/SummaryTabAction';
 import { countManualSummary } from '@/lib/autoSummaryNudge';
-import type { SpokenWord } from '@/hooks/useSummaryAudio';
-
-const NO_WORDS: SpokenWord[] = [];
 
 export default function PageContent({
   meeting,
@@ -226,70 +222,11 @@ export default function PageContent({
     : summaryGeneration.summaryStatus === 'error' ? 'error'
     : 'none';
 
-  // --- Summary read aloud, through the page's player -----------------------
-  // --- Summary read aloud -------------------------------------------------
-  // The backend prepares the reading as a file ahead of time; it plays in the
-  // app-wide player like the recording, so it also goes on in the docked
-  // player after this page is left.
   const appPlayer = useMeetingPlayer();
-  const summaryKey = useMemo(
-    () => (meetingData.aiSummary ? JSON.stringify(meetingData.aiSummary) : ''),
-    [meetingData.aiSummary],
-  );
-  const summaryAudio = useSummaryAudio(meeting.id, summaryKey);
-  const summaryAudioStatus = summaryAudio.status;
-  const summaryPlayback = useTrackPlayback({
-    meetingId: meeting.id,
-    track: 'summary',
-    title: meetingData.meetingTitle,
-    source: summaryAudio.source,
-    fallbackDuration: summaryAudioStatus?.state === 'ready' ? summaryAudioStatus.duration : undefined,
-  });
-  const canSpeakSummary = summaryState === 'ready'
-    && Boolean(summaryAudioStatus && !['unavailable', 'noSummary'].includes(summaryAudioStatus.state));
-  const ownRecording = appPlayer?.session?.meetingId === meeting.id && appPlayer?.session?.track === 'recording';
-  const source = playerSource({
-    recording: ownRecording ? appPlayer : null,
-    summary: summaryPlayback,
-    preferSummary: activeTab === 'summary' && canSpeakSummary,
-  });
+  const session = appPlayer?.session;
+  const recapPlayback = appPlayer?.started && session?.track === 'summary'
+    && (session.recapBlock?.recapId ?? session.meetingId) === meeting.id ? appPlayer : null;
 
-  useSummaryKaraoke({
-    playback: summaryPlayback,
-    words: summaryAudioStatus?.state === 'ready' ? summaryAudioStatus.words : NO_WORDS,
-    container: '#meeting-panel-summary',
-    follow: activeTab === 'summary',
-  });
-
-  // Asked for explicitly: play once the file is ready.
-  const playWhenReadyRef = useRef(false);
-  const prepareSummaryAudio = summaryAudio.prepare;
-  const prepareAndPlay = useCallback(() => {
-    playWhenReadyRef.current = true;
-    prepareSummaryAudio();
-  }, [prepareSummaryAudio]);
-  const summaryAudioForBar = useMemo(
-    () => ({ ...summaryAudio, prepare: prepareAndPlay }),
-    [summaryAudio, prepareAndPlay],
-  );
-  useEffect(() => {
-    if (!summaryPlayback?.isAvailable || !playWhenReadyRef.current) return;
-    playWhenReadyRef.current = false;
-    summaryPlayback.play();
-  }, [summaryPlayback]);
-  useEffect(() => {
-    playWhenReadyRef.current = false;
-  }, [meeting.id]);
-
-  // From the menu: read it now, preparing it first when needed.
-  const listenToSummary = useCallback(() => {
-    setActiveTab('summary');
-    if (summaryPlayback?.isAvailable) summaryPlayback.play();
-    else if (summaryAudioStatus?.state === 'preparing') playWhenReadyRef.current = true;
-    else prepareAndPlay();
-  }, [meeting.id, summaryPlayback, summaryAudioStatus, prepareAndPlay]);
-
-  // --- Summary tab shortcut: create the summary, or listen to it ------------
   const processing = useProcessRecording({
     meetingId: meeting.id,
     isDiarizing: false,
@@ -300,12 +237,10 @@ export default function PageContent({
       setModelSettingsOpen(true);
       return;
     }
-    // The same run as "Process recording": the summary, then its reading when
-    // reading aloud is on and installed.
+    // The same run as "Process recording".
     void processing.process();
     if (!isAutoSummary) countManualSummary(() => toggleIsAutoSummary(true));
   }, [modelConfig.provider, modelConfig.model, processing, isAutoSummary, toggleIsAutoSummary]);
-  const speechAvailable = summaryAudioStatus === null ? null : summaryAudioStatus.state !== 'unavailable';
 
   const handleRenameMeeting = async (title: string) => {
     try {
@@ -392,13 +327,10 @@ export default function PageContent({
           availableTemplates={templates.availableTemplates}
           selectedTemplate={templates.selectedTemplate}
           onTemplateSelect={templates.handleTemplateSelection}
-          onListenSummary={canSpeakSummary ? listenToSummary : undefined}
         />
       </MeetingHeader>
       <MeetingPlayerBar
-        source={source}
-        summary={summaryPlayback}
-        summaryAudio={summaryAudioForBar}
+        recap={recapPlayback}
         onSeek={(time, speaker) => void revealTime(time, speaker)}
       />
       <div className="flex min-h-0 flex-1">
@@ -409,14 +341,14 @@ export default function PageContent({
             transcriptCount={totalCount}
             summaryMissing={summaryState === 'none' || summaryState === 'error'}
             summaryAction={(
-              <SummaryTabAction
-                summaryState={summaryState}
-                busy={processing.busy}
-                playing={Boolean(summaryPlayback?.isPlaying)}
-                speechAvailable={speechAvailable}
-                onCreate={createSummary}
-                onListen={listenToSummary}
-              />
+              <div className="flex items-center gap-0.5">
+                <SummaryTabAction summaryState={summaryState} busy={processing.busy} onCreate={createSummary} />
+                <MeetingRecapAction
+                  key={meeting.id}
+                  meetingId={meeting.id}
+                  hasTranscript={(totalCount ?? Math.max(segments?.length ?? 0, meetingData.transcripts.length)) > 0}
+                />
+              </div>
             )}
             tools={activeTab === 'transcript' ? (
               <TranscriptSearchBar
@@ -438,7 +370,7 @@ export default function PageContent({
             aria-labelledby="meeting-tab-transcript"
             className={`${activeTab === 'transcript' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1 flex-col`}
           >
-            <PlaybackSourceNotice tab="transcript" summary={summaryPlayback} />
+            <PlaybackSourceNotice recap={recapPlayback} />
             <MeetingTranscript
               segments={segments ?? []}
               hasMore={hasMore}
@@ -457,7 +389,6 @@ export default function PageContent({
             aria-labelledby="meeting-tab-summary"
             className={`${activeTab === 'summary' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1 flex-col`}
           >
-            <PlaybackSourceNotice tab="summary" summary={summaryPlayback} />
             <SummaryPanel
               meeting={meeting}
               meetingTitle={meetingData.meetingTitle}

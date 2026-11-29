@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 
 export const PLAYBACK_RATES = [0.9, 1, 1.25, 1.5, 2] as const;
 
@@ -38,18 +38,54 @@ interface PlaybackSession {
   /** Webview URL of the recording. */
   source: string;
   fallbackDuration?: number;
+  recapBlock?: { recapId: string; index: number; text: string; regenerate: boolean; cachedOnly: boolean };
+}
+
+interface RecapPlaybackBlock {
+  index: number;
+  title: string;
+  text: string;
+  savedAudio?: { path: string; duration: number };
+}
+
+type BlockAudioEvent = {
+  kind: 'chunk' | 'ready';
+  audio: { path: string; duration: number };
+};
+
+interface PlaybackClip {
+  source: string;
+  duration: number;
+}
+
+interface AudioStream {
+  clips: (PlaybackClip & { start: number })[];
+  index: number;
+  duration: number;
+  wantsPlayback: boolean;
+  finished: boolean;
+  onComplete?: () => void;
+}
+
+interface PlaybackPage {
+  kind: 'meeting' | 'recap';
+  id: string;
 }
 
 interface PlayerValue extends PlaybackControls {
   session: PlaybackSession | null;
   /** Play was pressed since the session was opened: the player outlives its page. */
   started: boolean;
-  /** Meeting whose page is open, if any; that page shows its own player. */
-  visibleMeetingId: string | null;
-  setVisibleMeetingId: (meetingId: string | null) => void;
+  /** An open page that shows its own player. */
+  visiblePage: PlaybackPage | null;
+  setVisiblePage: (page: PlaybackPage | null) => void;
   /** Load a track, paused where it was last left (or at its start). */
   open: (session: PlaybackSession) => void;
-  setTitle: (meetingId: string, title: string) => void;
+  playRecapBlocks: (recapId: string, blocks: RecapPlaybackBlock[], regenerateFirst: boolean) => void;
+  lastReadyRecapBlock: { recapId: string; text: string } | null;
+  recapAudioError: { recapId: string; message: string } | null;
+  buffering: boolean;
+  setTitle: (meetingId: string, title: string, track?: PlaybackTrack) => void;
   /** Stop and unload. */
   close: () => void;
 }
@@ -68,14 +104,22 @@ export function useMeetingPlayer(): PlayerValue | null {
  */
 export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const sessionRef = useRef<PlaybackSession | null>(null);
+  const streamRef = useRef<AudioStream | null>(null);
+  const durationRef = useRef(0);
+  const positionsRef = useRef(new Map<string, number>());
+  const preferencesRef = useRef({ rate: 1, volume: 1 });
   const [session, setSession] = useState<PlaybackSession | null>(null);
   const [started, setStarted] = useState(false);
-  const [visibleMeetingId, setVisibleMeetingId] = useState<string | null>(null);
+  const [visiblePage, setVisiblePage] = useState<PlaybackPage | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [buffering, setBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [mediaDuration, setMediaDuration] = useState(0);
   const [rate, setRateState] = useState(1);
   const [volume, setVolumeState] = useState(1);
+  const [lastReadyRecapBlock, setLastReadyRecapBlock] = useState<PlayerValue['lastReadyRecapBlock']>(null);
+  const [recapAudioError, setRecapAudioError] = useState<PlayerValue['recapAudioError']>(null);
 
   const audio = useCallback(() => {
     if (!audioRef.current) {
@@ -86,12 +130,72 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     return audioRef.current;
   }, []);
 
+  const getTime = useCallback(() => {
+    const stream = streamRef.current;
+    return audio().currentTime + (stream?.clips[stream.index]?.start ?? 0);
+  }, [audio]);
+
+  const loadClip = useCallback((stream: AudioStream, index: number, offset = 0) => {
+    const clip = stream.clips[index];
+    stream.index = index;
+    const element = audio();
+    element.src = clip.source;
+    element.playbackRate = preferencesRef.current.rate;
+    element.volume = preferencesRef.current.volume;
+    if (offset > 0) element.currentTime = offset;
+    setCurrentTime(clip.start + offset);
+    setBuffering(false);
+  }, [audio]);
+
+  const playMedia = useCallback(() => {
+    const element = audio();
+    const stream = streamRef.current;
+    const source = element.src;
+    void element.play().catch((error) => {
+      // A later seek or track switch intentionally aborts the previous play().
+      if (error.name === 'AbortError') return;
+      if (stream && streamRef.current === stream && element.src === source) {
+        stream.wantsPlayback = false;
+        setIsPlaying(false);
+        setBuffering(false);
+      }
+      console.warn('Could not play meeting audio:', error);
+    });
+  }, [audio]);
+
+  const advanceStream = useCallback((stream: AudioStream) => {
+    if (!stream.wantsPlayback) return;
+    if (stream.index + 1 < stream.clips.length) {
+      loadClip(stream, stream.index + 1);
+      playMedia();
+    } else if (stream.finished) {
+      stream.wantsPlayback = false;
+      setBuffering(false);
+      setIsPlaying(false);
+      const onComplete = stream.onComplete;
+      stream.onComplete = undefined;
+      onComplete?.();
+    } else {
+      setBuffering(true);
+    }
+  }, [loadClip, playMedia]);
+
   useEffect(() => {
     const element = audio();
-    const onTime = () => setCurrentTime(element.currentTime);
-    const onMetadata = () => setMediaDuration(Number.isFinite(element.duration) ? element.duration : 0);
-    const onPlay = () => setIsPlaying(true);
-    const onPause = () => setIsPlaying(false);
+    const onTime = () => setCurrentTime(getTime());
+    const onMetadata = () => {
+      if (!streamRef.current) setMediaDuration(Number.isFinite(element.duration) ? element.duration : 0);
+    };
+    const onPlay = () => { if (!element.paused) setIsPlaying(true); };
+    const onPause = () => { if (!streamRef.current && element.paused) setIsPlaying(false); };
+    const onEnded = () => {
+      const stream = streamRef.current;
+      if (stream) {
+        if (element.ended) advanceStream(stream);
+      } else {
+        setIsPlaying(false);
+      }
+    };
     // play() only rejects with a generic NotSupportedError; the media error
     // says whether the file failed to load (403/404 from the asset protocol)
     // or to decode.
@@ -107,7 +211,7 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     element.addEventListener('durationchange', onMetadata);
     element.addEventListener('play', onPlay);
     element.addEventListener('pause', onPause);
-    element.addEventListener('ended', onPause);
+    element.addEventListener('ended', onEnded);
     return () => {
       element.pause();
       element.removeEventListener('error', onError);
@@ -117,9 +221,9 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
       element.removeEventListener('durationchange', onMetadata);
       element.removeEventListener('play', onPlay);
       element.removeEventListener('pause', onPause);
-      element.removeEventListener('ended', onPause);
+      element.removeEventListener('ended', onEnded);
     };
-  }, [audio]);
+  }, [advanceStream, audio, getTime]);
 
   // Our own playback is speech too; keep it from starting an automatic recording.
   useEffect(() => {
@@ -127,34 +231,35 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
       .catch((error) => console.warn('Could not report meeting playback:', error));
   }, [isPlaying]);
 
-  // Actions read these instead of state, so they act on a session opened
-  // earlier in the same event handler.
-  const sessionRef = useRef<PlaybackSession | null>(null);
-  const durationRef = useRef(0);
-  // Where each track was left, so switching between the recording and the
-  // reading resumes both where they were.
-  const positionsRef = useRef(new Map<string, number>());
-
-  const open = useCallback((next: PlaybackSession) => {
+  const open = useCallback((next: PlaybackSession, resumePosition = true) => {
     const element = audio();
     const previous = sessionRef.current;
-    if (previous) positionsRef.current.set(`${previous.meetingId}:${previous.track}`, element.currentTime);
+    if (previous) positionsRef.current.set(`${previous.meetingId}:${previous.track}`, getTime());
+    streamRef.current = null;
     element.pause();
-    element.src = next.source;
-    element.playbackRate = rate;
-    element.volume = volume;
-    const resume = positionsRef.current.get(`${next.meetingId}:${next.track}`) ?? 0;
+    if (next.source) {
+      element.src = next.source;
+    } else {
+      element.removeAttribute('src');
+      element.load();
+    }
+    element.playbackRate = preferencesRef.current.rate;
+    element.volume = preferencesRef.current.volume;
+    const resume = resumePosition ? positionsRef.current.get(`${next.meetingId}:${next.track}`) ?? 0 : 0;
     if (resume > 0) element.currentTime = resume;
     sessionRef.current = next;
     durationRef.current = next.fallbackDuration ?? 0;
     setSession(next);
     setStarted(false);
+    setBuffering(false);
+    setIsPlaying(false);
     setCurrentTime(resume);
     setMediaDuration(0);
-  }, [audio, rate, volume]);
+  }, [audio, getTime]);
 
   const close = useCallback(() => {
     const element = audio();
+    streamRef.current = null;
     element.pause();
     element.removeAttribute('src');
     element.load();
@@ -162,13 +267,18 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     durationRef.current = 0;
     setSession(null);
     setStarted(false);
+    setBuffering(false);
     setIsPlaying(false);
     setCurrentTime(0);
     setMediaDuration(0);
   }, [audio]);
 
-  const setTitle = useCallback((meetingId: string, title: string) => {
-    setSession((current) => (current?.meetingId === meetingId && current.title !== title ? { ...current, title } : current));
+  const setTitle = useCallback((meetingId: string, title: string, track?: PlaybackTrack) => {
+    setSession((current) => (
+      current?.meetingId === meetingId && current.title !== title && (!track || current.track === track)
+        ? { ...current, title }
+        : current
+    ));
   }, []);
 
   const duration = mediaDuration || session?.fallbackDuration || 0;
@@ -178,45 +288,156 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     if (!sessionRef.current || !Number.isFinite(time)) return;
     const element = audio();
     const limit = durationRef.current;
-    element.currentTime = Math.max(0, limit ? Math.min(limit, time) : time);
+    const position = Math.max(0, limit ? Math.min(limit, time) : time);
+    const stream = streamRef.current;
+    if (stream) {
+      if (!stream.clips.length) return;
+      const match = stream.clips.findIndex((clip) => position < clip.start + clip.duration);
+      const index = match < 0 ? stream.clips.length - 1 : match;
+      const offset = position - stream.clips[index].start;
+      const changed = stream.index !== index;
+      if (changed) loadClip(stream, index, offset);
+      else element.currentTime = offset;
+      setCurrentTime(position);
+      if (position < stream.duration) {
+        setBuffering(false);
+        if (stream.wantsPlayback && (changed || element.paused)) playMedia();
+      }
+      return;
+    }
+    element.currentTime = position;
     setCurrentTime(element.currentTime);
-  }, [audio]);
+  }, [audio, loadClip, playMedia]);
 
   const play = useCallback((time?: number) => {
     if (!sessionRef.current) return;
     if (time !== undefined) seek(time);
     setStarted(true);
-    void audio().play().catch((error) => console.warn('Could not play meeting audio:', error));
-  }, [audio, seek]);
+    const stream = streamRef.current;
+    if (stream) {
+      stream.wantsPlayback = true;
+      setIsPlaying(true);
+      if (!stream.clips.length) {
+        advanceStream(stream);
+        return;
+      }
+      if (audio().ended) {
+        if (!stream.finished || stream.onComplete || stream.index + 1 < stream.clips.length) {
+          advanceStream(stream);
+          return;
+        }
+        loadClip(stream, 0);
+      }
+    }
+    playMedia();
+  }, [advanceStream, audio, loadClip, playMedia, seek]);
 
-  const pause = useCallback(() => audio().pause(), [audio]);
+  const playRecapBlocks = useCallback((recapId: string, blocks: RecapPlaybackBlock[], regenerateFirst: boolean) => {
+    if (!blocks.length) return;
+    setRecapAudioError(null);
+
+    function startBlock(position: number) {
+      const { index, title, text, savedAudio } = blocks[position];
+      const regenerate = position === 0 && regenerateFirst;
+      const recapBlock = { recapId, index, text, regenerate, cachedOnly: Boolean(savedAudio) };
+      open({ meetingId: `recap-block:${recapId}:${index}`, track: 'summary', title, source: '', recapBlock }, false);
+      const stream: AudioStream = {
+        clips: [],
+        index: 0,
+        duration: 0,
+        wantsPlayback: false,
+        finished: false,
+        onComplete: position + 1 < blocks.length ? () => startBlock(position + 1) : undefined,
+      };
+      streamRef.current = stream;
+      play();
+
+      function append(clip: PlaybackClip) {
+        stream.clips.push({ ...clip, start: stream.duration });
+        stream.duration += clip.duration;
+        durationRef.current = stream.duration;
+        setMediaDuration(stream.duration);
+        if (stream.clips.length === 1) {
+          loadClip(stream, 0);
+          if (stream.wantsPlayback) playMedia();
+        } else if (audio().ended) {
+          advanceStream(stream);
+        }
+      }
+
+      function finish() {
+        stream.finished = true;
+        if (!stream.clips.length || audio().ended) advanceStream(stream);
+      }
+
+      if (savedAudio) {
+        append({ source: `${convertFileSrc(savedAudio.path)}?v=${Date.now()}`, duration: savedAudio.duration });
+        finish();
+        return;
+      }
+
+      const version = Date.now();
+      const onAudio = new Channel<BlockAudioEvent>();
+      onAudio.onmessage = ({ kind, audio: clip }) => {
+        if (kind === 'ready') setLastReadyRecapBlock({ recapId, text });
+        if (streamRef.current !== stream) return;
+        if (kind === 'chunk' || !stream.clips.length) {
+          append({ source: `${convertFileSrc(clip.path)}?v=${version}`, duration: clip.duration });
+        }
+        if (kind === 'ready') finish();
+      };
+      void invoke('tts_recap_block_audio', { text, regenerate, onAudio }).catch((error) => {
+        if (streamRef.current !== stream) return;
+        stream.onComplete = undefined;
+        setRecapAudioError({ recapId, message: String(error) });
+        finish();
+      });
+    }
+
+    startBlock(0);
+  }, [advanceStream, audio, loadClip, open, play, playMedia]);
+
+  const pause = useCallback(() => {
+    const stream = streamRef.current;
+    if (stream) {
+      stream.wantsPlayback = false;
+      setBuffering(false);
+      setIsPlaying(false);
+    }
+    audio().pause();
+  }, [audio]);
 
   const toggle = useCallback(() => {
-    if (audio().paused) play();
-    else audio().pause();
-  }, [audio, play]);
+    const playing = streamRef.current?.wantsPlayback ?? !audio().paused;
+    if (playing) pause();
+    else play();
+  }, [audio, pause, play]);
 
-  const skip = useCallback((seconds: number) => seek(audio().currentTime + seconds), [audio, seek]);
+  const skip = useCallback((seconds: number) => seek(getTime() + seconds), [getTime, seek]);
 
   const setRate = useCallback((next: number) => {
     audio().playbackRate = next;
+    preferencesRef.current.rate = next;
     setRateState(next);
   }, [audio]);
 
   const setVolume = useCallback((next: number) => {
     const value = Math.max(0, Math.min(1, next));
     audio().volume = value;
+    preferencesRef.current.volume = value;
     setVolumeState(value);
   }, [audio]);
-
-  const getTime = useCallback(() => audio().currentTime, [audio]);
 
   const value = useMemo<PlayerValue>(() => ({
     session,
     started,
-    visibleMeetingId,
-    setVisibleMeetingId,
+    visiblePage,
+    setVisiblePage,
     open,
+    playRecapBlocks,
+    lastReadyRecapBlock,
+    recapAudioError,
+    buffering,
     setTitle,
     close,
     isAvailable: Boolean(session),
@@ -233,7 +454,7 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     setRate,
     setVolume,
     getTime,
-  }), [session, started, visibleMeetingId, open, setTitle, close, isPlaying, currentTime, duration, rate, volume, play, pause, toggle, seek, skip, setRate, setVolume, getTime]);
+  }), [session, started, visiblePage, open, playRecapBlocks, lastReadyRecapBlock, recapAudioError, buffering, setTitle, close, isPlaying, currentTime, duration, rate, volume, play, pause, toggle, seek, skip, setRate, setVolume, getTime]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }
@@ -357,11 +578,11 @@ export function MeetingPlaybackProvider({
     };
   }, [meetingId]);
 
-  const setVisibleMeetingId = player?.setVisibleMeetingId;
+  const setVisiblePage = player?.setVisiblePage;
   useEffect(() => {
-    setVisibleMeetingId?.(meetingId);
-    return () => setVisibleMeetingId?.(null);
-  }, [meetingId, setVisibleMeetingId]);
+    setVisiblePage?.({ kind: 'meeting', id: meetingId });
+    return () => setVisiblePage?.(null);
+  }, [meetingId, setVisiblePage]);
 
   const owns = Boolean(player?.session && player.session.meetingId === meetingId && player.session.track === 'recording');
   const openPlayer = player?.open;
@@ -372,7 +593,7 @@ export function MeetingPlaybackProvider({
 
   const setTitle = player?.setTitle;
   useEffect(() => {
-    setTitle?.(meetingId, title);
+    setTitle?.(meetingId, title, 'recording');
   }, [setTitle, meetingId, title]);
 
   const value = useTrackPlayback({ meetingId, track: 'recording', title, source, fallbackDuration });

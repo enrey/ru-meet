@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
+import { OpenAICompatibleSettings, type OpenAICompatibleConnection } from '@/components/OpenAICompatibleSettings';
 import { Switch } from './ui/switch';
 import { useConfig } from '@/contexts/ConfigContext';
 import { translate, useI18n } from '@/lib/i18n';
@@ -14,6 +15,7 @@ interface SummaryModelSettingsProps {
 }
 
 export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsProps) {
+  const [customServer, setCustomServer] = useState<OpenAICompatibleConnection | null>(null);
   const [modelConfig, setModelConfig] = useState<ModelConfig>({
     provider: 'ollama',
     model: 'llama3.2:latest',
@@ -127,6 +129,22 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
   return (
     <div className='flex flex-col gap-4'>
       <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
+        <h3 className="text-lg font-semibold text-slate-900 mb-2">{t('Summary Model Configuration')}</h3>
+        <p className="text-sm text-slate-600 mb-6">
+          {t('Configure the AI model used for generating meeting summaries.')}
+        </p>
+
+        <ModelSettingsModal
+          modelConfig={modelConfig}
+          setModelConfig={setModelConfig}
+          onSave={handleSaveModelConfig}
+          skipInitialFetch={true}
+          customServer={customServer}
+          showTitle={false}
+        />
+      </div>
+
+      <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-lg font-semibold text-slate-900 mb-2">{t('Auto Summary')}</h3>
@@ -138,19 +156,7 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
 
       <SummaryLanguageSettings />
 
-      <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
-        <h3 className="text-lg font-semibold mb-4">{t('Summary Model Configuration')}</h3>
-        <p className="text-sm text-slate-600 mb-6">
-          {t('Configure the AI model used for generating meeting summaries.')}
-        </p>
-
-        <ModelSettingsModal
-          modelConfig={modelConfig}
-          setModelConfig={setModelConfig}
-          onSave={handleSaveModelConfig}
-          skipInitialFetch={true}
-        />
-      </div>
+      <OpenAICompatibleSettings onConnectionChange={setCustomServer} />
     </div>
   );
 }

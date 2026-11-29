@@ -72,7 +72,7 @@ impl SettingsRepository {
         provider: &str,
         api_key: &str,
     ) -> std::result::Result<(), sqlx::Error> {
-        // Custom OpenAI uses JSON config (customOpenAIConfig) instead of a separate API key column
+        // Custom OpenAI keeps its credentials with the connection settings.
         if provider == "custom-openai" {
             return Err(sqlx::Error::Protocol(
                 "custom-openai provider should use save_custom_openai_config() instead of save_api_key()".into(),
@@ -238,9 +238,14 @@ impl SettingsRepository {
     ) -> std::result::Result<(), sqlx::Error> {
         // Custom OpenAI uses JSON config - clear the entire config
         if provider == "custom-openai" {
-            sqlx::query("UPDATE settings SET customOpenAIConfig = NULL WHERE id = '1'")
-                .execute(pool)
+            let mut transaction = pool.begin().await?;
+            sqlx::query("DELETE FROM openai_compatible_connection WHERE id = 1")
+                .execute(&mut *transaction)
                 .await?;
+            sqlx::query("UPDATE settings SET customOpenAIConfig = NULL WHERE id = '1'")
+                .execute(&mut *transaction)
+                .await?;
+            transaction.commit().await?;
             return Ok(());
         }
 
@@ -278,38 +283,16 @@ impl SettingsRepository {
     pub async fn get_custom_openai_config(
         pool: &SqlitePool,
     ) -> std::result::Result<Option<CustomOpenAIConfig>, sqlx::Error> {
-        use sqlx::Row;
-
-        let row = sqlx::query(
-            r#"
-            SELECT customOpenAIConfig
-            FROM settings
-            WHERE id = '1'
-            LIMIT 1
-            "#,
-        )
-        .fetch_optional(pool)
-        .await?;
-
-        match row {
-            Some(record) => {
-                let config_json: Option<String> = record.get("customOpenAIConfig");
-
-                if let Some(json) = config_json {
-                    // Parse JSON into CustomOpenAIConfig
-                    let config: CustomOpenAIConfig = serde_json::from_str(&json).map_err(|e| {
-                        sqlx::Error::Protocol(
-                            format!("Invalid JSON in customOpenAIConfig: {}", e).into(),
-                        )
-                    })?;
-
-                    Ok(Some(config))
-                } else {
-                    Ok(None)
-                }
-            }
-            None => Ok(None),
-        }
+        let json: Option<String> =
+            sqlx::query_scalar("SELECT config FROM openai_compatible_connection WHERE id = 1")
+                .fetch_optional(pool)
+                .await?;
+        json.map(|value| {
+            serde_json::from_str(&value).map_err(|error| {
+                sqlx::Error::Protocol(format!("Invalid OpenAI-compatible config: {error}"))
+            })
+        })
+        .transpose()
     }
 
     /// Saves the custom OpenAI configuration as JSON
@@ -330,16 +313,14 @@ impl SettingsRepository {
             sqlx::Error::Protocol(format!("Failed to serialize config to JSON: {}", e).into())
         })?;
 
-        // Upsert into settings table
+        // Saving the connection must leave the selected summary model alone.
         sqlx::query(
             r#"
-            INSERT INTO settings (id, provider, model, whisperModel, customOpenAIConfig)
-            VALUES ('1', 'custom-openai', $1, 'large-v3', $2)
-            ON CONFLICT(id) DO UPDATE SET
-                customOpenAIConfig = excluded.customOpenAIConfig
+            INSERT INTO openai_compatible_connection (id, config)
+            VALUES (1, $1)
+            ON CONFLICT(id) DO UPDATE SET config = excluded.config
             "#,
         )
-        .bind(&config.model)
         .bind(config_json)
         .execute(pool)
         .await?;

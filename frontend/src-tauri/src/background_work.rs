@@ -21,6 +21,18 @@ pub(crate) struct Scheduler {
 
 static SCHEDULER: LazyLock<Arc<Scheduler>> = LazyLock::new(|| Arc::new(Scheduler::default()));
 
+/// Resources that stay loaded between background jobs (the resident speech
+/// model) and must be released when a recording starts. Each hook only sends
+/// a termination request; it must not wait.
+static RECORDING_HOOKS: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
+
+pub(crate) fn on_recording(hook: fn()) {
+    RECORDING_HOOKS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .push(hook);
+}
+
 pub(crate) struct RecordingPriority(Arc<Scheduler>);
 
 pub(crate) struct BackgroundPermit {
@@ -42,6 +54,13 @@ impl Scheduler {
         // never delays opening the recording streams.
         if let Some(stop) = stop {
             stop();
+        }
+        let hooks = RECORDING_HOOKS
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        for hook in hooks {
+            hook();
         }
         RecordingPriority(self.clone())
     }

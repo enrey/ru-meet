@@ -1,5 +1,5 @@
 //! TTS settings and the speech engine shared by everything that speaks.
-//! The summary reading itself is prepared in `summary_audio.rs`.
+//! Recap blocks are synthesized in `summary_audio.rs`.
 
 use super::qwen::{QwenTts, Variant};
 use anyhow::{anyhow, Result};
@@ -17,24 +17,24 @@ const SETTINGS_FILE: &str = "tts-settings.json";
 #[serde(rename_all = "camelCase")]
 pub struct TtsSettings {
     pub enabled: bool,
-    /// Which Qwen3-TTS checkpoint reads the summary.
+    /// Which Qwen3-TTS checkpoint reads recap blocks.
     pub model: Variant,
-    /// Read every new summary into a file as soon as it is generated, so it
-    /// plays at once. Off: only when Play is pressed.
-    #[serde(default = "auto_prepare_default")]
-    pub auto_prepare: bool,
+    /// Minutes without speech after which the resident model is unloaded;
+    /// 0 keeps it loaded until the app closes or a recording starts.
+    #[serde(default = "default_unload_after_minutes")]
+    pub unload_after_minutes: u32,
 }
 
-fn auto_prepare_default() -> bool {
-    true
+fn default_unload_after_minutes() -> u32 {
+    5
 }
 
 impl Default for TtsSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            model: Variant::Small,
-            auto_prepare: true,
+            model: Variant::RuStress,
+            unload_after_minutes: default_unload_after_minutes(),
         }
     }
 }
@@ -58,7 +58,7 @@ pub struct TtsStatus {
     pub enabled: bool,
     /// The selected checkpoint.
     pub model: String,
-    pub auto_prepare: bool,
+    pub unload_after_minutes: u32,
     pub models: Vec<TtsModel>,
     /// Why the feature is unavailable, when it is.
     pub problem: Option<String>,
@@ -163,7 +163,7 @@ pub fn tts_get_status<R: Runtime>(app: AppHandle<R>) -> TtsStatus {
     TtsStatus {
         enabled: settings.enabled,
         model: settings.model.id().to_string(),
-        auto_prepare: settings.auto_prepare,
+        unload_after_minutes: settings.unload_after_minutes,
         models,
         problem,
     }
@@ -183,9 +183,16 @@ pub fn tts_set_settings<R: Runtime>(
         serde_json::to_value(&settings).map_err(|error| error.to_string())?,
     );
     store.save().map_err(|error| error.to_string())?;
-    *SETTINGS
-        .lock()
-        .map_err(|_| "The TTS settings lock is unavailable")? = settings;
+    let previous = std::mem::replace(
+        &mut *SETTINGS
+            .lock()
+            .map_err(|_| "The TTS settings lock is unavailable")?,
+        settings.clone(),
+    );
+    // A different model or turning speech off frees the loaded one now.
+    if previous.model != settings.model || !settings.enabled {
+        super::server::unload();
+    }
     Ok(())
 }
 
@@ -214,9 +221,8 @@ pub(crate) fn can_speak<R: Runtime>(app: &AppHandle<R>) -> bool {
     status.enabled && status.problem.is_none()
 }
 
-/// The checkpoint that will actually speak. The default points at the
-/// smaller checkpoint, which may not be the one that is actually on disk;
-/// speak with whatever is installed rather than refusing.
+/// The checkpoint that will actually speak, falling back to an installed model
+/// while the selected one is unavailable.
 pub(super) fn speaking_variant<R: Runtime>(app: &AppHandle<R>) -> Variant {
     let chosen = settings().model;
     match is_installed(app, chosen) {
@@ -236,8 +242,7 @@ pub(super) fn speaking_variant<R: Runtime>(app: &AppHandle<R>) -> Variant {
     }
 }
 
-pub(super) fn engine<R: Runtime>(app: &AppHandle<R>) -> Result<Arc<QwenTts>> {
-    let wanted = speaking_variant(app);
+pub(super) fn engine<R: Runtime>(app: &AppHandle<R>, wanted: Variant) -> Result<Arc<QwenTts>> {
     let mut guard = ENGINE
         .lock()
         .map_err(|_| anyhow!("The TTS engine lock is poisoned"))?;
@@ -268,7 +273,7 @@ pub fn preload<R: Runtime>(app: &AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         let _ = tokio::task::spawn_blocking(move || {
             let started = std::time::Instant::now();
-            match engine(&app) {
+            match engine(&app, speaking_variant(&app)) {
                 Ok(_) => log::info!(
                     "TTS engine ready in {:.1}s",
                     started.elapsed().as_secs_f32()

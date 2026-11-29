@@ -431,8 +431,9 @@ async fn retry<R: Runtime>(app: AppHandle<R>, action: Action) -> Result<(), Stri
             }
             crate::processing::queue_summary(&app, &pool, &meeting_id).await
         }
-        Action::Speech { meeting_id } => {
-            crate::audio::tts::tts_prepare_summary_audio(app, meeting_id)
+        Action::Speech { .. } => {
+            recovery::completed(action, Status::Cancelled, None);
+            Ok(())
         }
         Action::Speakers {
             meeting_id,

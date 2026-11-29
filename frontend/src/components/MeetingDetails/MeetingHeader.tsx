@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Loader2, Pencil, Star } from 'lucide-react';
+import { useEffect, type ReactNode } from 'react';
+import { ArrowLeft, Loader2, Star } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { EditablePageTitle } from '@/components/EditablePageTitle';
 import { getIntlLocale, useI18n, type TranslateFn } from '@/lib/i18n';
 import { useMeetingSpeakers } from '@/contexts/MeetingSpeakersContext';
 
@@ -87,11 +88,6 @@ export function MeetingHeader({
   const { t } = useI18n();
   // Live count: follows renames and merges made on this page.
   const liveSpeakerCount = useMeetingSpeakers()?.speakers.length;
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(title);
-  const [saving, setSaving] = useState(false);
-  // Enter commits and then blurs; the blur must not save a second time.
-  const committingRef = useRef(false);
 
   useEffect(() => {
     const back = () => router.push('/meetings');
@@ -114,31 +110,6 @@ export function MeetingHeader({
       window.removeEventListener('mouseup', onMouseUp);
     };
   }, [router]);
-
-  useEffect(() => {
-    if (!editing) setDraft(title);
-  }, [title, editing]);
-
-  const commit = async () => {
-    if (committingRef.current) return;
-    const next = draft.trim();
-    if (!next || next === title) {
-      setEditing(false);
-      setDraft(title);
-      return;
-    }
-    committingRef.current = true;
-    setSaving(true);
-    try {
-      await onRename(next);
-      setEditing(false);
-    } catch {
-      // The caller reported the error; keep the text so it can be retried.
-    } finally {
-      setSaving(false);
-      committingRef.current = false;
-    }
-  };
 
   const created = createdAt ? new Date(createdAt) : null;
   const date = created && !Number.isNaN(created.getTime())
@@ -163,38 +134,7 @@ export function MeetingHeader({
           {t('Meetings')}
         </button>
         <span aria-hidden className="h-1 w-1 shrink-0 rounded-full bg-slate-300" />
-        {editing ? (
-          <input
-            autoFocus
-            value={draft}
-            disabled={saving}
-            aria-label={t('Rename meeting')}
-            onChange={(event) => setDraft(event.target.value)}
-            onFocus={(event) => event.currentTarget.select()}
-            onBlur={() => void commit()}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void commit();
-              } else if (event.key === 'Escape') {
-                event.preventDefault();
-                setDraft(title);
-                setEditing(false);
-              }
-            }}
-            className="min-w-0 flex-1 rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 text-lg font-semibold text-slate-900 outline-none ring-2 ring-indigo-100"
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            title={t('Rename meeting')}
-            className="group flex min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-slate-50"
-          >
-            <h1 className="truncate text-lg font-semibold tracking-tight text-slate-900" title={title}>{title}</h1>
-            <Pencil className="h-3.5 w-3.5 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
-          </button>
-        )}
+        <EditablePageTitle title={title} renameLabel={t('Rename meeting')} onRename={onRename} />
         {onToggleFavorite && (
           <button
             type="button"

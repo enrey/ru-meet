@@ -12,8 +12,9 @@
 //! graph (`GGML_ASSERT` in `GET_ROWS`, fixed upstream later). The released
 //! binaries do not, so the app drives those until the bindings catch up.
 //!
-//! Measured on an RTX 5060 Ti: 22 frames per second against the 12 needed for
-//! real time, so synthesis runs comfortably ahead of playback.
+//! Sentences normally go to the resident speech process in `server.rs`,
+//! which keeps the models loaded and drives the same libraries through their
+//! C API; `llama-tts` is the fallback when that process cannot start.
 
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
@@ -21,17 +22,19 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Which checkpoint to speak with. Both are Base models; they differ in size,
-/// and so in how natural they sound and how fast they run.
+/// Which Qwen3-TTS checkpoint to speak with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Variant {
-    /// Qwen3-TTS 12Hz 0.6B - the default: lighter and quicker.
+    /// Qwen3-TTS 12Hz 0.6B, the smaller base checkpoint.
     #[serde(rename = "0.6b")]
     Small,
     /// Qwen3-TTS 12Hz 1.7B - slower, more natural.
     #[serde(rename = "1.7b")]
     Large,
+    /// Qwen3-TTS 12Hz 1.7B fine-tuned for explicit Russian stress.
+    #[serde(rename = "1.7b-ru-stress")]
+    RuStress,
 }
 
 impl Variant {
@@ -39,18 +42,20 @@ impl Variant {
         match self {
             Variant::Small => "0.6b",
             Variant::Large => "1.7b",
+            Variant::RuStress => "1.7b-ru-stress",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Variant::Small => "Qwen3-TTS 0.6B (faster)",
-            Variant::Large => "Qwen3-TTS 1.7B (more natural)",
+            Variant::Large => "Qwen3-TTS 1.7B Base",
+            Variant::RuStress => "Qwen3-TTS 1.7B RU-Stress",
         }
     }
 
-    pub fn all() -> [Variant; 2] {
-        [Variant::Small, Variant::Large]
+    pub fn all() -> [Variant; 3] {
+        [Variant::RuStress, Variant::Small, Variant::Large]
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -62,6 +67,7 @@ impl Variant {
 
 /// Everything the engine needs on disk, resolved once.
 pub struct QwenTts {
+    runtime: PathBuf,
     executable: PathBuf,
     model: PathBuf,
     codec: PathBuf,
@@ -94,6 +100,7 @@ impl QwenTts {
         }
 
         Ok(Self {
+            runtime: runtime.to_path_buf(),
             executable,
             model,
             codec,
@@ -115,6 +122,16 @@ impl QwenTts {
     ) -> Result<bool> {
         if let Some(parent) = output.parent() {
             std::fs::create_dir_all(parent).ok();
+        }
+
+        let paths = super::server::Paths {
+            runtime: self.runtime.clone(),
+            model: self.model.clone(),
+            codec: self.codec.clone(),
+            speaker: self.speaker.clone(),
+        };
+        if let Some(done) = super::server::synthesize(&paths, text, output, &continue_work)? {
+            return Ok(done);
         }
 
         let mut command = Command::new(&self.executable);

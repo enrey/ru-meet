@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useRef, useState, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import {
@@ -18,7 +18,6 @@ import {
   Square,
   Trash2,
   UsersRound,
-  Volume2,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -37,7 +36,6 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { VisuallyHidden } from '@/components/ui/visually-hidden';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
 import { LanguagePickerPopover } from '@/components/LanguagePickerPopover';
-import { useConfig } from '@/contexts/ConfigContext';
 import { useSummaryLanguage } from '@/hooks/meeting-details/useSummaryLanguage';
 import { BlockNoteSummaryViewRef } from '@/components/AISummary/BlockNoteSummaryView';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
@@ -80,8 +78,6 @@ interface MeetingActionBarProps {
   availableTemplates: Array<{ id: string; name: string; description: string }>;
   selectedTemplate: string;
   onTemplateSelect: (templateId: string, templateName: string) => void;
-  /** Read the summary aloud in the page's player; absent when it cannot be read. */
-  onListenSummary?: () => void;
 }
 
 /**
@@ -114,10 +110,8 @@ export function MeetingActionBar({
   availableTemplates,
   selectedTemplate,
   onTemplateSelect,
-  onListenSummary,
 }: MeetingActionBarProps) {
   const { t } = useI18n();
-  const { betaFeatures } = useConfig();
   const language = useSummaryLanguage({ id: meetingId });
   const router = useRouter();
   const { setMeetings, setCurrentMeeting } = useSidebar();
@@ -145,7 +139,6 @@ export function MeetingActionBar({
   const hasTranscripts = transcriptCount > 0;
   const hasSummary = hasVisibleSummaryContent(aiSummary);
   const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
-  const canRetranscribe = betaFeatures.importAndRetranscribe && hasFolder;
 
   // --- Diarization -------------------------------------------------------
   const [isStartingDiarization, setIsStartingDiarization] = useState(false);
@@ -167,21 +160,6 @@ export function MeetingActionBar({
     }
   }, [meetingId, meetingFolderPath, t]);
 
-  const [isCancellingSpeech, setIsCancellingSpeech] = useState(false);
-  const isPreparingSpeech = processing.speechRunning;
-  useEffect(() => {
-    if (!isPreparingSpeech) setIsCancellingSpeech(false);
-  }, [isPreparingSpeech]);
-
-  const handleStopSpeech = useCallback(async () => {
-    setIsCancellingSpeech(true);
-    try {
-      await invoke('tts_cancel_summary_audio', { meetingId });
-    } catch (error) {
-      toast.error(t('Could not stop reading the summary aloud'), { description: String(error) });
-      setIsCancellingSpeech(false);
-    }
-  }, [meetingId, t]);
 
   const handleStopDiarization = useCallback(async () => {
     setIsCancellingDiarization(true);
@@ -229,19 +207,6 @@ export function MeetingActionBar({
         </Button>
       )}
 
-      {isPreparingSpeech && (
-        <Button
-          size="sm"
-          variant="destructive"
-          onClick={handleStopSpeech}
-          disabled={isCancellingSpeech}
-          title={t('Stop reading the summary aloud')}
-        >
-          <Square />
-          <span className="hidden @[60rem]:inline">{isCancellingSpeech ? t('Stopping…') : t('Stop')}</span>
-        </Button>
-      )}
-
       {hasSummary && (isSummaryDirty || isSaving) && (
         <Button
           variant="outline"
@@ -275,7 +240,7 @@ export function MeetingActionBar({
           disabled={processing.busy}
           title={isModelConfigLoading
             ? t('Loading model configuration...')
-            : t('Identify speakers, create the summary and read it aloud - whatever this recording is missing')}
+            : t('Identify speakers and create a summary for this recording')}
         >
           {processing.busy ? <Loader2 className="animate-spin" /> : <Sparkles />}
           <span className="hidden @[40rem]:inline">{processing.busy ? t('Processing the recording…') : t('Process recording')}</span>
@@ -293,7 +258,7 @@ export function MeetingActionBar({
             </DropdownMenuTrigger>
           </PopoverAnchor>
           <DropdownMenuContent align="end" className="w-64">
-            {canRetranscribe && (
+            {hasFolder && (
               <DropdownMenuItem onSelect={afterMenuCloses(() => setShowRetranscribeDialog(true))}>
                 <RefreshCw className="h-4 w-4" />
                 {t('Run post-processing')}
@@ -314,13 +279,7 @@ export function MeetingActionBar({
                 {hasSummary ? t('Regenerate Summary') : t('Generate Summary')}
               </DropdownMenuItem>
             )}
-            {hasSummary && onListenSummary && (
-              <DropdownMenuItem onSelect={onListenSummary} disabled={isGenerating}>
-                <Volume2 className="h-4 w-4" />
-                {t('Read the summary aloud')}
-              </DropdownMenuItem>
-            )}
-            {(hasTranscripts || (hasFolder && !isDiarizing) || (hasSummary && onListenSummary) || canRetranscribe) && <DropdownMenuSeparator />}
+            {(hasTranscripts || hasFolder) && <DropdownMenuSeparator />}
             <DropdownMenuItem onSelect={onCopyTranscript} disabled={!hasTranscripts}>
               <Copy className="h-4 w-4" />
               {t('Copy Transcript')}
@@ -419,7 +378,7 @@ export function MeetingActionBar({
         </DialogContent>
       </Dialog>
 
-      {canRetranscribe && meetingFolderPath && (
+      {meetingFolderPath && (
         <RetranscribeDialog
           open={showRetranscribeDialog}
           onOpenChange={setShowRetranscribeDialog}

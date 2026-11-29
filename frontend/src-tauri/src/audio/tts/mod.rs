@@ -1,16 +1,16 @@
-//! Offline text-to-speech for reading a meeting summary aloud.
-//!
-//! The reading is prepared ahead of time into a file next to the meeting; see
-//! `summary_audio.rs`.
+//! Offline text-to-speech for recaps and playback of saved meeting readings.
 //!
 //! Speech comes from Qwen3-TTS (Apache-2.0) run through llama.cpp on the GPU;
-//! see `qwen.rs` for why it is a separate process. Models live under
+//! see `qwen.rs` for why it is a separate process and `server.rs` for the
+//! resident one that keeps the model loaded between sentences. Models live under
 //! `<app data>/models/tts/qwen/<variant>/` and the runtime under
 //! `<app data>/tts-runtime/`; `install.rs` downloads both.
 
 pub mod commands;
 mod install;
+mod llama_ffi;
 mod qwen;
+pub mod server;
 pub mod summary_audio;
 mod text;
 
@@ -19,10 +19,4 @@ pub use commands::{
     __tauri_command_name_tts_download_model, __tauri_command_name_tts_get_status,
     __tauri_command_name_tts_set_settings, load_settings, preload, tts_download_model,
     tts_get_status, tts_set_settings,
-};
-pub use summary_audio::{
-    __cmd__tts_cancel_summary_audio, __tauri_command_name_tts_cancel_summary_audio,
-    __cmd__tts_prepare_summary_audio, __cmd__tts_summary_audio,
-    __tauri_command_name_tts_prepare_summary_audio, __tauri_command_name_tts_summary_audio,
-    prepare_if_automatic, tts_cancel_summary_audio, tts_prepare_summary_audio, tts_summary_audio,
 };

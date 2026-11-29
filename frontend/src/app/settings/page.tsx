@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { ArrowLeft, Settings2, Mic, Database as DatabaseIcon, SparkleIcon, FlaskConical, UsersRound } from 'lucide-react';
+import { ArrowLeft, Settings2, Mic, Database as DatabaseIcon, SparkleIcon, FlaskConical, NotebookText, UsersRound } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { motion, useReducedMotion } from 'framer-motion';
@@ -9,6 +9,8 @@ import { TranscriptSettings } from '@/components/TranscriptSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
 import { SummaryModelSettings } from '@/components/SummaryModelSettings';
+import { SummarySpeechSettings } from '@/components/SummarySpeechSettings';
+import { RecapModelSettings } from '@/components/RecapModelSelect';
 import { BetaSettings } from '@/components/BetaSettings';
 import { DiarizationSettings } from '@/components/DiarizationSettings';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -21,6 +23,7 @@ const TABS = [
   { value: 'Transcriptionmodels', label: 'Transcription', icon: DatabaseIcon },
   { value: 'summaryModels', label: 'Summary', icon: SparkleIcon },
   { value: 'diarization', label: 'Diarization', icon: UsersRound },
+  { value: 'recaps', label: 'Lecture recaps', icon: NotebookText },
   { value: 'beta', label: 'Beta', icon: FlaskConical }
 ] as const;
 
@@ -104,7 +107,7 @@ export default function SettingsPage() {
     };
   }, []);
 
-  // `/settings#beta` opens on that section (links from elsewhere in the app).
+  // Links from elsewhere in the app can open a specific settings section.
   useEffect(() => {
     const index = TABS.findIndex(tab => `#${tab.value}` === window.location.hash);
     if (index < 0) return;
@@ -205,6 +208,12 @@ export default function SettingsPage() {
               )}
               {tab.value === 'summaryModels' && <SummaryModelSettings />}
               {tab.value === 'diarization' && <DiarizationSettings />}
+              {tab.value === 'recaps' && (
+                <div className="flex flex-col gap-4">
+                  <RecapModelSettings />
+                  <SummarySpeechSettings />
+                </div>
+              )}
               {tab.value === 'beta' && <BetaSettings />}
             </section>
           ))}

@@ -1,27 +1,14 @@
-//! The summary read aloud, prepared ahead of time into an audio file next to
-//! the meeting.
-//!
-//! Synthesis is slower than real time on weaker machines, so instead of
-//! speaking while the user listens, the whole summary is synthesized in the
-//! background (right after it is generated, or when Play is pressed) and
-//! stitched into one file. The player then treats it like the recording:
-//! instant start, exact duration, ordinary seeking.
-//!
-//! Next to the audio sits a JSON file with the time of every spoken word, for
-//! the karaoke highlight, and a digest of the text it was made from: a summary
-//! edited since then no longer matches and is read again. Sentences are cached
-//! one by one, so after an edit only the changed ones are synthesized.
+//! Stream and save recap blocks, and play existing meeting readings.
 
-use super::commands::{can_speak, data_root, engine, settings, speaking_variant};
+use super::commands::{can_speak, data_root, engine, speaking_variant};
+use super::qwen::Variant;
 use super::text;
+use crate::database::models::DateTimeUtc;
 use anyhow::{anyhow, bail, Context, Result};
-use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 const FILE_STEM: &str = "summary-speech";
 const TIMINGS_FILE: &str = "summary-speech.json";
@@ -51,73 +38,8 @@ struct Timings {
     words: Vec<SpokenWord>,
 }
 
-/// What the meeting page's player can do with the summary reading.
-#[derive(Debug, Serialize)]
-#[serde(tag = "state", rename_all = "camelCase")]
-pub enum SummaryAudio {
-    /// Reading aloud is off, or the model is not installed.
-    Unavailable,
-    /// There is no summary to read.
-    NoSummary,
-    /// Not prepared yet; `stale` when a reading of an older summary exists.
-    NotPrepared {
-        stale: bool,
-    },
-    Preparing {
-        done: usize,
-        total: usize,
-    },
-    Failed {
-        message: String,
-    },
-    Ready {
-        path: String,
-        duration: f32,
-        words: Vec<SpokenWord>,
-    },
-}
-
-enum Job {
-    Running {
-        generation: u64,
-        done: usize,
-        total: usize,
-    },
-    Failed(String),
-}
-
-/// Preparations by meeting. A newer request for the same meeting replaces the
-/// entry, and the older job notices at its next sentence and gives up.
-static JOBS: Lazy<Mutex<HashMap<String, Job>>> = Lazy::new(|| Mutex::new(HashMap::new()));
-static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 /// One synthesis at a time: they all share the GPU.
 static WORKER: Mutex<()> = Mutex::new(());
-
-fn is_current(meeting_id: &str, generation: u64) -> bool {
-    matches!(
-        JOBS.lock().ok().and_then(|jobs| match jobs.get(meeting_id) {
-            Some(Job::Running { generation: running, .. }) => Some(*running),
-            _ => None,
-        }),
-        Some(running) if running == generation
-    )
-}
-
-fn set_progress(meeting_id: &str, generation: u64, done: usize, total: usize) {
-    if let Ok(mut jobs) = JOBS.lock() {
-        if let Some(Job::Running {
-            generation: running,
-            done: d,
-            total: t,
-        }) = jobs.get_mut(meeting_id)
-        {
-            if *running == generation {
-                *d = done;
-                *t = total;
-            }
-        }
-    }
-}
 
 fn pool<R: Runtime>(app: &AppHandle<R>) -> sqlx::SqlitePool {
     app.state::<crate::state::AppState>()
@@ -127,7 +49,10 @@ fn pool<R: Runtime>(app: &AppHandle<R>) -> sqlx::SqlitePool {
 }
 
 /// The summary as the reading speaks it.
-async fn summary_markdown(pool: &sqlx::SqlitePool, meeting_id: &str) -> Result<Option<String>> {
+pub(crate) async fn summary_markdown(
+    pool: &sqlx::SqlitePool,
+    meeting_id: &str,
+) -> Result<Option<String>> {
     let process =
         crate::database::repositories::summary::SummaryProcessesRepository::get_summary_data(
             pool, meeting_id,
@@ -143,23 +68,6 @@ async fn summary_markdown(pool: &sqlx::SqlitePool, meeting_id: &str) -> Result<O
         .filter(|markdown| !markdown.trim().is_empty()))
 }
 
-/// Where the reading of a meeting is kept: its recording folder, or a folder
-/// of its own under the app data for meetings without one.
-async fn speech_folder<R: Runtime>(
-    app: &AppHandle<R>,
-    pool: &sqlx::SqlitePool,
-    meeting_id: &str,
-) -> Result<PathBuf> {
-    let folder: Option<String> =
-        sqlx::query_scalar("SELECT folder_path FROM meetings WHERE id = ?")
-            .bind(meeting_id)
-            .fetch_optional(pool)
-            .await
-            .context("Could not look up the meeting folder")?
-            .flatten();
-    folder_for(app, folder.as_deref(), meeting_id)
-}
-
 fn folder_for<R: Runtime>(
     app: &AppHandle<R>,
     folder: Option<&str>,
@@ -170,64 +78,6 @@ fn folder_for<R: Runtime>(
     }
     let digest = format!("{:x}", md5::compute(meeting_id.as_bytes()));
     Ok(data_root(app)?.join("summary-speech").join(digest))
-}
-
-/// A meeting's reading as the library lists it.
-pub enum ListedReading {
-    /// Not prepared, outdated, or reading aloud is off.
-    None,
-    Preparing,
-    Ready,
-    Failed(String),
-}
-
-/// The reading's state for the meeting list, from what the list query already
-/// loaded: no database access, one small file read. An outdated reading whose
-/// sentences are all cached is put together again on the spot.
-pub fn listed_reading<R: Runtime>(
-    app: &AppHandle<R>,
-    meeting_id: &str,
-    folder: Option<&str>,
-    markdown: Option<&str>,
-) -> ListedReading {
-    let job = JOBS
-        .lock()
-        .ok()
-        .and_then(|jobs| match jobs.get(meeting_id) {
-            Some(Job::Running { .. }) => Some(ListedReading::Preparing),
-            Some(Job::Failed(message)) => Some(ListedReading::Failed(message.clone())),
-            None => None,
-        });
-    if let Some(state) = job {
-        return state;
-    }
-    let Some(markdown) = markdown.filter(|markdown| !markdown.trim().is_empty()) else {
-        return ListedReading::None;
-    };
-    let Ok(folder) = folder_for(app, folder, meeting_id) else {
-        return ListedReading::None;
-    };
-    // Cheapest check first: most meetings were never read aloud.
-    let Some(timings) = read_timings(&folder) else {
-        return ListedReading::None;
-    };
-    if !can_speak(app) {
-        return ListedReading::None;
-    }
-    let chunks = text::summary_to_chunks(markdown);
-    let variant = speaking_variant(app);
-    if timings.digest == digest(variant.id(), &chunks) && folder.join(&timings.audio).is_file() {
-        return ListedReading::Ready;
-    }
-    let cached = !chunks.is_empty()
-        && chunks.iter().all(|(_, chunk)| {
-            sentence_path(app, variant.id(), chunk).is_ok_and(|path| path.is_file())
-        });
-    if cached {
-        prepare(app, meeting_id.to_string());
-        return ListedReading::Preparing;
-    }
-    ListedReading::None
 }
 
 fn digest(variant: &str, chunks: &[(usize, String)]) -> String {
@@ -249,211 +99,323 @@ fn read_timings(folder: &Path) -> Option<Timings> {
     serde_json::from_str(&raw).ok()
 }
 
-/// The state of a meeting's reading, granting the webview access to its audio
-/// when it is ready.
-#[tauri::command]
-pub async fn tts_summary_audio<R: Runtime>(
-    app: AppHandle<R>,
-    meeting_id: String,
-) -> Result<SummaryAudio, String> {
-    summary_audio(&app, &meeting_id)
-        .await
-        .map_err(|error| error.to_string())
+pub(crate) struct SavedSummaryAudio {
+    pub(crate) meeting_id: String,
+    pub(crate) title: String,
+    pub(crate) created_at: DateTimeUtc,
+    pub(crate) audio: Option<SavedAudioFile>,
 }
 
-async fn summary_audio<R: Runtime>(app: &AppHandle<R>, meeting_id: &str) -> Result<SummaryAudio> {
-    if !can_speak(app) {
-        return Ok(SummaryAudio::Unavailable);
-    }
-    if let Some(job) = JOBS
-        .lock()
-        .map_err(|_| anyhow!("The TTS job lock is poisoned"))?
-        .get(meeting_id)
-    {
-        return Ok(match job {
-            Job::Running { done, total, .. } => SummaryAudio::Preparing {
-                done: *done,
-                total: *total,
-            },
-            Job::Failed(message) => SummaryAudio::Failed {
-                message: message.clone(),
-            },
-        });
-    }
+#[derive(Debug, Serialize)]
+pub struct SavedAudioFile {
+    path: String,
+    duration: f32,
+}
 
-    let pool = pool(app);
-    let Some(markdown) = summary_markdown(&pool, meeting_id).await? else {
-        return Ok(SummaryAudio::NoSummary);
-    };
-    let chunks = text::summary_to_chunks(&markdown);
-    if chunks.is_empty() {
-        return Ok(SummaryAudio::NoSummary);
+#[derive(Debug, Serialize)]
+pub struct SavedRecap {
+    pub(crate) title: String,
+    #[serde(skip)]
+    pub(crate) source: String,
+    pub(crate) text: String,
+    pub(crate) audio: Option<SavedAudioFile>,
+    #[serde(skip)]
+    pub(crate) linked: bool,
+}
+
+pub(crate) const MEETING_RECAP_LINKED: &str = "(
+    EXISTS (SELECT 1 FROM recap_sources WHERE meeting_id = m.id)
+    OR EXISTS (SELECT 1 FROM recap_texts WHERE meeting_id = m.id)
+    OR r.meeting_id IS NOT NULL
+)";
+
+fn saved_audio_file<R: Runtime>(
+    app: &AppHandle<R>,
+    meeting_id: &str,
+    folder: Option<&str>,
+) -> Result<Option<SavedAudioFile>> {
+    let folder = folder_for(app, folder, meeting_id)?;
+    saved_audio_in(&folder)
+        .map(|(path, duration)| allow_saved_audio(app, path, duration))
+        .transpose()
+}
+
+fn saved_audio_in(folder: &Path) -> Option<(PathBuf, f32)> {
+    let timings = read_timings(folder)?;
+    if !matches!(
+        timings.audio.as_str(),
+        "summary-speech.m4a" | "summary-speech.wav"
+    ) || timings.duration <= 0.0
+    {
+        return None;
     }
-    let variant = speaking_variant(app);
-    let wanted = digest(variant.id(), &chunks);
-    let folder = speech_folder(app, &pool, meeting_id).await?;
-    let timings = read_timings(&folder);
-    let audio = timings.as_ref().map(|timings| folder.join(&timings.audio));
-    let (Some(timings), Some(audio)) = (timings, audio) else {
-        return Ok(SummaryAudio::NotPrepared { stale: false });
-    };
-    if timings.digest != wanted || !audio.is_file() {
-        // Every sentence is already synthesized (say, only the stitching
-        // changed): putting the reading together again costs nothing.
-        let cached = chunks.iter().all(|(_, chunk)| {
-            sentence_path(app, variant.id(), chunk).is_ok_and(|path| path.is_file())
-        });
-        if cached {
-            prepare(app, meeting_id.to_string());
-            return Ok(SummaryAudio::Preparing {
-                done: 0,
-                total: chunks.len(),
-            });
-        }
-        return Ok(SummaryAudio::NotPrepared { stale: true });
-    }
-    app.asset_protocol_scope().allow_file(&audio)?;
-    Ok(SummaryAudio::Ready {
-        path: audio.to_string_lossy().to_string(),
-        duration: timings.duration,
-        words: timings.words,
+    let audio = folder.join(&timings.audio);
+    audio.is_file().then_some((audio, timings.duration))
+}
+
+pub(crate) fn has_saved_reading<R: Runtime>(
+    app: &AppHandle<R>,
+    meeting_id: &str,
+    folder: Option<&str>,
+) -> bool {
+    folder_for(app, folder, meeting_id)
+        .ok()
+        .and_then(|folder| saved_audio_in(&folder))
+        .is_some()
+}
+
+fn allow_saved_audio<R: Runtime>(
+    app: &AppHandle<R>,
+    path: PathBuf,
+    duration: f32,
+) -> Result<SavedAudioFile> {
+    app.asset_protocol_scope().allow_file(&path)?;
+    Ok(SavedAudioFile {
+        path: path.to_string_lossy().into_owned(),
+        duration,
     })
 }
 
-/// Start preparing a meeting's reading in the background. Progress arrives as
-/// `summary-audio-progress`, the end as `summary-audio-ready` or
-/// `summary-audio-failed`, all with the meeting's id.
-#[tauri::command]
-pub fn tts_prepare_summary_audio<R: Runtime>(
+/// The recap's edited text, or the summary it started from, alongside the saved audio.
+pub(crate) async fn get_meeting_recap<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
+) -> Result<Option<SavedRecap>, String> {
+    let pool = pool(&app);
+    let query = format!(
+        "SELECT COALESCE(r.title, m.title), m.folder_path, {MEETING_RECAP_LINKED}
+         FROM meetings m LEFT JOIN meeting_recap_titles r ON r.meeting_id = m.id WHERE m.id = ?"
+    );
+    let Some((title, folder_path, linked)) =
+        sqlx::query_as::<_, (String, Option<String>, bool)>(&query)
+            .bind(&meeting_id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|error| error.to_string())?
+    else {
+        return Ok(None);
+    };
+    let edited = sqlx::query_scalar("SELECT text FROM recap_texts WHERE meeting_id = ?")
+        .bind(&meeting_id)
+        .fetch_optional(&pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    let source = summary_markdown(&pool, &meeting_id)
+        .await
+        .map_err(|error| error.to_string())?
+        .unwrap_or_default();
+    let text = edited.unwrap_or_else(|| source.clone());
+    let audio = tokio::task::spawn_blocking(move || {
+        saved_audio_file(&app, &meeting_id, folder_path.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    Ok(Some(SavedRecap {
+        title,
+        source,
+        text,
+        audio,
+        linked,
+    }))
+}
+
+pub(crate) async fn save_meeting_recap_text<R: Runtime>(
+    app: AppHandle<R>,
+    meeting_id: String,
+    text: String,
 ) -> Result<(), String> {
-    if !can_speak(&app) {
-        return Err("Reading summaries aloud is turned off or not installed".to_string());
-    }
-    prepare(&app, meeting_id);
+    sqlx::query(
+        "INSERT INTO recap_texts (meeting_id, text) VALUES (?, ?) \
+         ON CONFLICT(meeting_id) DO UPDATE SET text = excluded.text",
+    )
+    .bind(meeting_id)
+    .bind(text)
+    .execute(&pool(&app))
+    .await
+    .map_err(|error| error.to_string())?;
     Ok(())
 }
 
-/// Stop preparing a meeting's reading, including its current synthesis process.
-/// Sentences already made stay
-/// cached for the next attempt. Reports `summary-audio-cancelled`.
-#[tauri::command]
-pub fn tts_cancel_summary_audio<R: Runtime>(
+/// List the audio already on disk, independently of the current text and TTS settings.
+pub(crate) async fn list_meeting_recaps<R: Runtime>(
     app: AppHandle<R>,
-    meeting_id: String,
-) -> Result<(), String> {
-    {
-        let mut jobs = JOBS
-            .lock()
-            .map_err(|_| "The speech job lock is unavailable")?;
-        if !matches!(jobs.get(&meeting_id), Some(Job::Running { .. })) {
-            return Err("The summary is not being read aloud".to_string());
+) -> Result<Vec<SavedSummaryAudio>, String> {
+    let query = format!(
+        "SELECT m.id, COALESCE(r.title, m.title), m.created_at, m.folder_path, {MEETING_RECAP_LINKED}
+         FROM meetings m LEFT JOIN meeting_recap_titles r ON r.meeting_id = m.id
+         ORDER BY m.created_at DESC, m.id"
+    );
+    let meetings = sqlx::query_as::<_, (String, String, DateTimeUtc, Option<String>, bool)>(&query)
+        .fetch_all(&pool(&app))
+        .await
+        .map_err(|error| error.to_string())?;
+
+    tokio::task::spawn_blocking(move || -> Result<Vec<SavedSummaryAudio>> {
+        let mut readings = Vec::new();
+        for (meeting_id, title, created_at, folder, linked) in meetings {
+            let audio = saved_audio_file(&app, &meeting_id, folder.as_deref())?;
+            if !linked && audio.is_none() {
+                continue;
+            }
+            readings.push(SavedSummaryAudio {
+                meeting_id,
+                title,
+                created_at,
+                audio,
+            });
         }
-        jobs.remove(&meeting_id);
-    }
-    log::info!("Summary reading for {meeting_id} cancelled");
-    let _ = app.emit(
-        "summary-audio-cancelled",
-        serde_json::json!({ "meetingId": meeting_id }),
-    );
-    Ok(())
+        Ok(readings)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
 }
 
-/// After a summary is generated or saved: prepare its reading right away when
-/// the user asked for that.
-pub fn prepare_if_automatic<R: Runtime>(app: &AppHandle<R>, meeting_id: &str) {
-    if settings().auto_prepare && can_speak(app) {
-        prepare(app, meeting_id.to_string());
-    }
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RecapBlockAudioEvent {
+    Chunk { audio: SavedAudioFile, last: bool },
+    Ready { audio: SavedAudioFile },
 }
 
-fn prepare<R: Runtime>(app: &AppHandle<R>, meeting_id: String) {
-    let generation = NEXT_GENERATION.fetch_add(1, Ordering::SeqCst);
-    if let Ok(mut jobs) = JOBS.lock() {
-        jobs.insert(
-            meeting_id.clone(),
-            Job::Running {
-                generation,
-                done: 0,
-                total: 0,
-            },
-        );
-    }
-    let _ = app.emit(
-        "summary-audio-progress",
-        serde_json::json!({ "meetingId": meeting_id, "done": 0, "total": 0 }),
-    );
-
-    let app = app.clone();
-    let task = crate::tasks::Task::register(crate::tasks::Action::Speech {
-        meeting_id: meeting_id.clone(),
-    });
-    tauri::async_runtime::spawn(async move {
-        task.run(async move {
-            let outcome = async {
-                let pool = pool(&app);
-                let markdown = summary_markdown(&pool, &meeting_id)
-                    .await?
-                    .ok_or_else(|| anyhow!("There is no summary to read"))?;
-                let folder = speech_folder(&app, &pool, &meeting_id).await?;
-                let worker_app = app.clone();
-                let worker_meeting = meeting_id.clone();
-                tokio::task::spawn_blocking(move || {
-                    build(&worker_app, &worker_meeting, generation, &markdown, &folder)
-                })
-                .await
-                .map_err(|error| anyhow!("The speech job stopped: {error}"))?
+/// Read the current draft of a recap block using the same engine and sentence cache as summaries.
+#[tauri::command]
+pub async fn tts_recap_block_audio<R: Runtime>(
+    app: AppHandle<R>,
+    text: String,
+    regenerate: Option<bool>,
+    on_audio: tauri::ipc::Channel<RecapBlockAudioEvent>,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let regenerate = regenerate.unwrap_or_default();
+        let variant = speaking_variant(&app);
+        let folder = recap_block_folder(&recap_block_root(&app, variant)?, &text);
+        if regenerate || saved_audio_in(&folder).is_none() {
+            if !can_speak(&app) {
+                bail!("Recap speech is turned off or not installed");
             }
-            .await;
-
-            let current = is_current(&meeting_id, generation);
-            match outcome {
-                Ok(true) if current => {
-                    if let Ok(mut jobs) = JOBS.lock() {
-                        jobs.remove(&meeting_id);
+            std::fs::create_dir_all(&folder)?;
+            let built = build_audio(
+                &app,
+                &text,
+                &folder,
+                variant,
+                regenerate,
+                || true,
+                |done, total, path| {
+                    let (samples, rate) = read_wav(path)?;
+                    if rate == 0 || samples.is_empty() {
+                        bail!("Speech synthesis produced no audio");
                     }
-                    let _ = app.emit(
-                        "summary-audio-ready",
-                        serde_json::json!({ "meetingId": meeting_id }),
-                    );
-                }
-                Err(error) if current => {
-                    log::warn!("Summary reading for {meeting_id} failed: {error:#}");
-                    crate::tasks::fail_current(&error);
-                    let message = error.to_string();
-                    if let Ok(mut jobs) = JOBS.lock() {
-                        jobs.insert(meeting_id.clone(), Job::Failed(message.clone()));
-                    }
-                    let _ = app.emit(
-                        "summary-audio-failed",
-                        serde_json::json!({ "meetingId": meeting_id, "message": message }),
-                    );
-                }
-                // Superseded by a newer request, which reports for itself.
-                _ => crate::tasks::cancel_current(),
+                    let duration = samples.len() as f32 / rate as f32;
+                    let audio = allow_saved_audio(&app, path.to_path_buf(), duration)?;
+                    let _ = on_audio.send(RecapBlockAudioEvent::Chunk {
+                        audio,
+                        last: done == total,
+                    });
+                    Ok(())
+                },
+            )?;
+            if !built {
+                bail!("The block audio could not be prepared");
             }
-        })
-        .await;
-    });
+        }
+        let (path, duration) =
+            saved_audio_in(&folder).context("The block audio could not be prepared")?;
+        let audio = allow_saved_audio(&app, path, duration)?;
+        let _ = on_audio.send(RecapBlockAudioEvent::Ready { audio });
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
 }
 
-/// Synthesize, stitch and save. Returns false when a newer request for the
-/// same meeting took over.
-fn build<R: Runtime>(
+/// Whether each exact block text already has a playable audio file.
+#[tauri::command]
+pub async fn tts_recap_blocks_ready<R: Runtime>(
+    app: AppHandle<R>,
+    texts: Vec<String>,
+) -> Result<Vec<bool>, String> {
+    let root = recap_block_root(&app, speaking_variant(&app)).map_err(|error| error.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        texts
+            .iter()
+            .map(|text| {
+                !text.trim().is_empty()
+                    && saved_audio_in(&recap_block_folder(&root, text)).is_some()
+            })
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Get every saved block or report an incomplete reading, without starting synthesis.
+#[tauri::command]
+pub async fn tts_recap_cached_audio<R: Runtime>(
+    app: AppHandle<R>,
+    texts: Vec<String>,
+) -> Result<Option<Vec<SavedAudioFile>>, String> {
+    if texts.is_empty() {
+        return Ok(None);
+    }
+    let selected = speaking_variant(&app);
+    let roots = std::iter::once(selected)
+        .chain(
+            Variant::all()
+                .into_iter()
+                .filter(|variant| *variant != selected),
+        )
+        .map(|variant| recap_block_root(&app, variant))
+        .collect::<Result<Vec<_>>>()
+        .map_err(|error| error.to_string())?;
+    tokio::task::spawn_blocking(move || {
+        let mut files = Vec::with_capacity(texts.len());
+        for text in texts {
+            let Some((path, duration)) = roots
+                .iter()
+                .find_map(|root| saved_audio_in(&recap_block_folder(root, &text)))
+            else {
+                return Ok(None);
+            };
+            files.push(allow_saved_audio(&app, path, duration).map_err(|error| error.to_string())?);
+        }
+        Ok(Some(files))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn recap_block_root<R: Runtime>(app: &AppHandle<R>, variant: Variant) -> Result<PathBuf> {
+    let root = data_root(app)?.join("recap-block-speech");
+    // Preserve access to the existing base-model audio.
+    Ok(if variant == Variant::RuStress {
+        root.join(variant.id())
+    } else {
+        root
+    })
+}
+
+fn recap_block_folder(root: &Path, text: &str) -> PathBuf {
+    root.join(format!("{:x}", md5::compute(text.as_bytes())))
+}
+
+fn build_audio<R: Runtime>(
     app: &AppHandle<R>,
-    meeting_id: &str,
-    generation: u64,
     markdown: &str,
     folder: &Path,
+    variant: Variant,
+    regenerate: bool,
+    keep_running: impl Fn() -> bool,
+    progress: impl Fn(usize, usize, &Path) -> Result<()>,
 ) -> Result<bool> {
     let _worker = WORKER
         .lock()
         .map_err(|_| anyhow!("The speech worker lock is poisoned"))?;
     let Some(preparation_permit) =
-        tauri::async_runtime::block_on(crate::background_work::acquire_while(|| {
-            is_current(meeting_id, generation)
-        }))
+        tauri::async_runtime::block_on(crate::background_work::acquire_while(&keep_running))
     else {
         return Ok(false);
     };
@@ -461,10 +423,11 @@ fn build<R: Runtime>(
     if chunks.is_empty() {
         bail!("There is nothing to read in this summary");
     }
-    let variant = speaking_variant(app);
     let wanted = digest(variant.id(), &chunks);
-    if read_timings(folder)
-        .is_some_and(|timings| timings.digest == wanted && folder.join(&timings.audio).is_file())
+    if !regenerate
+        && read_timings(folder).is_some_and(|timings| {
+            timings.digest == wanted && folder.join(&timings.audio).is_file()
+        })
     {
         return Ok(true);
     }
@@ -473,41 +436,40 @@ fn build<R: Runtime>(
     let total = chunks.len();
     let mut sentences: Vec<PathBuf> = Vec::with_capacity(total);
     let mut synthesized = 0;
+    let fresh_sentences = folder.join("fresh-sentences");
     drop(preparation_permit);
     for (index, (_, chunk)) in chunks.iter().enumerate() {
-        if !is_current(meeting_id, generation) {
+        if !keep_running() {
             return Ok(false);
         }
-        let path = sentence_path(app, variant.id(), chunk)?;
-        if !path.is_file() {
+        let path = if regenerate {
+            fresh_sentences.join(format!("{index}.wav"))
+        } else {
+            sentence_path(app, variant.id(), chunk)?
+        };
+        if regenerate || !path.is_file() {
             let partial = path.with_extension("partial.wav");
-            if !engine(app)?.synthesize(chunk, &partial, || is_current(meeting_id, generation))? {
+            if !engine(app, variant)?.synthesize(chunk, &partial, &keep_running)? {
                 return Ok(false);
             }
             std::fs::rename(&partial, &path)?;
             synthesized += 1;
         }
-        sentences.push(path);
         // Cancelled or superseded while this sentence was synthesized.
-        if !is_current(meeting_id, generation) {
+        if !keep_running() {
             return Ok(false);
         }
-        set_progress(meeting_id, generation, index + 1, total);
-        let _ = app.emit(
-            "summary-audio-progress",
-            serde_json::json!({ "meetingId": meeting_id, "done": index + 1, "total": total }),
-        );
+        progress(index + 1, total, &path)?;
+        sentences.push(path);
     }
 
-    if !is_current(meeting_id, generation) {
+    if !keep_running() {
         return Ok(false);
     }
     let (audio, duration, words) = tauri::async_runtime::block_on(
-        crate::background_worker::pack_speech(app, folder, chunks, sentences, || {
-            is_current(meeting_id, generation)
-        }),
+        crate::background_worker::pack_speech(app, folder, chunks, sentences, &keep_running),
     )?;
-    if !is_current(meeting_id, generation) {
+    if !keep_running() {
         return Ok(false);
     }
     let timings = Timings {
@@ -521,7 +483,7 @@ fn build<R: Runtime>(
     std::fs::write(&partial, serde_json::to_vec(&timings)?)?;
     std::fs::rename(&partial, folder.join(TIMINGS_FILE))?;
     log::info!(
-        "Summary reading for {meeting_id}: {total} sentences ({synthesized} new), {duration:.1}s of audio, in {:.1}s",
+        "Prepared speech: {total} sentences ({synthesized} new), {duration:.1}s of audio, in {:.1}s",
         started.elapsed().as_secs_f32()
     );
     Ok(true)

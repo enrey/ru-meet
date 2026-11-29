@@ -52,38 +52,51 @@ const RUNTIME: Option<RuntimeArchive> = Some(RuntimeArchive {
 const RUNTIME: Option<RuntimeArchive> = None;
 
 struct ModelFile {
+    repo: &'static str,
+    revision: &'static str,
     /// Name inside the variant directory, as `qwen.rs` expects it.
     local: &'static str,
     remote: &'static str,
     size: u64,
+    sha256: Option<&'static str>,
 }
 
-struct Checkpoint {
-    repo: &'static str,
-    revision: &'static str,
-    files: [ModelFile; 2],
-}
+const BASE_REPO: &str = "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF";
+const BASE_REVISION: &str = "ca27d74bc954b73dadab5b71ca265d87fc861a7c";
+const BASE_CODEC: ModelFile = ModelFile {
+    repo: BASE_REPO,
+    revision: BASE_REVISION,
+    local: "mmproj.gguf",
+    remote: "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
+    size: 446_422_912,
+    sha256: None,
+};
+const RU_STRESS_REVISION: &str = "2b715d40ea8d655fc3392802e0d0e4c6fdc0793c";
 
-/// Only the 1.7B checkpoint is published in the format `llama-tts` reads
-/// (a backbone plus an `mmproj` codec); the 0.6B one is installed by hand.
-fn checkpoint(variant: Variant) -> Option<Checkpoint> {
+fn checkpoint(variant: Variant) -> Option<[ModelFile; 2]> {
     match variant {
-        Variant::Large => Some(Checkpoint {
-            repo: "ggml-org/Qwen3-TTS-12Hz-1.7B-Base-GGUF",
-            revision: "ca27d74bc954b73dadab5b71ca265d87fc861a7c",
-            files: [
-                ModelFile {
-                    local: "model.gguf",
-                    remote: "Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf",
-                    size: 1_035_965_280,
-                },
-                ModelFile {
-                    local: "mmproj.gguf",
-                    remote: "mmproj-Qwen3-TTS-12Hz-1.7B-Base-Q8_0.gguf",
-                    size: 446_422_912,
-                },
-            ],
-        }),
+        Variant::Large => Some([
+            ModelFile {
+                repo: BASE_REPO,
+                revision: BASE_REVISION,
+                local: "model.gguf",
+                remote: "Qwen3-TTS-12Hz-1.7B-Base-Q4_K_M.gguf",
+                size: 1_035_965_280,
+                sha256: None,
+            },
+            BASE_CODEC,
+        ]),
+        Variant::RuStress => Some([
+            ModelFile {
+                repo: "enrey/Qwen3-TTS-12Hz-1.7B-RU-Stress-CF-GGUF",
+                revision: RU_STRESS_REVISION,
+                local: "model.gguf",
+                remote: "Qwen3-TTS-12Hz-1.7B-RU-Stress-CF-Q4_K_M.gguf",
+                size: 1_035_965_344,
+                sha256: Some("2038e3ff01b6012a34c893b3a06b3edbb63b2628802cfa9ac152d5a5f1492e8f"),
+            },
+            BASE_CODEC,
+        ]),
         Variant::Small => None,
     }
 }
@@ -133,14 +146,13 @@ pub(super) async fn install<R: Runtime>(app: &AppHandle<R>, variant: Variant) ->
     let runtime = RUNTIME
         .as_ref()
         .ok_or_else(|| anyhow!("Reading aloud is not available on this platform"))?;
-    let checkpoint = checkpoint(variant)
+    let files = checkpoint(variant)
         .ok_or_else(|| anyhow!("{} cannot be downloaded; install it by hand", variant.label()))?;
 
     let runtime_dir = runtime_root(app)?;
     let model_dir = models_root(app)?.join(variant.id());
     let runtime_missing = !runtime_dir.join(super::qwen::executable_name()).is_file();
-    let missing: Vec<&ModelFile> = checkpoint
-        .files
+    let missing: Vec<&ModelFile> = files
         .iter()
         .filter(|file| !has_size(&model_dir.join(file.local), file.size))
         .collect();
@@ -163,12 +175,17 @@ pub(super) async fn install<R: Runtime>(app: &AppHandle<R>, variant: Variant) ->
     for file in missing {
         let url = format!(
             "https://huggingface.co/{}/resolve/{}/{}",
-            checkpoint.repo, checkpoint.revision, file.remote
+            file.repo, file.revision, file.remote
         );
         let message = format!("Downloading the speech model… ({})", file.remote);
-        download(&client, &url, &model_dir.join(file.local), file.size, None, &mut |bytes| {
-            progress.emit(bytes, &message)
-        })
+        download(
+            &client,
+            &url,
+            &model_dir.join(file.local),
+            file.size,
+            file.sha256,
+            &mut |bytes| progress.emit(bytes, &message),
+        )
         .await?;
         progress.done += file.size;
     }

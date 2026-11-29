@@ -13,6 +13,7 @@ fn main() {
     }
     app_lib::logging::init();
     app_lib::run_background_worker();
+    app_lib::run_tts_server();
 
     // Async logger will be initialized lazily when first needed (after Tauri runtime starts)
     log::info!("Starting application...");

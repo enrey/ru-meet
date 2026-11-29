@@ -54,7 +54,7 @@ function ConditionalImportDialog({
   const { betaFeatures } = useConfig();
 
   // Only mount ImportAudioDialog (and its hooks/listeners) when feature is enabled
-  if (!betaFeatures.importAndRetranscribe) {
+  if (!betaFeatures.importAudio) {
     return null;
   }
 
@@ -189,9 +189,9 @@ export default function RootLayout({
     // Check if beta features are enabled (read from localStorage directly since we're outside ConfigProvider)
     const betaFeatures = loadBetaFeatures();
 
-    if (!betaFeatures.importAndRetranscribe) {
+    if (!betaFeatures.importAudio) {
       toast.error(t('Beta feature disabled'), {
-        description: t('Enable "Import Audio & Retranscribe" in Settings > Beta to use this feature.')
+        description: t('Enable "Import Audio" in Settings > Beta to use this feature.')
       });
       return;
     }
@@ -223,7 +223,7 @@ export default function RootLayout({
     const setupListeners = async () => {
       // Drag enter/over - show overlay only if beta feature is enabled
       const unlistenDragEnter = await listen('tauri://drag-enter', () => {
-        if (loadBetaFeatures().importAndRetranscribe) {
+        if (loadBetaFeatures().importAudio) {
           setShowDropOverlay(true);
         }
       });

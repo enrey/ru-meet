@@ -164,22 +164,13 @@ fn meeting_stages<R: Runtime>(
         _ => MeetingStage::new(StageState::None),
     };
 
-    use crate::audio::tts::summary_audio::{listed_reading, ListedReading};
-    let speech = if !has_summary {
-        MeetingStage::new(StageState::None)
+    let speech = MeetingStage::new(if crate::audio::tts::summary_audio::has_saved_reading(
+        app, &row.id, row.folder_path.as_deref(),
+    ) {
+        StageState::Done
     } else {
-        match listed_reading(
-            app,
-            &row.id,
-            row.folder_path.as_deref(),
-            row.summary_markdown.as_deref(),
-        ) {
-            ListedReading::None => MeetingStage::new(StageState::None),
-            ListedReading::Preparing => MeetingStage::new(StageState::Running),
-            ListedReading::Ready => MeetingStage::new(StageState::Done),
-            ListedReading::Failed(message) => MeetingStage::failed(Some(message)),
-        }
-    };
+        StageState::None
+    });
 
     MeetingStages {
         transcript,
@@ -742,7 +733,7 @@ pub async fn api_save_model_config<R: Runtime>(
         return Err(e.to_string());
     }
 
-    // Skip API key saving for custom-openai provider (it uses customOpenAIConfig JSON instead)
+    // Custom OpenAI keeps its API key with the separate connection settings.
     if let Some(key) = api_key {
         if !key.is_empty() && provider != "custom-openai" {
             log_info!("🔑 API key provided, saving...");

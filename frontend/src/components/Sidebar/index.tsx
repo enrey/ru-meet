@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Home, Library, ListTodo, Loader2, Mic, Moon, PanelLeftClose, PanelLeftOpen, Settings, Square, Sun, Unplug, Upload, UserRound } from 'lucide-react';
+import { Home, Library, ListTodo, Loader2, Mic, Moon, NotebookText, PanelLeftClose, PanelLeftOpen, Settings, Square, Sun, Unplug, Upload, UserRound } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useSidebar } from './SidebarProvider';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -160,6 +160,14 @@ const Sidebar: React.FC = () => {
 
         <NavItem
           collapsed={isCollapsed}
+          icon={<NotebookText aria-hidden className="h-5 w-5" />}
+          label={t('Lecture recaps')}
+          active={pathname === '/lecture-recaps' || pathname?.startsWith('/lecture-recaps/')}
+          onClick={() => router.push('/lecture-recaps')}
+        />
+
+        <NavItem
+          collapsed={isCollapsed}
           icon={<UserRound className="h-5 w-5" />}
           label={t('Voices')}
           active={pathname === '/voices'}
@@ -177,7 +185,7 @@ const Sidebar: React.FC = () => {
           iconBadge={(tasksRunning || failedTasks > 0) && <span aria-hidden className={`absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full ring-2 ring-white ${tasksRunning ? 'bg-indigo-500 motion-safe:animate-pulse' : 'bg-red-500'}`} />}
         />
 
-        {betaFeatures.importAndRetranscribe && (
+        {betaFeatures.importAudio && (
           <NavItem
             collapsed={isCollapsed}
             icon={<Upload className="h-5 w-5" />}

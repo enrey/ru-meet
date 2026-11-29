@@ -52,7 +52,9 @@ pub mod openrouter;
 pub mod parakeet_engine;
 pub mod portable;
 pub mod processing;
+mod recaps;
 pub mod release_notes;
+pub use audio::tts::server::run_if_requested as run_tts_server;
 pub use background_worker::run_if_requested as run_background_worker;
 pub mod state;
 pub mod summary;
@@ -757,12 +759,25 @@ pub fn run() {
             // Playback device detection (Bluetooth warning)
             audio::recording_commands::get_active_audio_output,
             // Reading the summary aloud
-            audio::tts::tts_summary_audio,
-            audio::tts::tts_prepare_summary_audio,
+            audio::tts::summary_audio::tts_recap_block_audio,
+            audio::tts::summary_audio::tts_recap_blocks_ready,
+            audio::tts::summary_audio::tts_recap_cached_audio,
+            recaps::list_recaps,
+            recaps::get_recap,
+            recaps::meeting_recap_status,
+            recaps::create_meeting_recap,
+            recaps::rename_recap,
+            recaps::save_recap_text,
+            recaps::create_recap,
+            recaps::pick_recap_media,
+            recaps::list_recap_transcripts,
+            recaps::add_recap_source,
+            recaps::edit_recap_source,
+            recaps::remove_recap_source,
+            recaps::generate_recap,
             audio::tts::tts_get_status,
             audio::tts::tts_set_settings,
             audio::tts::tts_download_model,
-            audio::tts::tts_cancel_summary_audio,
             processing::process_meeting,
             automation::get_auto_summary,
             automation::set_auto_summary,

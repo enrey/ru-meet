@@ -17,14 +17,14 @@
 
 export interface BetaFeatures {
   /**
-   * Import audio files and retranscribe existing meetings with different language settings
+   * Import audio files as new meetings.
    * @since v0.3.0
    */
-  importAndRetranscribe: boolean;
+  importAudio: boolean;
 }
 
 export const DEFAULT_BETA_FEATURES: BetaFeatures = {
-  importAndRetranscribe: true, // Default: enabled
+  importAudio: true, // Default: enabled
 };
 
 
@@ -32,14 +32,14 @@ export const DEFAULT_BETA_FEATURES: BetaFeatures = {
  * Human-readable feature names for UI display
  */
 export const BETA_FEATURE_NAMES: Record<keyof BetaFeatures, string> = {
-  importAndRetranscribe: 'Import Audio & Retranscribe',
+  importAudio: 'Import Audio',
 };
 
 /**
  * Feature descriptions for UI tooltips/help text
  */
 export const BETA_FEATURE_DESCRIPTIONS: Record<keyof BetaFeatures, string> = {
-  importAndRetranscribe: 'Import audio files to transcribe or retranscribe existing meetings with different language settings.',
+  importAudio: 'Import and transcribe audio files as new meetings.',
 };
 
 /**
@@ -61,9 +61,12 @@ export function loadBetaFeatures(): BetaFeatures {
   try {
     const saved = localStorage.getItem('betaFeatures');
     if (saved) {
-      const parsed = JSON.parse(saved) as Partial<BetaFeatures>;
-      // Merge with defaults to handle missing keys (graceful degradation)
-      return { ...DEFAULT_BETA_FEATURES, ...parsed };
+      const parsed = JSON.parse(saved) as (Partial<BetaFeatures> & { importAndRetranscribe?: boolean }) | null;
+      // Older versions stored the import preference under a shared flag.
+      const importAudio = parsed?.importAudio ?? parsed?.importAndRetranscribe;
+      if (typeof importAudio === 'boolean') {
+        return { ...DEFAULT_BETA_FEATURES, importAudio };
+      }
     }
   } catch (error) {
     console.error('[BetaFeatures] Failed to load from localStorage:', error);

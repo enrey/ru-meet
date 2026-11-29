@@ -15,12 +15,17 @@ export function DockedMeetingPlayer() {
   const { t } = useI18n();
   const router = useRouter();
   const player = useMeetingPlayer();
-  const visible = Boolean(player?.session && player.started && player.session.meetingId !== player.visibleMeetingId);
+  const session = player?.session;
+  const page = player?.visiblePage;
+  const sessionPageId = session?.recapBlock?.recapId ?? session?.meetingId;
+  const hasPagePlayer = page?.id === sessionPageId && (page?.kind === 'meeting' || session?.track === 'summary');
+  const visible = Boolean(session && player.started && !hasPagePlayer);
 
   useSpaceToggle(visible, player?.toggle);
 
   if (!player?.session || !visible) return null;
-  const { meetingId, title, track } = player.session;
+  const { meetingId, title, track, recapBlock } = player.session;
+  const recapId = track === 'summary' ? recapBlock?.recapId ?? meetingId : null;
 
   return (
     <div className="@container relative shrink-0 border-b border-slate-200">
@@ -31,8 +36,10 @@ export function DockedMeetingPlayer() {
           <>
             <button
               type="button"
-              onClick={() => router.push(`/meeting-details?id=${encodeURIComponent(meetingId)}`)}
-              title={t('Open meeting')}
+              onClick={() => router.push(recapId
+                ? `/lecture-recaps/detail?id=${encodeURIComponent(recapId)}&view=paragraphs`
+                : `/meeting-details?id=${encodeURIComponent(meetingId)}`)}
+              title={t(recapId ? 'Open recap' : 'Open meeting')}
               className="flex min-w-0 max-w-[16rem] shrink items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950"
             >
               {track === 'summary'
@@ -40,7 +47,12 @@ export function DockedMeetingPlayer() {
                 : <AudioLines className="h-4 w-4 shrink-0 text-indigo-500" />}
               <span className="truncate">{title}</span>
             </button>
-            {track === 'summary' && <TrackBadge track="summary" />}
+            {recapBlock
+              ? <span className="shrink-0 rounded-full bg-violet-50 px-2 py-0.5 text-xs text-violet-700">{t('Block audio')}</span>
+              : track === 'summary' && <TrackBadge track="summary" />}
+            {player.buffering && (
+              <span role="status" className="min-w-0 truncate text-xs text-slate-600">{t('Waiting for the next speech fragment')}</span>
+            )}
           </>
         )}
       />

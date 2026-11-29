@@ -11,8 +11,7 @@ import { getSummaryModelSizeLabel } from '@/lib/onboarding-summary-model';
 import { getDiarizationModelInfo } from '@/lib/diarization-models';
 import { useI18n } from '@/lib/i18n';
 
-/** The only checkpoint the app can download (`audio::tts::install`). */
-const TTS_MODEL = '1.7b';
+const TTS_MODEL = '1.7b-ru-stress';
 
 type Download ={ status: 'waiting' | 'downloading' | 'completed' | 'error'; progress: number; error?: string };
 const waiting: Download = { status: 'waiting', progress: 0 };
@@ -229,7 +228,7 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
         {downloadTranscription && card(label, transcriptionProvider === 'gigaam' ? '~186 MB' : '~670 MB', transcription, () => { void retryTranscription(); })}
         {downloadSummary && card(t('Local summarization model'), getSummaryModelSizeLabel(selectedSummaryModel || recommendedSummaryModel), summary, () => { void retrySummary(); })}
         {downloadDiarization && card(t('Speaker diarization'), `${getDiarizationModelInfo(diarizationEngine).name} · ${getDiarizationModelInfo(diarizationEngine).size}`, diarization, () => { void retryDiarization(); })}
-        {downloadTts && ttsAvailable && card(t('Reading summaries aloud'), 'Qwen3-TTS 1.7B · ~1.5 GB', tts, downloadSpeechModel)}
+        {downloadTts && ttsAvailable && card(t('Reading summaries aloud'), t('Qwen3-TTS 1.7B RU-Stress · ~1.5 GB'), tts, downloadSpeechModel)}
         {!downloadTranscription && !downloadSummary && !downloadDiarization && !downloadTts &&<p className="rounded-lg bg-slate-100 p-4 text-sm text-slate-700">{t('No models selected for download. Recording will need a transcription model later.')}</p>}
         <div className="flex gap-3"><Button variant="outline" onClick={goPrevious}>{t('Back')}</Button><Button className="flex-1 bg-indigo-600 text-white hover:bg-indigo-700" disabled={isCompleting} onClick={() => { void continueSetup(); }}>{isCompleting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{t('Continue')}</Button></div>
       </div>

@@ -407,6 +407,7 @@ impl SummaryService {
         // Get CustomOpenAI config if provider is CustomOpenAI
         let (
             custom_openai_endpoint,
+            custom_openai_model,
             custom_openai_api_key,
             custom_openai_max_tokens,
             custom_openai_temperature,
@@ -417,6 +418,7 @@ impl SummaryService {
                     info!("Using configured custom OpenAI endpoint");
                     (
                         Some(config.endpoint),
+                        Some(config.model),
                         config.api_key,
                         config.max_tokens.map(|t| t as u32),
                         config.temperature,
@@ -435,8 +437,9 @@ impl SummaryService {
                 }
             }
         } else {
-            (None, None, None, None, None)
+            (None, None, None, None, None, None)
         };
+        let model_name = custom_openai_model.unwrap_or(model_name);
 
         // For CustomOpenAI, use its API key (if any) instead of the empty string
         let final_api_key = if provider == LLMProvider::CustomOpenAI {
@@ -651,7 +654,6 @@ impl SummaryService {
                             ),
                         }
                         info!("Summary saved successfully for meeting_id: {}", meeting_id);
-                        crate::audio::tts::prepare_if_automatic(&app, &meeting_id);
                     }
                     Ok(false) => {
                         crate::tasks::cancel_current();

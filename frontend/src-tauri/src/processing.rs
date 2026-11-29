@@ -1,7 +1,4 @@
-//! Background processing of a saved recording: speakers, summary, reading
-//! aloud - whatever is missing or failed, one after another, without any page
-//! being open. Each step follows the settings: speakers only when diarization
-//! is on, the reading only when it is installed and on.
+//! Identify speakers and summarize a saved recording in the background.
 //!
 //! The steps themselves are the existing background jobs; this only chains
 //! them, deciding from the same stages the library shows.
@@ -27,7 +24,6 @@ const DEFAULT_TEMPLATE: &str = "standard_meeting";
 pub enum Step {
     Speakers,
     Summary,
-    Speech,
 }
 
 static RUNS: Lazy<Mutex<HashMap<String, Step>>> = Lazy::new(|| Mutex::new(HashMap::new()));
@@ -121,15 +117,12 @@ async fn run<R: Runtime>(app: &AppHandle<R>, meeting_id: &str, requested: bool) 
     let first = snapshot(app, &pool, meeting_id).await?;
     let diarization_on = crate::audio::diarization::get_diarization_settings()
         .is_ok_and(|settings| settings.enabled);
-    let can_speak = crate::audio::tts::commands::can_speak(app);
-
     let speakers = first.stages.speakers.state;
     let need_speakers =
         (diarization_on && first.folder_path.is_some() && speakers != StageState::Done)
             || speakers == StageState::Running;
     let need_summary = first.stages.summary.state != StageState::Done;
-    let need_speech = can_speak && first.stages.speech.state != StageState::Done;
-    if !need_speakers && !need_summary && !need_speech {
+    if !need_speakers && !need_summary {
         return Ok(Outcome::NothingToDo);
     }
 
@@ -151,7 +144,7 @@ async fn run<R: Runtime>(app: &AppHandle<R>, meeting_id: &str, requested: bool) 
         if !requested && first.stages.summary.state != StageState::Running
             && !automatic_summary_available(app, &pool).await? {
             // Nothing is queued for later installation. Already completed
-            // stages stay saved, and no reading is created without a summary.
+            // stages stay saved.
             return Ok(if need_speakers { Outcome::Done { failed } } else { Outcome::NothingToDo });
         }
         set_step(app, meeting_id, Step::Summary);
@@ -177,18 +170,6 @@ async fn run<R: Runtime>(app: &AppHandle<R>, meeting_id: &str, requested: bool) 
         }
     }
 
-    if can_speak {
-        // A new summary starts its reading by itself when that is turned on.
-        let speech = snapshot(app, &pool, meeting_id).await?.stages.speech.state;
-        if speech != StageState::Done {
-            set_step(app, meeting_id, Step::Speech);
-            match run_speech(app, &pool, meeting_id, speech == StageState::Running).await {
-                Finished::Done => {}
-                Finished::Failed => failed.push(Step::Speech),
-                Finished::Stopped => return Ok(Outcome::Stopped { step: Step::Speech }),
-            }
-        }
-    }
     Ok(Outcome::Done { failed })
 }
 
@@ -287,34 +268,6 @@ async fn run_summary<R: Runtime>(
             StageState::Failed => return Ok(Finished::Failed),
             // Cancelled: the process is gone without a result.
             StageState::None => return Ok(Finished::Stopped),
-        }
-    }
-}
-
-async fn run_speech<R: Runtime>(
-    app: &AppHandle<R>,
-    pool: &sqlx::SqlitePool,
-    meeting_id: &str,
-    already_running: bool,
-) -> Finished {
-    if !already_running {
-        if let Err(error) =
-            crate::audio::tts::tts_prepare_summary_audio(app.clone(), meeting_id.to_string())
-        {
-            log::warn!("Processing {meeting_id}: reading aloud could not start: {error}");
-            return Finished::Failed;
-        }
-    }
-    loop {
-        tokio::time::sleep(POLL).await;
-        match snapshot(app, pool, meeting_id)
-            .await
-            .map(|s| s.stages.speech.state)
-        {
-            Ok(StageState::Running) => continue,
-            Ok(StageState::Done) => return Finished::Done,
-            Ok(StageState::None) => return Finished::Stopped,
-            Ok(StageState::Failed) | Err(_) => return Finished::Failed,
         }
     }
 }

@@ -2,9 +2,10 @@
 
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
-import { Download, Loader2, Volume2 } from "lucide-react"
+import { Download, Volume2 } from "lucide-react"
 import { Button } from "./ui/button"
-import { useCallback, useEffect, useState } from "react"
+import { Progress } from "./ui/progress"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import {
   Select,
@@ -26,51 +27,66 @@ interface TtsModel {
 interface TtsStatus {
   enabled: boolean
   model: string
-  autoPrepare: boolean
+  unloadAfterMinutes: number
   models: TtsModel[]
   problem: string | null
 }
 
-/**
- * Turn reading summaries aloud on or off, and pick which Qwen3-TTS checkpoint
- * reads them. A checkpoint that is not on disk cannot be selected; the ones the
- * app can fetch get a Download button.
- */
+interface TtsSettings {
+  enabled: boolean
+  model: string
+  unloadAfterMinutes: number
+}
+
+/** Minutes without speech before the loaded model is freed; 0 = keep it loaded. */
+const UNLOAD_OPTIONS = [1, 5, 15, 30, 0]
+
 export function SummarySpeechSettings() {
   const { t } = useI18n()
   const [status, setStatus] = useState<TtsStatus | null>(null)
   const [isSaving, setIsSaving] = useState(false)
+  const [pendingModel, setPendingModel] = useState<string | null>(null)
   const [download, setDownload] = useState<{ model: string; progress: number } | null>(null)
+  const requestedDownload = useRef(false)
 
   const refresh = useCallback(() => {
-    void invoke<TtsStatus>("tts_get_status")
+    return invoke<TtsStatus>("tts_get_status")
       .then(setStatus)
       .catch((error) => console.error("Could not read TTS status:", error))
   }, [])
 
   useEffect(() => {
-    refresh()
+    void refresh()
     const unlisten = listen<{ model: string; progress: number }>("tts-download-progress", ({ payload }) => {
-      setDownload(payload.progress < 100 ? payload : null)
+      if (payload.progress < 100 || requestedDownload.current) {
+        setDownload(payload)
+      } else {
+        setDownload(null)
+        void refresh()
+      }
     })
     return () => { void unlisten.then((stop) => stop()) }
   }, [refresh])
 
   const downloadModel = async (model: string) => {
+    if (requestedDownload.current) return
+    requestedDownload.current = true
     setDownload({ model, progress: 0 })
     try {
       await invoke("tts_download_model", { model })
+      setPendingModel(null)
       toast.success(translate("The speech model is ready"))
     } catch (error) {
       toast.error(translate("Could not download the speech model"), { description: String(error) })
     } finally {
+      await refresh()
+      requestedDownload.current = false
       setDownload(null)
-      refresh()
     }
   }
 
   const save = useCallback(
-    async (next: { enabled: boolean; model: string; autoPrepare: boolean }) => {
+    async (next: TtsSettings) => {
       setIsSaving(true)
       try {
         await invoke("tts_set_settings", { settings: next })
@@ -87,8 +103,26 @@ export function SummarySpeechSettings() {
 
   if (!status) return null
 
-  const installed = status.models.filter((model) => model.installed)
-  const isInstalled = installed.length > 0 && status.problem === null
+  const models = status.models.filter((model) => model.installed || model.downloadable)
+  const activeModel = models.find((model) => model.installed && model.id === status.model)
+    ?? models.find((model) => model.installed)
+  const isInstalled = Boolean(activeModel) && status.problem === null
+  const selectedModel = models.find((model) => model.id === (download?.model ?? pendingModel ?? activeModel?.id ?? status.model))
+    ?? models[0]
+  const busy = isSaving || download !== null
+
+  function selectModel(id: string) {
+    const model = models.find((entry) => entry.id === id)
+    if (!model || !status) return
+    if (model.installed) {
+      setPendingModel(null)
+      if (id !== status.model) {
+        void save({ enabled: status.enabled, model: id, unloadAfterMinutes: status.unloadAfterMinutes })
+      }
+    } else {
+      setPendingModel(id)
+    }
+  }
 
   return (
     <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
@@ -97,14 +131,11 @@ export function SummarySpeechSettings() {
           <div className="flex items-center gap-2 mb-2">
             <Volume2 className="h-5 w-5 text-slate-600" />
             <h3 className="text-lg font-semibold text-slate-900">
-              {t("Read summaries aloud")}
+              {t("Read recaps aloud")}
             </h3>
-            <span className="px-2 py-0.5 text-xs font-medium bg-yellow-100 text-yellow-800 rounded-full">
-              {t("BETA")}
-            </span>
           </div>
           <p className="text-sm text-slate-600">
-            {t("Adds a play button next to the summary. Speech is synthesized on this machine, offline.")}
+            {t("Generate audio for recap blocks on this computer, offline.")}
           </p>
           <p className="mt-2 text-xs text-slate-500">
             {isInstalled
@@ -116,81 +147,85 @@ export function SummarySpeechSettings() {
         <div className="ml-6">
           <Switch
             checked={status.enabled && isInstalled}
-            disabled={!isInstalled || isSaving}
+            disabled={!isInstalled || busy}
             onCheckedChange={(checked) =>
-              void save({ enabled: checked, model: status.model, autoPrepare: status.autoPrepare })
+              void save({ enabled: checked, model: status.model, unloadAfterMinutes: status.unloadAfterMinutes })
             }
           />
         </div>
       </div>
 
-      {status.models.length > 0 && (
-        <div className="mt-4 flex items-center justify-between gap-4 border-t border-slate-100 pt-4">
+      {selectedModel && (
+        <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-sm font-medium text-slate-900">{t("Model")}</p>
+            <label htmlFor="speech-model" className="text-sm font-medium text-slate-900">{t("Model")}</label>
             <p className="text-xs text-slate-500">
-              {t("Applies to the next summary you play.")}
+              {selectedModel.installed
+                ? t("Applies to new recap audio.")
+                : activeModel && status.enabled && t("Currently using {model}", { model: activeModel.label })}
             </p>
           </div>
-          <Select
-            value={status.model}
-            disabled={!status.enabled || isSaving}
-            onValueChange={(value) =>
-              void save({ enabled: status.enabled, model: value, autoPrepare: status.autoPrepare })
-            }
-          >
-            <SelectTrigger className="w-60">
-              <SelectValue placeholder={t("Select a model")} />
-            </SelectTrigger>
-            <SelectContent>
-              {status.models.map((model) => (
-                <SelectItem
-                  key={model.id}
-                  value={model.id}
-                  disabled={!model.installed}
-                >
-                  {model.label}
-                  {model.installed ? "" : ` — ${t("not installed")}`}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="w-full shrink-0 sm:w-60">
+            <Select value={selectedModel.id} disabled={busy} onValueChange={selectModel}>
+              <SelectTrigger id="speech-model">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {models.map((model) => (
+                  <SelectItem key={model.id} value={model.id}>{model.label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {download?.model === selectedModel.id ? (
+              <div className="mt-2 space-y-1.5">
+                <div className="flex justify-between gap-2 text-xs text-slate-600">
+                  <span role="status">{t("Downloading...")}</span>
+                  <span aria-hidden="true" className="tabular-nums">{download.progress}%</span>
+                </div>
+                <Progress aria-label={t("Downloading...")} value={download.progress} />
+              </div>
+            ) : !selectedModel.installed && (
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-600">{t("Up to 1.5 GB")}</span>
+                <Button type="button" size="sm" disabled={busy} onClick={() => void downloadModel(selectedModel.id)}>
+                  <Download aria-hidden="true" /> {t("Download")}
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {status.models.filter((model) => !model.installed && model.downloadable).map((model) => (
-        <div key={model.id} className="mt-4 flex items-center justify-between gap-4 border-t border-slate-100 pt-4">
+      {isInstalled && (
+        <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-sm font-medium text-slate-900">{model.label}</p>
-            <p className="text-xs text-slate-500">{t("~1.5 GB with the speech runtime. Downloaded from Hugging Face and the llama.cpp releases.")}</p>
+            <label htmlFor="speech-unload" className="text-sm font-medium text-slate-900">{t("Unload the speech model when idle")}</label>
+            <p className="text-xs text-slate-500">
+              {t("While loaded, the model answers at once but keeps video memory busy. A recording always frees it.")}
+            </p>
           </div>
-          {download?.model === model.id ? (
-            <span className="flex shrink-0 items-center gap-1.5 text-sm font-medium text-indigo-600">
-              <Loader2 className="h-4 w-4 animate-spin" /> {download.progress}%
-            </span>
-          ) : (
-            <Button size="sm" disabled={download !== null} onClick={() => void downloadModel(model.id)}>
-              <Download className="mr-1.5 h-4 w-4" /> {t("Download")}
-            </Button>
-          )}
+          <div className="w-full shrink-0 sm:w-60">
+            <Select
+              value={String(status.unloadAfterMinutes)}
+              disabled={busy}
+              onValueChange={(value) =>
+                void save({ enabled: status.enabled, model: status.model, unloadAfterMinutes: Number(value) })
+              }
+            >
+              <SelectTrigger id="speech-unload">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {UNLOAD_OPTIONS.map((minutes) => (
+                  <SelectItem key={minutes} value={String(minutes)}>
+                    {minutes === 0 ? t("Never") : t("After {minutes} min", { minutes: String(minutes) })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
-      ))}
-
-      <div className="mt-4 flex items-center justify-between gap-4 border-t border-slate-100 pt-4">
-        <div>
-          <p className="text-sm font-medium text-slate-900">{t("Read new summaries right away")}</p>
-          <p className="text-xs text-slate-500">
-            {t("Each new or edited summary is read into a file in the background, so it plays at once. Off: only when you press Play.")}
-          </p>
-        </div>
-        <Switch
-          checked={status.autoPrepare}
-          disabled={!status.enabled || !isInstalled || isSaving}
-          onCheckedChange={(checked) =>
-            void save({ enabled: status.enabled, model: status.model, autoPrepare: checked })
-          }
-        />
-      </div>
+      )}
     </div>
   )
 }
