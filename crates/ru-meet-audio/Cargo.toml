@@ -1,0 +1,19 @@
+[package]
+name = "ru-meet-audio"
+version = "0.1.0"
+description = "CPU-bound audio DSP for Ru-Meet: resampling, filters, mixing, mel features, CTC decoding and VAD segmentation"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+# No Tauri, ONNX Runtime, database or file I/O here: this crate is built at
+# opt-level 3 even in `tauri dev` and is rarely rebuilt (see ADR 0009).
+[dependencies]
+anyhow = { workspace = true }
+ebur128 = "0.1"
+log = "0.4"
+ndarray = "0.17"
+nnnoiseless = "0.5"
+rayon = "1.10"
+rubato = "0.15.0"
+rustfft = "6.4"

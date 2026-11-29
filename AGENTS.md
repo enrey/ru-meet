@@ -19,7 +19,8 @@
 | Test Rust workspace | `cargo test --workspace --target-dir target/agent-validation` (from repository root) |
 | Production build | `pnpm run tauri:build` |
 
-- Use the `herdr` skill to start the app and inspect its logs. The development app runs, or may already be running, as `pnpm run tauri:dev` in the `debug_and_run` pane.
+- Use Herdr Core's `hc` to run the app and read its logs. Read `hc --skill` and use `hc ls --json` to find the terminal whose `where` label ends in `/ build_and_run`. The session uses `HC_TERMINAL_ID`, which can be set while `HERDR_ENV` is empty.
+- Read the terminal with `hc read <id> --lines 80`. If it is at a shell prompt, use `hc send <id> <command>` to run `pnpm run tauri:dev` from `frontend/`.
 - Reserve the default `target/` artifacts for `pnpm run tauri:dev`; run agent Cargo checks and tests only with `--target-dir target/agent-validation` so validation cannot invalidate the interactive development cache.
 
 ## External References
@@ -38,6 +39,7 @@
 
 - Audio capture, transcription, persistence, diarization, and summary orchestration live in the Tauri core; the UI communicates through Tauri commands and events.
 - Keep recording audio and VAD-filtered transcription as separate pipeline paths in `frontend/src-tauri/src/audio/pipeline.rs`.
+- Per-sample/per-frame DSP (resampling, filters, mixing, mel, CTC, VAD segmentation) lives in `crates/ru-meet-audio`, built at `opt-level = 3` in dev while `meetily` stays at `opt-level = 0` (ADR 0009); put new hot loops there instead of raising `meetily` optimization, and keep `ort`, Tauri and I/O out of it.
 - Diarization engines `polyvoice (PyAnnote + WeSpeaker)` (`polyvoice`, the default), `speakrs (PyAnnote + WeSpeaker)` (`speakrs`) and `NVIDIA Sortformer v2` (`parakeet-rs`) implement `DiarizationEngine` in `frontend/src-tauri/src/audio/diarization.rs`. Engine ids in the store are stable: the polyvoice engine keeps its original `pyannote-wespeaker` id.
 - `speakrs` is the accuracy option, not the default: its CPU path pins the embedding session to one thread (`embedding/session.rs`) and runs an FP32 ResNet34, and its `ExecutionMode` has no DirectML variant, so it cannot use the GPU on Windows.
 - The `ndarray-linalg` `[patch.crates-io]` entry must stay (root `Cargo.toml` explains it): it points at `crates/ndarray-linalg-nalgebra`, a pure-Rust nalgebra shim, because the real crate needs an Intel MKL blob on x86_64 and a Fortran compiler on Apple Silicon.

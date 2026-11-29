@@ -3700,7 +3700,6 @@ dependencies = [
  "dashmap",
  "dasp",
  "dirs 5.0.1",
- "ebur128",
  "env_logger",
  "ffmpeg-sidecar",
  "flate2",
@@ -3710,11 +3709,11 @@ dependencies = [
  "infer 0.15.0",
  "lazy_static",
  "libc",
+ "libloading 0.8.9",
  "log",
  "md5",
  "memory-stats",
  "ndarray",
- "nnnoiseless",
  "objc",
  "once_cell",
  "ort",
@@ -3723,12 +3722,11 @@ dependencies = [
  "pulldown-cmark",
  "rand 0.8.6",
  "rayon",
- "realfft",
  "regex",
  "reqwest 0.11.27",
  "ringbuf",
+ "ru-meet-audio",
  "rubato",
- "rustfft",
  "serde",
  "serde_json",
  "sha2",
@@ -5572,6 +5570,20 @@ dependencies = [
  "rten-parallel",
  "smallvec",
  "typeid",
+]
+
+[[package]]
+name = "ru-meet-audio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ebur128",
+ "log",
+ "ndarray",
+ "nnnoiseless",
+ "rayon",
+ "rubato",
+ "rustfft",
 ]
 
 [[package]]

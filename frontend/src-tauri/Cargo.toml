@@ -91,11 +91,11 @@ which = "6.0.1"
 # Bytes
 bytemuck = "1.16.1"
 
-# EBU R128 loudness normalization (professional broadcast standard)
-ebur128 = "0.1"
-
-# Noise suppression - RNNoise-based neural network noise reduction
-nnnoiseless = "0.5"
+# Resampling, live filters (EBU R128, RNNoise), mixing, mel features, CTC and
+# VAD segmentation. Built at opt-level 3 in dev; see ADR 0009.
+ru-meet-audio = { path = "../../crates/ru-meet-audio" }
+# Loads the llama.cpp libraries of the installed TTS runtime (audio/tts/server.rs).
+libloading = "0.8"
 
 # Speech recognition and async utilities
 # NOTE: whisper-rs is declared in platform-specific sections below (macOS/Windows/Linux)
@@ -110,7 +110,6 @@ futures-util = "0.3"
 # now reimplemented directly against this crate in `gigaam_onnx.rs` instead.
 ort = { version = "2.0.0-rc.13" }  # ONNX Runtime shared by Parakeet, direct Silero VAD, and GigaAM
 thiserror = "2.0.16"                # Error handling for Parakeet
-rustfft = "6.4"                      # Mel spectrogram FFT for gigaam_onnx.rs
 # Offline speaker diarization. All engines share the application's ORT
 # runtime; do not enable parakeet-rs defaults, which would load another runtime.
 polyvoice = { version = "1.0.0", default-features = false, features = ["pipeline-native", "vbx"] }
@@ -153,7 +152,6 @@ url = "2.5.0"
 sysinfo = "0.32"
 
 lazy_static = { version = "1.4.0" }
-realfft = "3.4.0"
 regex = "1.11.0"
 ndarray = "0.17"
 bytes = { version = "1.9.0", features = ["serde"] }

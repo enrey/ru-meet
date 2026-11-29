@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/ndarray-linalg-nalgebra",
+    "crates/ru-meet-audio",
     "frontend/src-tauri",
     "llama-helper"
 ]
@@ -34,9 +35,10 @@ ndarray-linalg = { path = "crates/ndarray-linalg-nalgebra" }
 speakrs = { git = "https://github.com/enrey/speakrs", rev = "6093b4830bb222429ade28f34ed6da98d100cefd" }
 
 # Keep development builds compact and fast while retaining line information
-# for useful backtraces.
+# for useful backtraces: line tables only, no variable/type debug info, which
+# shrinks codegen and the PDB of the application crate.
 [profile.dev]
-debug = 1
+debug = "line-tables-only"
 incremental = true
 
 # Diarization uses CPU-heavy hand-written INT8 kernels. Keep them optimized
@@ -70,9 +72,15 @@ opt-level = 3
 [profile.dev.package."*"]
 opt-level = 3
 
-# Our own crate stays at 1: that already removes the bulk of the debug-build
-# penalty in the numeric loops while keeping backtraces and stepping usable
-# and incremental rebuilds fast. Raise to 2 or 3 if the import path still
-# shows up in a stage-timing summary (see `audio/import.rs`).
+# Workspace members are not matched by `"*"`. The per-sample/per-frame code
+# from the list above lives in `ru-meet-audio` (ADR 0009) and is optimized
+# like a dependency; it rarely changes, so it is rarely rebuilt.
+[profile.dev.package.ru-meet-audio]
+opt-level = 3
+
+# The application crate itself (~68k lines) is glue: Tauri commands, sqlx,
+# orchestration. At opt-level 1 LLVM spent ~120s of a 150s rebuild
+# optimizing it on every edit (cargo --timings, 2026-11-28). Keep it
+# unoptimized; move new hot loops into `ru-meet-audio` instead of raising this.
 [profile.dev.package.meetily]
-opt-level = 1
+opt-level = 0

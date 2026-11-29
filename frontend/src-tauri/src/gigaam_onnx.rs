@@ -8,21 +8,20 @@
 //! (matching the crate version used everywhere else in this app) than to
 //! carry a second, pinned-to-a-buggy-version copy of the runtime.
 //!
-//! The mel-spectrogram, CTC greedy decode, vocab loading, and SentencePiece
-//! detokenization below are ported from `transcribe-rs` (MIT licensed):
+//! Vocab loading and SentencePiece detokenization below (and the mel
+//! spectrogram and CTC decode now in `ru_meet_audio`) are ported from `transcribe-rs` (MIT licensed):
 //! <https://github.com/cjpais/transcribe-rs/blob/main/src/onnx/gigaam/mod.rs>
 //! and its sibling `features/mel.rs`, `decode/{ctc,tokens,sentencepiece}.rs>`.
 
 use anyhow::{anyhow, Result};
-use ndarray::Array2;
 use ort::inputs;
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::Session;
 use ort::value::TensorRef;
 use ort::{ortsys, AsPointer};
-use rustfft::{num_complex::Complex, FftPlanner};
+use ru_meet_audio::ctc::{ctc_greedy_decode, CtcEmission};
+use ru_meet_audio::mel::{compute_mel, MelConfig};
 use std::collections::BTreeMap;
-use std::f32::consts::PI;
 use std::ffi::CStr;
 use std::path::Path;
 use std::{ptr, slice};
@@ -73,29 +72,6 @@ impl AcceleratorKind {
 mod word_timing_tests {
     use super::*;
 
-    #[test]
-    fn ctc_keeps_emission_ranges_and_blank_separates_repeated_ids() {
-        let ids = [0, 1, 1, 0, 1, 2, 2, 0];
-        let logits =
-            ndarray::Array3::from_shape_fn(
-                (1, ids.len(), 3),
-                |(_, t, v)| {
-                    if ids[t] == v {
-                        1.0
-                    } else {
-                        0.0
-                    }
-                },
-            );
-        let tokens = ctc_greedy_decode(&logits.view(), ids.len(), 0);
-        assert_eq!(
-            tokens
-                .into_iter()
-                .map(|t| (t.id, t.first_frame, t.end_frame))
-                .collect::<Vec<_>>(),
-            [(1, 1, 3), (1, 4, 5), (2, 5, 7)]
-        );
-    }
 
     #[test]
     fn ctc_sentencepiece_joins_russian_subwords_and_keeps_punctuation_out_of_timing() {
@@ -376,119 +352,6 @@ pub struct TranscriptionResult {
     pub words: Vec<crate::audio::word_timing::WordTiming>,
 }
 
-// ---- Mel spectrogram (ported from transcribe-rs `features/mel.rs`) --------
-
-struct MelConfig {
-    sample_rate: u32,
-    num_mels: usize,
-    n_fft: usize,
-    hop_length: usize,
-    f_min: f32,
-    f_max: Option<f32>,
-}
-
-/// Standard mel spectrogram (GigaAM-style): windowed STFT + mel filterbank + log.
-/// Returns `[num_frames, num_mels]`.
-fn compute_mel(samples: &[f32], config: &MelConfig) -> Array2<f32> {
-    let sr = config.sample_rate as f32;
-    let f_max = config.f_max.unwrap_or(sr / 2.0);
-    let n_fft = config.n_fft;
-    let hop_length = config.hop_length;
-
-    if samples.len() < n_fft {
-        return Array2::zeros((0, config.num_mels));
-    }
-
-    let n_frames = (samples.len() - n_fft) / hop_length + 1;
-    let freq_bins = n_fft / 2 + 1;
-
-    let window = make_hann_window(n_fft);
-    let filterbank = mel_filterbank(config.num_mels, n_fft, sr, config.f_min, f_max);
-
-    let mut planner = FftPlanner::new();
-    let fft = planner.plan_fft_forward(n_fft);
-
-    // Compute STFT power spectrogram [freq_bins, n_frames]
-    let mut power_spec = Array2::<f32>::zeros((freq_bins, n_frames));
-
-    for frame_idx in 0..n_frames {
-        let start = frame_idx * hop_length;
-        let mut fft_buf: Vec<Complex<f32>> = (0..n_fft)
-            .map(|i| Complex::new(samples[start + i] * window[i], 0.0))
-            .collect();
-
-        fft.process(&mut fft_buf);
-
-        for (bin, val) in fft_buf.iter().enumerate().take(freq_bins) {
-            power_spec[[bin, frame_idx]] = val.norm_sqr();
-        }
-    }
-
-    // Apply mel filterbank: [num_mels, freq_bins] @ [freq_bins, n_frames] = [num_mels, n_frames]
-    let mel = filterbank.dot(&power_spec);
-
-    // Log scaling with clamping, then transpose to [n_frames, num_mels]
-    mel.mapv(|v| v.clamp(1e-9, 1e9).ln()).t().to_owned()
-}
-
-fn make_hann_window(length: usize) -> Vec<f32> {
-    (0..length)
-        .map(|i| 0.5 * (1.0 - (2.0 * PI * i as f32 / length as f32).cos()))
-        .collect()
-}
-
-fn mel_filterbank(
-    num_mels: usize,
-    fft_size: usize,
-    sample_rate: f32,
-    low_freq: f32,
-    high_freq: f32,
-) -> Array2<f32> {
-    let num_fft_bins = fft_size / 2 + 1;
-
-    let mel_low = hz_to_mel(low_freq);
-    let mel_high = hz_to_mel(high_freq);
-
-    let num_points = num_mels + 2;
-    let mel_points: Vec<f32> = (0..num_points)
-        .map(|i| mel_low + (mel_high - mel_low) * i as f32 / (num_points - 1) as f32)
-        .collect();
-
-    let hz_points: Vec<f32> = mel_points.iter().map(|&m| mel_to_hz(m)).collect();
-
-    let bin_points: Vec<f32> = hz_points
-        .iter()
-        .map(|&f| f * fft_size as f32 / sample_rate)
-        .collect();
-
-    let mut banks = Array2::zeros((num_mels, num_fft_bins));
-
-    for m in 0..num_mels {
-        let left = bin_points[m];
-        let center = bin_points[m + 1];
-        let right = bin_points[m + 2];
-
-        for k in 0..num_fft_bins {
-            let kf = k as f32;
-            if kf > left && kf < center {
-                banks[[m, k]] = (kf - left) / (center - left);
-            } else if kf >= center && kf < right {
-                banks[[m, k]] = (right - kf) / (right - center);
-            }
-        }
-    }
-
-    banks
-}
-
-fn hz_to_mel(hz: f32) -> f32 {
-    1127.0 * (1.0 + hz / 700.0).ln()
-}
-
-fn mel_to_hz(mel: f32) -> f32 {
-    700.0 * ((mel / 1127.0).exp() - 1.0)
-}
-
 // ---- Vocab loading (ported from transcribe-rs `decode/tokens.rs`) --------
 
 /// Load a vocabulary file where each line is `token id`.
@@ -523,54 +386,6 @@ fn load_vocab(path: &Path) -> Result<(Vec<String>, Option<i32>)> {
 
     log::info!("Loaded {} vocab tokens from {:?}", vocab.len(), path);
     Ok((vocab, blank_idx))
-}
-
-// ---- CTC greedy decode (ported from transcribe-rs `decode/ctc.rs`) -------
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CtcEmission {
-    id: i64,
-    first_frame: usize,
-    end_frame: usize,
-}
-
-/// For each time step, selects the token with highest logit. Skips blank
-/// tokens and consecutive repeated tokens.
-fn ctc_greedy_decode(
-    logits: &ndarray::ArrayView3<f32>,
-    num_frames: usize,
-    blank_id: i64,
-) -> Vec<CtcEmission> {
-    let vocab_size = logits.shape()[2];
-    let mut tokens: Vec<CtcEmission> = Vec::new();
-    let mut prev_id: i64 = -1;
-
-    for t in 0..num_frames {
-        let mut max_val = f32::NEG_INFINITY;
-        let mut max_id: i64 = 0;
-        for v in 0..vocab_size {
-            let val = logits[[0, t, v]];
-            if val > max_val {
-                max_val = val;
-                max_id = v as i64;
-            }
-        }
-
-        if max_id != blank_id {
-            if max_id != prev_id {
-                tokens.push(CtcEmission {
-                    id: max_id,
-                    first_frame: t,
-                    end_frame: t + 1,
-                });
-            } else if let Some(last) = tokens.last_mut() {
-                last.end_frame = t + 1;
-            }
-        }
-        prev_id = max_id;
-    }
-
-    tokens
 }
 
 // ---- SentencePiece detokenization (ported from `decode/sentencepiece.rs`) -
