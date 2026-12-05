@@ -9,7 +9,7 @@
 
 use anyhow::{Context, Result};
 use log::warn;
-use sqlx::SqlitePool;
+use ru_meet_storage::SqlitePool;
 use std::path::{Path, PathBuf};
 
 use crate::database::repositories::{
@@ -183,6 +183,7 @@ pub(crate) async fn export_diarized_transcripts(pool: &SqlitePool, meeting_id: &
     let segments: Vec<_> = rows
         .into_iter()
         .map(|row| crate::api::TranscriptSegment {
+            term_corrections: row.term_corrections(),
             id: row.id,
             text: row.transcript,
             timestamp: row.timestamp,
@@ -195,11 +196,6 @@ pub(crate) async fn export_diarized_transcripts(pool: &SqlitePool, meeting_id: &
                 .recording_source
                 .as_deref()
                 .and_then(super::saved_transcription::RecordingSource::from_str),
-            term_corrections: row
-                .term_corrections
-                .as_deref()
-                .and_then(|s| serde_json::from_str(s).ok())
-                .unwrap_or_default(),
         })
         .collect();
     super::common::write_transcripts_json(&folder, &segments)
@@ -226,6 +222,72 @@ pub async fn export_meeting_transcripts_if_missing(pool: &SqlitePool, meeting_id
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After diarization the dialogue file follows the screen rows: one row
+    /// split by speakers, consecutive turns of one speaker merged.
+    #[tokio::test]
+    async fn diarized_export_follows_the_speaker_rows() {
+        use crate::api::TranscriptSegment;
+        use crate::audio::{diarization::SpeakerTurn, word_timing::WordTiming};
+
+        let pool = ru_meet_storage::testing::memory_pool().await;
+        let folder = tempfile::tempdir().unwrap();
+        let turn = |start, end, speaker: &str| SpeakerTurn {
+            start,
+            end,
+            speaker: speaker.into(),
+        };
+        let text = "Начинаем? «Да». Тогда отправлю документы.";
+        let words = ["Начинаем", "«Да»", "Тогда", "отправлю", "документы"]
+            .into_iter()
+            .zip([(12.1, 12.8), (13.0, 13.22), (13.4, 13.6), (13.7, 14.1), (14.2, 14.8)])
+            .map(|(word, (start, end))| WordTiming {
+                byte_start: text.find(word).unwrap(),
+                start,
+                end,
+            })
+            .collect();
+        let segment = |text: &str, start, end, words| TranscriptSegment {
+            id: String::new(),
+            text: text.into(),
+            timestamp: "00:00:00".into(),
+            audio_start_time: Some(start),
+            audio_end_time: Some(end),
+            duration: Some(end - start),
+            speaker: None,
+            words,
+            recording_source: None,
+            term_corrections: Vec::new(),
+        };
+        let meeting = TranscriptsRepository::save_transcript(
+            &pool,
+            "word timing",
+            &[
+                segment(text, 12.0, 15.0, words),
+                segment("Старая строка", 20.0, 23.0, vec![]),
+            ],
+            Some(folder.path().to_string_lossy().into_owned()),
+        )
+        .await
+        .unwrap();
+        let turns = [
+            turn(12.0, 13.0, "А"),
+            turn(13.0, 13.25, "Б"),
+            turn(13.25, 15.0, "А"),
+            turn(20.0, 22.0, "А"),
+            turn(22.0, 23.0, "Б"),
+        ];
+        TranscriptsRepository::apply_speaker_turns(&pool, &meeting, &turns)
+            .await
+            .unwrap();
+
+        export_diarized_transcripts(&pool, &meeting).await.unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(folder.path().join(TRANSCRIPT_WITH_SPEAKERS_FILE)).unwrap(),
+            "А: Начинаем?\n\nБ: «Да».\n\nА: Тогда отправлю документы. Старая строка\n"
+        );
+    }
 
     fn line(start: f64, text: &str, speaker: Option<&str>) -> ExportLine {
         ExportLine {

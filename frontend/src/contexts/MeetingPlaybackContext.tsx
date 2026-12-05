@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { getRecapSpeechOptions } from '@/lib/recap-speech-options';
 
 export const PLAYBACK_RATES = [0.9, 1, 1.25, 1.5, 2] as const;
 
@@ -28,6 +29,20 @@ export interface PlaybackControls {
   getTime: () => number;
 }
 
+/** A word of a recap block's speech and when it is heard, in seconds into the block. */
+export interface SpokenWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
+interface AudioFile {
+  path: string;
+  duration: number;
+  /** Estimated by the backend; missing for audio saved without them. */
+  words?: SpokenWord[];
+}
+
 /** What a meeting can play: its recording, or its summary read aloud. */
 export type PlaybackTrack = 'recording' | 'summary';
 
@@ -38,20 +53,48 @@ interface PlaybackSession {
   /** Webview URL of the recording. */
   source: string;
   fallbackDuration?: number;
-  recapBlock?: { recapId: string; index: number; text: string; regenerate: boolean; cachedOnly: boolean };
+  recapBlock?: {
+    recapId: string;
+    /** The voiceover of the recap the block is of. */
+    voiceoverId?: string;
+    index: number;
+    text: string;
+    regenerate: boolean;
+    cachedOnly: boolean;
+    /** There is a block before or after it in the queue, to skip to. */
+    hasPrevious: boolean;
+    hasNext: boolean;
+  };
 }
 
 interface RecapPlaybackBlock {
   index: number;
   title: string;
   text: string;
-  savedAudio?: { path: string; duration: number };
+  savedAudio?: AudioFile;
 }
 
-type BlockAudioEvent = {
-  kind: 'chunk' | 'ready';
-  audio: { path: string; duration: number };
-};
+type BlockAudioEvent =
+  | { kind: 'loading' }
+  | { kind: 'chunk' | 'ready'; audio: AudioFile };
+
+type BlockFeedEvent = BlockAudioEvent | { kind: 'error'; message: string };
+
+/** A block's audio as it is voiced, kept until the player reaches the block. */
+interface BlockFeed {
+  events: BlockFeedEvent[];
+  done: boolean;
+  failed: boolean;
+  /** The block playing, fed every event from now on. */
+  listener: ((event: BlockFeedEvent) => void) | null;
+}
+
+/** Ids of the voicing queues, rising even across page reloads. */
+let lastQueueId = 0;
+function nextQueueId() {
+  lastQueueId = Math.max(Date.now(), lastQueueId + 1);
+  return lastQueueId;
+}
 
 interface PlaybackClip {
   source: string;
@@ -60,6 +103,8 @@ interface PlaybackClip {
 
 interface AudioStream {
   clips: (PlaybackClip & { start: number })[];
+  /** The words of every clip so far, on the stream's time. */
+  words: SpokenWord[];
   index: number;
   duration: number;
   wantsPlayback: boolean;
@@ -68,6 +113,8 @@ interface AudioStream {
 }
 
 interface PlaybackPage {
+  /** On a recap's page: the voiceover it shows, whose blocks play in its own player. */
+  voiceoverId?: string;
   kind: 'meeting' | 'recap';
   id: string;
 }
@@ -81,13 +128,20 @@ interface PlayerValue extends PlaybackControls {
   setVisiblePage: (page: PlaybackPage | null) => void;
   /** Load a track, paused where it was last left (or at its start). */
   open: (session: PlaybackSession) => void;
-  playRecapBlocks: (recapId: string, blocks: RecapPlaybackBlock[], regenerateFirst: boolean) => void;
-  lastReadyRecapBlock: { recapId: string; text: string } | null;
-  recapAudioError: { recapId: string; message: string } | null;
+  /** Play `blocks` one after another from `startAt`, voicing each the player reaches. */
+  playRecapBlocks: (recapId: string, blocks: RecapPlaybackBlock[], regenerateFirst: boolean, startAt?: number, voiceoverId?: string) => void;
+  /** Go to the block `step` places away in the queue playing. */
+  skipRecapBlock: (step: number) => void;
+  lastReadyRecapBlock: { recapId: string; voiceoverId?: string; text: string } | null;
+  recapAudioError: { recapId: string; voiceoverId?: string; message: string } | null;
   buffering: boolean;
+  /** The speech model is loading before the first sentence of the block. */
+  loadingModel: boolean;
   setTitle: (meetingId: string, title: string, track?: PlaybackTrack) => void;
   /** Stop and unload. */
   close: () => void;
+  /** The words of the recap block playing, as far as it is voiced; read every frame. */
+  getSpokenWords: () => SpokenWord[];
 }
 
 const PlayerContext = createContext<PlayerValue | null>(null);
@@ -106,6 +160,9 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const sessionRef = useRef<PlaybackSession | null>(null);
   const streamRef = useRef<AudioStream | null>(null);
+  /** The recap blocks queue playing; voicing ahead stops once it is replaced. */
+  const queueRef = useRef<number | null>(null);
+  const skipBlockRef = useRef<((step: number) => void) | null>(null);
   const durationRef = useRef(0);
   const positionsRef = useRef(new Map<string, number>());
   const preferencesRef = useRef({ rate: 1, volume: 1 });
@@ -114,6 +171,7 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
   const [visiblePage, setVisiblePage] = useState<PlaybackPage | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [buffering, setBuffering] = useState(false);
+  const [loadingModel, setLoadingModel] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [mediaDuration, setMediaDuration] = useState(0);
   const [rate, setRateState] = useState(1);
@@ -257,7 +315,23 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     setMediaDuration(0);
   }, [audio, getTime]);
 
+  /** Stop voicing the blocks of the queue left. */
+  const leaveQueue = useCallback(() => {
+    const queue = queueRef.current;
+    if (queue === null) return;
+    queueRef.current = null;
+    skipBlockRef.current = null;
+    void invoke('tts_recap_stop', { queue }).catch((error) => console.warn('Could not stop voicing the recap:', error));
+  }, []);
+
+  /** Another track takes the player from the recap blocks. */
+  const openTrack = useCallback((next: PlaybackSession) => {
+    leaveQueue();
+    open(next);
+  }, [leaveQueue, open]);
+
   const close = useCallback(() => {
+    leaveQueue();
     const element = audio();
     streamRef.current = null;
     element.pause();
@@ -268,10 +342,11 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     setSession(null);
     setStarted(false);
     setBuffering(false);
+    setLoadingModel(false);
     setIsPlaying(false);
     setCurrentTime(0);
     setMediaDuration(0);
-  }, [audio]);
+  }, [audio, leaveQueue]);
 
   const setTitle = useCallback((meetingId: string, title: string, track?: PlaybackTrack) => {
     setSession((current) => (
@@ -332,17 +407,89 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     playMedia();
   }, [advanceStream, audio, loadClip, playMedia, seek]);
 
-  const playRecapBlocks = useCallback((recapId: string, blocks: RecapPlaybackBlock[], regenerateFirst: boolean) => {
-    if (!blocks.length) return;
+  const playRecapBlocks = useCallback((
+    recapId: string,
+    blocks: RecapPlaybackBlock[],
+    regenerateFirst: boolean,
+    startAt = 0,
+    voiceoverId?: string,
+    voiced: (BlockFeed | undefined)[] = [],
+  ) => {
+    if (startAt < 0 || startAt >= blocks.length) return;
     setRecapAudioError(null);
+    // A new queue id stops the blocks the last queue was voicing ahead.
+    const queue = nextQueueId();
+    queueRef.current = queue;
+    // The blocks voiced in full are kept; the rest are voiced anew, from their saved sentences.
+    const feeds: (BlockFeed | undefined)[] = voiced.map((feed) => (
+      feed?.done && !feed.failed ? { ...feed, listener: null } : undefined
+    ));
+    let playingPosition = startAt;
+
+    /** Voice one block, sentence by sentence, into its feed. */
+    function voice(position: number) {
+      const { text, savedAudio } = blocks[position];
+      const feed: BlockFeed = { events: [], done: false, failed: false, listener: null };
+      feeds[position] = feed;
+      const emit = (event: BlockFeedEvent) => {
+        feed.events.push(event);
+        feed.listener?.(event);
+      };
+      const end = (failed: boolean) => {
+        feed.done = true;
+        feed.failed = failed;
+        voiceAhead();
+      };
+      if (savedAudio) {
+        emit({ kind: 'ready', audio: { ...savedAudio, path: `${convertFileSrc(savedAudio.path)}?v=${Date.now()}` } });
+        end(false);
+        return;
+      }
+      const version = Date.now();
+      const onAudio = new Channel<BlockAudioEvent>();
+      onAudio.onmessage = (event) => {
+        if (event.kind === 'ready') setLastReadyRecapBlock({ recapId, voiceoverId, text });
+        emit(event.kind === 'loading' ? event : { ...event, audio: { ...event.audio, path: `${convertFileSrc(event.audio.path)}?v=${version}` } });
+        if (event.kind === 'ready') end(false);
+      };
+      const regenerate = position === startAt && regenerateFirst;
+      void invoke('tts_recap_block_audio', { text, regenerate, options: getRecapSpeechOptions(), queue, onAudio }).catch((error) => {
+        if (feed.done) return;
+        emit({ kind: 'error', message: String(error) });
+        end(true);
+      });
+    }
+
+    /**
+     * The blocks are one text: while one plays, the next is voiced, so it
+     * starts without a pause. One block ahead, one block at a time.
+     */
+    function voiceAhead() {
+      if (queueRef.current !== queue) return;
+      for (let position = playingPosition; position < blocks.length && position <= playingPosition + 1; position += 1) {
+        const feed = feeds[position];
+        if (!feed) {
+          voice(position);
+          return;
+        }
+        if (!feed.done || feed.failed) return;
+      }
+    }
 
     function startBlock(position: number) {
+      if (queueRef.current !== queue) return;
+      playingPosition = position;
+      setLoadingModel(false);
       const { index, title, text, savedAudio } = blocks[position];
-      const regenerate = position === 0 && regenerateFirst;
-      const recapBlock = { recapId, index, text, regenerate, cachedOnly: Boolean(savedAudio) };
-      open({ meetingId: `recap-block:${recapId}:${index}`, track: 'summary', title, source: '', recapBlock }, false);
+      const regenerate = position === startAt && regenerateFirst;
+      const recapBlock = {
+        recapId, voiceoverId, index, text, regenerate, cachedOnly: Boolean(savedAudio),
+        hasPrevious: position > 0, hasNext: position + 1 < blocks.length,
+      };
+      open({ meetingId: `recap-block:${voiceoverId ?? recapId}:${index}`, track: 'summary', title, source: '', recapBlock }, false);
       const stream: AudioStream = {
         clips: [],
+        words: [],
         index: 0,
         duration: 0,
         wantsPlayback: false,
@@ -352,7 +499,10 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
       streamRef.current = stream;
       play();
 
-      function append(clip: PlaybackClip) {
+      function append(clip: PlaybackClip, words: SpokenWord[] = []) {
+        for (const word of words) {
+          stream.words.push({ text: word.text, start: word.start + stream.duration, end: word.end + stream.duration });
+        }
         stream.clips.push({ ...clip, start: stream.duration });
         stream.duration += clip.duration;
         durationRef.current = stream.duration;
@@ -370,32 +520,45 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
         if (!stream.clips.length || audio().ended) advanceStream(stream);
       }
 
-      if (savedAudio) {
-        append({ source: `${convertFileSrc(savedAudio.path)}?v=${Date.now()}`, duration: savedAudio.duration });
-        finish();
-        return;
+      function receive(event: BlockFeedEvent) {
+        if (streamRef.current !== stream) return;
+        if (event.kind === 'loading') {
+          setLoadingModel(true);
+          return;
+        }
+        setLoadingModel(false);
+        if (event.kind === 'error') {
+          stream.onComplete = undefined;
+          setRecapAudioError({ recapId, voiceoverId, message: event.message });
+          finish();
+          return;
+        }
+        // The packed block replaces nothing already streamed sentence by sentence.
+        if (event.kind === 'chunk' || !stream.clips.length) {
+          append({ source: event.audio.path, duration: event.audio.duration }, event.audio.words);
+        }
+        if (event.kind === 'ready') finish();
       }
 
-      const version = Date.now();
-      const onAudio = new Channel<BlockAudioEvent>();
-      onAudio.onmessage = ({ kind, audio: clip }) => {
-        if (kind === 'ready') setLastReadyRecapBlock({ recapId, text });
-        if (streamRef.current !== stream) return;
-        if (kind === 'chunk' || !stream.clips.length) {
-          append({ source: `${convertFileSrc(clip.path)}?v=${version}`, duration: clip.duration });
-        }
-        if (kind === 'ready') finish();
-      };
-      void invoke('tts_recap_block_audio', { text, regenerate, onAudio }).catch((error) => {
-        if (streamRef.current !== stream) return;
-        stream.onComplete = undefined;
-        setRecapAudioError({ recapId, message: String(error) });
-        finish();
-      });
+      voiceAhead();
+      const feed = feeds[position];
+      if (!feed) return;
+      // A block voiced before plays from its packed file alone.
+      const ready = feed.done && feed.events.find((event) => event.kind === 'ready');
+      for (const event of ready ? [ready] : feed.events) receive(event);
+      feed.listener = receive;
     }
 
-    startBlock(0);
+    skipBlockRef.current = (step) => {
+      const target = playingPosition + step;
+      if (target >= 0 && target < blocks.length) playRecapBlocksRef.current(recapId, blocks, false, target, voiceoverId, feeds);
+    };
+    startBlock(startAt);
   }, [advanceStream, audio, loadClip, open, play, playMedia]);
+  const playRecapBlocksRef = useRef(playRecapBlocks);
+  playRecapBlocksRef.current = playRecapBlocks;
+
+  const skipRecapBlock = useCallback((step: number) => skipBlockRef.current?.(step), []);
 
   const pause = useCallback(() => {
     const stream = streamRef.current;
@@ -414,6 +577,7 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
   }, [audio, pause, play]);
 
   const skip = useCallback((seconds: number) => seek(getTime() + seconds), [getTime, seek]);
+  const getSpokenWords = useCallback(() => streamRef.current?.words ?? [], []);
 
   const setRate = useCallback((next: number) => {
     audio().playbackRate = next;
@@ -433,11 +597,13 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     started,
     visiblePage,
     setVisiblePage,
-    open,
+    open: openTrack,
     playRecapBlocks,
+    skipRecapBlock,
     lastReadyRecapBlock,
     recapAudioError,
     buffering,
+    loadingModel,
     setTitle,
     close,
     isAvailable: Boolean(session),
@@ -454,7 +620,8 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     setRate,
     setVolume,
     getTime,
-  }), [session, started, visiblePage, open, playRecapBlocks, lastReadyRecapBlock, recapAudioError, buffering, setTitle, close, isPlaying, currentTime, duration, rate, volume, play, pause, toggle, seek, skip, setRate, setVolume, getTime]);
+    getSpokenWords,
+  }), [getSpokenWords, session, started, visiblePage, openTrack, playRecapBlocks, skipRecapBlock, lastReadyRecapBlock, recapAudioError, buffering, loadingModel, setTitle, close, isPlaying, currentTime, duration, rate, volume, play, pause, toggle, seek, skip, setRate, setVolume, getTime]);
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
 }

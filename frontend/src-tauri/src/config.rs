@@ -9,7 +9,7 @@ pub const DEFAULT_WHISPER_MODEL: &str = "large-v3-turbo";
 
 /// Default Parakeet model for transcription when no preference is configured.
 /// This is the quantized version optimized for speed.
-pub const DEFAULT_PARAKEET_MODEL: &str = "parakeet-tdt-0.6b-v3-int8";
+pub use ru_meet_storage::repositories::setting::DEFAULT_PARAKEET_MODEL;
 
 /// GigaAM v3 Russian E2E-CTC model used by the local GigaAM provider.
 pub const DEFAULT_GIGAAM_MODEL: &str = "gigaam-v3-e2e-ctc";

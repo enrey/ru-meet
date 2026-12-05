@@ -3,15 +3,12 @@ import { VirtualizedTranscriptView } from '@/components/VirtualizedTranscriptVie
 import { PermissionWarning } from '@/components/PermissionWarning';
 import { Button } from '@/components/ui/button';
 import { ButtonGroup } from '@/components/ui/button-group';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { Cpu, Copy, FolderOpen, GlobeIcon } from 'lucide-react';
+import { Copy, FolderOpen } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { useTranscripts } from '@/contexts/TranscriptContext';
-import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { usePermissionCheck } from '@/hooks/usePermissionCheck';
-import { ModalType } from '@/hooks/useModalState';
 import { useIsLinux } from '@/hooks/usePlatform';
 import { useMemo } from 'react';
 import { useI18n } from '@/lib/i18n';
@@ -19,25 +16,22 @@ import { useI18n } from '@/lib/i18n';
 /**
  * TranscriptPanel Component
  *
- * Displays transcript content with controls for copying and language settings.
- * Uses TranscriptContext, ConfigContext, and RecordingStateContext internally.
+ * Displays transcript content with controls for copying it and opening the recording folder.
+ * Uses TranscriptContext and RecordingStateContext internally.
  */
 
 interface TranscriptPanelProps {
   // indicates stop-processing state for transcripts; derived from backend statuses.
   isProcessingStop: boolean;
   isStopping: boolean;
-  showModal: (name: ModalType, message?: string) => void;
 }
 
 export function TranscriptPanel({
   isProcessingStop,
   isStopping,
-  showModal
 }: TranscriptPanelProps) {
   // Contexts
   const { transcripts, copyTranscript } = useTranscripts();
-  const { transcriptModelConfig } = useConfig();
   const { isRecording, isPaused } = useRecordingState();
   const { checkPermissions, isChecking, hasSystemAudio, hasMicrophone } = usePermissionCheck();
   const isLinux = useIsLinux();
@@ -96,48 +90,6 @@ export function TranscriptPanel({
                       {t('Copy')}
                     </span>
                   </Button>
-                )}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => showModal('modelSelector')}
-                  title={t('Transcription model')}
-                >
-                  <Cpu />
-                  <span className="hidden md:inline">{t('Model')}</span>
-                </Button>
-                {(transcriptModelConfig.provider === 'localWhisper' ||
-                  transcriptModelConfig.provider === 'gigaam') && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => showModal('languageSettings')}
-                    title={t('Language')}
-                  >
-                    <GlobeIcon />
-                    <span className="hidden md:inline">{t('Language')}</span>
-                  </Button>
-                )}
-                {transcriptModelConfig.provider === 'parakeet' && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="inline-flex cursor-not-allowed">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled
-                          aria-label={t('Language selection is unavailable for Parakeet')}
-                          className="rounded-l-none border-l-0"
-                        >
-                          <GlobeIcon />
-                          <span className="hidden md:inline">{t('Language')}</span>
-                        </Button>
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {t('Parakeet detects the spoken language automatically and does not support manual language selection.')}
-                    </TooltipContent>
-                  </Tooltip>
                 )}
               </ButtonGroup>
             </div>

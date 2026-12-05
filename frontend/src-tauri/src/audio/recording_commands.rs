@@ -678,13 +678,12 @@ pub async fn get_meeting_audio_path<R: tauri::Runtime>(
     state: tauri::State<'_, crate::state::AppState>,
     meeting_id: String,
 ) -> Result<Option<String>, String> {
-    let folder: Option<String> =
-        sqlx::query_scalar("SELECT folder_path FROM meetings WHERE id = ?")
-            .bind(&meeting_id)
-            .fetch_optional(state.db_manager.pool())
-            .await
-            .map_err(|error| format!("Failed to look up meeting folder: {error}"))?
-            .flatten();
+    let folder = crate::database::repositories::meeting::MeetingsRepository::folder_path(
+        state.db_manager.pool(),
+        &meeting_id,
+    )
+    .await
+    .map_err(|error| format!("Failed to look up meeting folder: {error}"))?;
     let Some(folder) = folder else {
         return Ok(None);
     };

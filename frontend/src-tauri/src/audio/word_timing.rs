@@ -1,11 +1,4 @@
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WordTiming {
-    pub byte_start: usize,
-    pub start: f64,
-    pub end: f64,
-}
+pub use ru_meet_storage::types::WordTiming;
 
 pub(crate) fn shift_words(words: &mut [WordTiming], offset: f64) {
     for word in words {

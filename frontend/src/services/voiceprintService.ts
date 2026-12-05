@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import type { SpeakerProfileLinkDto } from '@/bindings/SpeakerProfileLinkDto';
+import type { VoiceProfileDto } from '@/bindings/VoiceProfileDto';
+import type { VoiceSampleDto } from '@/bindings/VoiceSampleDto';
 
 /** Interval of a meeting recording, in seconds. */
 export interface VoiceClip {
@@ -7,36 +10,15 @@ export interface VoiceClip {
   end: number;
 }
 
-export interface VoiceSample {
-  id: string;
-  meetingId: string | null;
-  meetingTitle: string | null;
-  start: number;
-  end: number;
-  /** Made by the current extractor; older samples no longer match. */
-  current: boolean;
-  createdAt: string;
-}
+/** `current`: made by the current extractor; older samples no longer match. */
+export type VoiceSample = VoiceSampleDto;
 
-export interface VoiceProfile {
-  id: string;
-  name: string;
-  createdAt: string;
-  updatedAt: string;
-  samples: VoiceSample[];
-  confirmedMeetings: number;
-}
+export type VoiceProfile = VoiceProfileDto;
 
 export type VoiceLinkStatus = 'suggested' | 'confirmed' | 'rejected';
 
 /** A meeting speaker's relation to a library profile. */
-export interface VoiceLink {
-  speaker: string;
-  profileId: string;
-  profileName: string;
-  status: VoiceLinkStatus;
-  similarity: number | null;
-}
+export type VoiceLink = Omit<SpeakerProfileLinkDto, 'status'> & { status: VoiceLinkStatus };
 
 export type EnrollmentProblem = 'others' | 'no-audio' | 'too-little-speech';
 

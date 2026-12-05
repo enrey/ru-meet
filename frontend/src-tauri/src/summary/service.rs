@@ -13,7 +13,7 @@ use crate::summary::processor::{
 use crate::summary::templates::{self, Template};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use ru_meet_storage::SqlitePool;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};

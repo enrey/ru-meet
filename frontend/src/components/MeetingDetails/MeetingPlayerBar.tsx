@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
-import { Mic, Pause, Play, RotateCcw, RotateCw, Sparkles, Square, Volume2, VolumeX, type LucideIcon } from 'lucide-react';
+import { Mic, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Sparkles, Square, Volume2, VolumeX, type LucideIcon } from 'lucide-react';
 import { formatPlaybackTime, PLAYBACK_RATES, useMeetingPlayback, useMeetingPlayer, useSpaceToggle, type PlaybackControls, type PlaybackTrack } from '@/contexts/MeetingPlaybackContext';
 import { useMeetingSpeakers } from '@/contexts/MeetingSpeakersContext';
 import { useI18n } from '@/lib/i18n';
@@ -37,6 +37,40 @@ export function TrackBadge({ track }: { track: PlaybackTrack }) {
   );
 }
 
+/** The recap block playing, «Block 10 of 55», between buttons to the block before and after. */
+export function RecapBlockNavigation({ showTitle = true }: { showTitle?: boolean }) {
+  const { t } = useI18n();
+  const player = useMeetingPlayer();
+  const block = player?.session?.recapBlock;
+  if (!player || !block) return null;
+  const button = 'grid h-7 w-7 shrink-0 place-items-center rounded-full text-slate-500 transition-colors enabled:hover:bg-slate-100 enabled:hover:text-slate-900 disabled:opacity-40';
+  return (
+    <span className="flex shrink-0 items-center gap-0.5">
+      <button
+        type="button"
+        disabled={!block.hasPrevious}
+        onClick={() => player.skipRecapBlock(-1)}
+        title={t('Previous block')}
+        aria-label={t('Previous block')}
+        className={button}
+      >
+        <SkipBack aria-hidden className="h-3.5 w-3.5 fill-current" />
+      </button>
+      {showTitle && <span className="text-xs font-medium tabular-nums text-slate-700">{player.session?.title}</span>}
+      <button
+        type="button"
+        disabled={!block.hasNext}
+        onClick={() => player.skipRecapBlock(1)}
+        title={t('Next block')}
+        aria-label={t('Next block')}
+        className={button}
+      >
+        <SkipForward aria-hidden className="h-3.5 w-3.5 fill-current" />
+      </button>
+    </span>
+  );
+}
+
 /** Play the recording or the linked recap currently loaded in the shared player. */
 export function MeetingPlayerBar({
   recap,
@@ -62,6 +96,7 @@ export function MeetingPlayerBar({
       label={(
         <>
           <TrackBadge track={recap ? 'summary' : 'recording'} />
+          {recap && <RecapBlockNavigation />}
           {recap && (
             <button type="button" onClick={player?.close} title={t('Stop playback')} aria-label={t('Stop playback')} className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900">
               <Square aria-hidden className="h-3.5 w-3.5" />
@@ -133,6 +168,19 @@ export function PlayerControls({
           {playback.isPlaying
             ? <Pause className="h-3.5 w-3.5 fill-current" />
             : <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />}
+        </button>
+        <button
+          type="button"
+          disabled={!canSeek || (!playback.isPlaying && playback.currentTime === 0)}
+          onClick={() => {
+            playback.pause();
+            seekTo(0);
+          }}
+          title={t('Stop')}
+          aria-label={t('Stop')}
+          className="grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-slate-700 transition-transform enabled:hover:bg-slate-200 enabled:hover:text-slate-900 enabled:active:scale-95 disabled:opacity-40"
+        >
+          <Square className="h-3 w-3 fill-current" />
         </button>
         <button
           type="button"

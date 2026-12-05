@@ -2,7 +2,6 @@
 //! links between meeting speakers and profiles.
 
 use chrono::Utc;
-use serde::Serialize;
 use sqlx::{Error as SqlxError, SqlitePool};
 use uuid::Uuid;
 
@@ -12,8 +11,7 @@ pub const STATUS_SUGGESTED: &str = "suggested";
 pub const STATUS_CONFIRMED: &str = "confirmed";
 pub const STATUS_REJECTED: &str = "rejected";
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct VoiceSampleInfo {
     pub id: String,
     pub meeting_id: Option<String>,
@@ -26,8 +24,7 @@ pub struct VoiceSampleInfo {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct VoiceProfileInfo {
     pub id: String,
     pub name: String,
@@ -38,8 +35,7 @@ pub struct VoiceProfileInfo {
     pub confirmed_meetings: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct SpeakerProfileLink {
     pub speaker: String,
     pub profile_id: String,
@@ -350,7 +346,7 @@ impl VoiceprintRepository {
     /// survive only while their label still exists: the label is the
     /// confirmed name, which `replace_speaker_turns` carries over just for
     /// turns whose source interval matches exactly.
-    pub async fn reconcile_after_diarization(
+    pub(crate) async fn reconcile_after_diarization(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
     ) -> Result<(), SqlxError> {
@@ -368,7 +364,7 @@ impl VoiceprintRepository {
 
     /// Keeps links attached to their speaker through a rename. A manual name
     /// replaces any pending suggestion; on a merge a confirmed link wins.
-    pub async fn follow_speaker_rename(
+    pub(crate) async fn follow_speaker_rename(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
         old_name: &str,
@@ -407,6 +403,40 @@ impl VoiceprintRepository {
 
     /// Speakers the user already named by hand: some of their turns carry a
     /// rename (`original_speaker`). These get no suggestions.
+    /// Meetings, newest first, with a speaker the library could still name:
+    /// not `skip` (the speakers merged as "others"), not named by hand, not
+    /// confirmed and without a pending suggestion. A rejected suggestion may
+    /// be followed by another person.
+    pub async fn meetings_to_match(pool: &SqlitePool, skip: &str) -> Result<Vec<String>, SqlxError> {
+        sqlx::query_scalar(
+            "SELECT d.meeting_id FROM diarization_turns d
+             JOIN meetings m ON m.id = d.meeting_id
+             WHERE d.speaker <> ? AND d.original_speaker IS NULL
+               AND NOT EXISTS (SELECT 1 FROM diarization_turns n
+                   WHERE n.meeting_id = d.meeting_id AND n.speaker = d.speaker AND n.original_speaker IS NOT NULL)
+               AND NOT EXISTS (SELECT 1 FROM meeting_speaker_profiles l
+                   WHERE l.meeting_id = d.meeting_id AND l.speaker = d.speaker AND l.status <> ?)
+             GROUP BY d.meeting_id
+             ORDER BY MAX(m.created_at) DESC",
+        )
+        .bind(skip)
+        .bind(STATUS_REJECTED)
+        .fetch_all(pool)
+        .await
+    }
+
+    /// Every label used in a meeting, by the timeline or the transcript.
+    pub async fn speaker_labels(pool: &SqlitePool, meeting_id: &str) -> Result<Vec<String>, SqlxError> {
+        sqlx::query_scalar(
+            "SELECT speaker FROM diarization_turns WHERE meeting_id = ?
+             UNION SELECT speaker FROM transcripts WHERE meeting_id = ? AND speaker IS NOT NULL",
+        )
+        .bind(meeting_id)
+        .bind(meeting_id)
+        .fetch_all(pool)
+        .await
+    }
+
     pub async fn manually_named_speakers(
         pool: &SqlitePool,
         meeting_id: &str,

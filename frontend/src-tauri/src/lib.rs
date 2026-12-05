@@ -36,6 +36,8 @@ pub mod automation;
 mod background_process;
 mod background_work;
 mod background_worker;
+#[cfg(debug_assertions)]
+mod bindings;
 pub mod config;
 pub mod console_utils;
 pub mod database;
@@ -52,6 +54,8 @@ pub mod openrouter;
 pub mod parakeet_engine;
 pub mod portable;
 pub mod processing;
+mod recap_documents;
+mod recap_markup;
 mod recaps;
 pub mod release_notes;
 pub use audio::tts::server::run_if_requested as run_tts_server;
@@ -412,6 +416,14 @@ pub fn run() {
         .manage(state::DatabaseStartupStatus::default())
         .setup(move |_app| {
             logging::attach(_app.handle());
+            #[cfg(debug_assertions)]
+            match bindings::write_changed() {
+                Ok(changed) if !changed.is_empty() => {
+                    log::info!("Regenerated frontend bindings: {changed:?}")
+                }
+                Ok(_) => {}
+                Err(error) => log::warn!("Failed to write frontend bindings: {error}"),
+            }
             #[cfg(target_os = "windows")]
             if let (Some(root), Some(window_config)) =
                 (portable::data_root(), portable_window.as_ref())
@@ -650,6 +662,7 @@ pub fn run() {
             i18n::set_ui_language,
             tasks::get_tasks,
             tasks::retry_task,
+            tasks::dismiss_task,
             automation::get_automation_preferences,
             automation::set_auto_record_meetings,
             automation::set_launch_at_login,
@@ -760,24 +773,44 @@ pub fn run() {
             audio::recording_commands::get_active_audio_output,
             // Reading the summary aloud
             audio::tts::summary_audio::tts_recap_block_audio,
+            audio::tts::summary_audio::tts_recap_stop,
+            audio::tts::summary_audio::pick_recap_audio_path,
+            audio::tts::summary_audio::tts_recap_export_audio,
+            audio::tts::voices::tts_list_voices,
+            audio::tts::voices::tts_add_voices,
+            audio::tts::voices::tts_remove_voice,
             audio::tts::summary_audio::tts_recap_blocks_ready,
+            audio::tts::summary_audio::tts_recap_spoken_texts,
+            audio::tts::pronunciation::tts_pronunciation_entries,
+            audio::tts::pronunciation::tts_save_pronunciation_entries,
             audio::tts::summary_audio::tts_recap_cached_audio,
+            recap_documents::pick_recap_documents,
+            recap_documents::read_recap_document,
+            recap_documents::read_recap_document_bytes,
+            recap_documents::recap_media_extensions,
+            recap_documents::stash_recap_media,
             recaps::list_recaps,
             recaps::get_recap,
             recaps::meeting_recap_status,
             recaps::create_meeting_recap,
             recaps::rename_recap,
-            recaps::save_recap_text,
+            recaps::create_recap_voiceover,
+            recaps::save_voiceover_text,
+            recaps::rename_voiceover,
+            recaps::delete_voiceover,
             recaps::create_recap,
             recaps::pick_recap_media,
             recaps::list_recap_transcripts,
             recaps::add_recap_source,
             recaps::edit_recap_source,
             recaps::remove_recap_source,
+            recaps::reorder_recap_sources,
             recaps::generate_recap,
+            recaps::improve_recap,
             audio::tts::tts_get_status,
             audio::tts::tts_set_settings,
             audio::tts::tts_download_model,
+            audio::tts::stress::tts_stress_texts,
             processing::process_meeting,
             automation::get_auto_summary,
             automation::set_auto_summary,

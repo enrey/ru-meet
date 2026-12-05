@@ -6,6 +6,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import type { CustomOpenAIConfigDto } from '@/bindings/CustomOpenAIConfigDto';
 import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import {
   AudioDevicePreferences,
@@ -31,14 +32,7 @@ export interface ModelConfig {
   topP?: number | null;
 }
 
-export interface CustomOpenAIConfig {
-  endpoint: string;
-  apiKey: string | null;
-  model: string;
-  maxTokens: number | null;
-  temperature: number | null;
-  topP: number | null;
-}
+export type CustomOpenAIConfig = CustomOpenAIConfigDto;
 
 export interface RecordingPreferences {
   save_folder: string;

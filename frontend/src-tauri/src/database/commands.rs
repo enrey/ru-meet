@@ -3,7 +3,8 @@ use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::manager::DatabaseManager;
+use super::manager;
+use ru_meet_storage::Storage;
 use crate::state::{AppState, DatabaseStartupStatus};
 
 #[derive(Serialize)]
@@ -53,7 +54,7 @@ fn backup_database_files(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
 
 async fn finish_fresh_database_initialization(
     app: &AppHandle,
-    db_manager: DatabaseManager,
+    db_manager: Storage,
 ) -> Result<(), String> {
     app.manage(AppState {
         db_manager: db_manager.clone(),
@@ -108,7 +109,7 @@ async fn finish_fresh_database_initialization(
 /// Check if this is the first launch (no database exists yet)
 #[tauri::command]
 pub async fn check_first_launch(app: AppHandle) -> Result<bool, String> {
-    DatabaseManager::is_first_launch(&app)
+    manager::is_first_launch(&app)
         .await
         .map_err(|e| format!("Failed to check first launch: {}", e))
 }
@@ -241,7 +242,7 @@ pub async fn import_and_initialize_database(
     );
 
     // Import and get initialized manager
-    let db_manager = DatabaseManager::import_legacy_database(&app, &legacy_db_path)
+    let db_manager = manager::import_legacy_database(&app, &legacy_db_path)
         .await
         .map_err(|e| {
             error!("Failed to import legacy database: {}", e);
@@ -265,7 +266,7 @@ pub async fn import_and_initialize_database(
 pub async fn initialize_fresh_database(app: AppHandle) -> Result<(), String> {
     info!("Initializing fresh database");
 
-    let db_manager = DatabaseManager::new_from_app_handle(&app)
+    let db_manager = manager::open(&app)
         .await
         .map_err(|e| {
             error!("Failed to initialize fresh database: {}", e);
@@ -289,7 +290,7 @@ pub async fn backup_and_reinitialize_database(app: AppHandle) -> Result<Vec<Stri
     }
 
     let backups = backup_database_files(&app)?;
-    let db_manager = DatabaseManager::new_empty_from_app_handle(&app)
+    let db_manager = manager::open_empty(&app)
         .await
         .map_err(|e| format!("Failed to create replacement database: {}", e))?;
     finish_fresh_database_initialization(&app, db_manager).await?;

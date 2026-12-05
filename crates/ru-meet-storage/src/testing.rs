@@ -13,3 +13,11 @@ pub async fn memory_pool() -> SqlitePool {
         .expect("apply the migrations");
     pool
 }
+
+/// A copy of a real database at `path`, opened read-only as it is, for
+/// reports on local data.
+pub async fn read_only_pool(path: &str) -> SqlitePool {
+    SqlitePool::connect(&format!("sqlite:{path}?mode=ro"))
+        .await
+        .expect("open the database read-only")
+}

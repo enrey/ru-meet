@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use pulldown_cmark::{html, Event, Options, Parser};
 use serde_json::Value;
-use sqlx::SqlitePool;
+use ru_meet_storage::SqlitePool;
 use std::path::Path;
 
 const HTML_FILE_NAME: &str = "summary.html";

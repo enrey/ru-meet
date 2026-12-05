@@ -346,7 +346,7 @@ export default function PageContent({
                 <MeetingRecapAction
                   key={meeting.id}
                   meetingId={meeting.id}
-                  hasTranscript={(totalCount ?? Math.max(segments?.length ?? 0, meetingData.transcripts.length)) > 0}
+                  hasSummary={summaryState === 'ready'}
                 />
               </div>
             )}

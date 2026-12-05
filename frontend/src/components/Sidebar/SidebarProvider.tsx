@@ -53,12 +53,8 @@ export interface MeetingStages {
 }
 
 // Search result type for transcript search
-export interface TranscriptSearchResult {
-  id: string;
-  title: string;
-  matchContext: string;
-  timestamp: string;
-}
+import type { TranscriptSearchResult } from '@/bindings/TranscriptSearchResult';
+export type { TranscriptSearchResult };
 
 interface SummaryPoll {
   processId: string;

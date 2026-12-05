@@ -251,10 +251,70 @@ impl SummaryProcessesRepository {
     }
 }
 
+impl SummaryProcessesRepository {
+    /// The latest explicit summary failures of existing meetings: meeting
+    /// id and error, at most 50.
+    pub async fn saved_failures(pool: &SqlitePool) -> Result<Vec<(String, Option<String>)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT s.meeting_id, s.error FROM summary_processes s JOIN meetings m ON m.id = s.meeting_id \
+             WHERE LOWER(s.status) IN ('failed', 'error') \
+             ORDER BY s.updated_at DESC LIMIT 50",
+        )
+        .fetch_all(pool)
+        .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn saved_failures_are_the_explicit_errors_of_existing_meetings() {
+        // One connection, so the summary of a deleted meeting can stay behind.
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::MIGRATOR.run(&pool).await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF").execute(&pool).await.unwrap();
+        for (id, status) in [
+            ("failed", "FAILED"),
+            ("error", "error"),
+            ("done", "completed"),
+            ("pending", "pending"),
+            ("cancelled", "cancelled"),
+            ("deleted", "failed"),
+        ] {
+            if id != "deleted" {
+                sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES (?, 'M', '2026-10-21', '2026-10-21')")
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            sqlx::query(
+                "INSERT INTO summary_processes (meeting_id, status, error, created_at, updated_at)
+                 VALUES (?, ?, 'test error', '2026-10-21', '2026-10-21')",
+            )
+            .bind(id)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let mut rows = SummaryProcessesRepository::saved_failures(&pool).await.unwrap();
+        rows.sort();
+        assert_eq!(
+            rows,
+            vec![
+                ("error".into(), Some("test error".into())),
+                ("failed".into(), Some("test error".into()))
+            ]
+        );
+    }
 
     async fn test_pool() -> SqlitePool {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();

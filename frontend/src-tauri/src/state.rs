@@ -1,8 +1,8 @@
-use crate::database::manager::DatabaseManager;
+use ru_meet_storage::Storage;
 use std::sync::Mutex;
 
 pub struct AppState {
-    pub db_manager: DatabaseManager,
+    pub db_manager: Storage,
 }
 
 /// Startup can continue without an `AppState` when an existing database cannot

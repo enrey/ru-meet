@@ -136,10 +136,7 @@ impl Queue {
                 id: self.next_id,
                 kind: failure.action.kind().into(),
                 meeting_id: failure.action.meeting_id().map(str::to_owned),
-                title: match &failure.action {
-                    Action::Import { title, .. } => Some(title.clone()),
-                    _ => None,
-                },
+                title: failure.action.title(),
                 status: if scheduled {
                     Status::Scheduled
                 } else {
@@ -155,6 +152,8 @@ impl Queue {
                 },
                 can_retry: true,
                 scheduled_at: scheduled.then(|| due.to_string()),
+                recap_id: failure.action.recap_id().map(str::to_owned),
+                progress: None,
             },
             action: Some(failure.action),
             finished: true,
@@ -183,13 +182,9 @@ impl Queue {
 /// Existing versions persist summary errors in SQLite, but no other job errors.
 /// Import only explicit failures, never merely old or incomplete recordings.
 async fn saved_summary_failures(
-    pool: &sqlx::SqlitePool,
-) -> Result<Vec<(String, Option<String>)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT s.meeting_id, s.error FROM summary_processes s JOIN meetings m ON m.id = s.meeting_id \
-         WHERE LOWER(s.status) IN ('failed', 'error') \
-         ORDER BY s.updated_at DESC LIMIT 50"
-    ).fetch_all(pool).await
+    pool: &ru_meet_storage::SqlitePool,
+) -> Result<Vec<(String, Option<String>)>, ru_meet_storage::Error> {
+    crate::database::repositories::summary::SummaryProcessesRepository::saved_failures(pool).await
 }
 
 pub(crate) fn initialize<R: Runtime>(app: AppHandle<R>) {
@@ -383,48 +378,5 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn recovery_reads_only_explicit_errors_of_existing_meetings() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::query("CREATE TABLE meetings(id TEXT PRIMARY KEY)")
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("CREATE TABLE summary_processes(meeting_id TEXT, status TEXT, error TEXT, updated_at TEXT)").execute(&pool).await.unwrap();
-        for (id, status) in [
-            ("failed", "FAILED"),
-            ("error", "error"),
-            ("done", "completed"),
-            ("pending", "pending"),
-            ("cancelled", "cancelled"),
-            ("deleted", "failed"),
-        ] {
-            if id != "deleted" {
-                sqlx::query("INSERT INTO meetings VALUES(?)")
-                    .bind(id)
-                    .execute(&pool)
-                    .await
-                    .unwrap();
-            }
-            sqlx::query("INSERT INTO summary_processes VALUES(?, ?, 'test error', '2026-10-21')")
-                .bind(id)
-                .bind(status)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        let mut rows = saved_summary_failures(&pool).await.unwrap();
-        rows.sort();
-        assert_eq!(
-            rows,
-            vec![
-                ("error".into(), Some("test error".into())),
-                ("failed".into(), Some("test error".into()))
-            ]
-        );
-    }
+
 }

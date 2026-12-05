@@ -10,11 +10,9 @@ use uuid::Uuid;
 
 pub struct TranscriptsRepository;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub struct SpeakerLabelUpdate {
-    #[serde(alias = "audioStartTime")]
     pub audio_start_time: f64,
-    #[serde(alias = "audioEndTime")]
     pub audio_end_time: f64,
     pub speaker: String,
 }
@@ -24,6 +22,7 @@ struct DiarizationSource {
     text: String,
     start: f64,
     end: f64,
+    #[serde(with = "crate::records::word_timings")]
     words: Vec<WordTiming>,
 }
 
@@ -441,7 +440,7 @@ impl TranscriptsRepository {
         Ok(meeting_id)
     }
 
-    pub async fn insert_segment(
+    pub(crate) async fn insert_segment(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
         id: &str,
@@ -466,9 +465,8 @@ impl TranscriptsRepository {
             _ => None,
         };
         let corrections = (!segment.term_corrections.is_empty())
-            .then(|| serde_json::to_string(&segment.term_corrections))
-            .transpose()
-            .map_err(|error| SqlxError::Encode(error.into()))?;
+            .then(|| crate::records::encode_term_corrections(&segment.term_corrections))
+            .transpose()?;
         sqlx::query(
             "INSERT INTO transcripts (id, meeting_id, transcript, timestamp, audio_start_time, audio_end_time, duration, speaker, diarization_source, recording_source, term_corrections)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -548,7 +546,7 @@ impl TranscriptsRepository {
     /// Before the transcript rows are replaced: move the names the user gave
     /// speakers into the stored timeline, where the new rows will find them.
     /// Rows renamed by older versions still hold names their timeline lost.
-    pub async fn keep_speaker_names(
+    pub(crate) async fn keep_speaker_names(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
     ) -> Result<(), SqlxError> {
@@ -570,7 +568,7 @@ impl TranscriptsRepository {
 
     /// Reuse the current speaker timeline when replacing a transcript from
     /// the same recording. In particular, carry over renamed speaker labels.
-    pub async fn apply_stored_speaker_turns(
+    pub(crate) async fn apply_stored_speaker_turns(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
     ) -> Result<bool, SqlxError> {
@@ -682,7 +680,7 @@ impl TranscriptsRepository {
         Ok(())
     }
 
-    pub async fn edited_rows(
+    pub(crate) async fn edited_rows(
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
     ) -> Result<Vec<(String, Option<f64>, Option<f64>, Option<String>)>, SqlxError> {
@@ -984,6 +982,172 @@ impl TranscriptsRepository {
             context.push_str("...");
         }
         Some(context)
+    }
+}
+
+/// A transcript row as playback shows it: id, text and speaker.
+pub type PlaybackRow = (String, String, Option<String>);
+
+/// How replacing a meeting's transcript ended.
+#[derive(Debug)]
+pub enum Replaced {
+    Saved {
+        /// The rows now in the meeting.
+        count: usize,
+        /// The new segments that were saved.
+        segments: Vec<TranscriptSegment>,
+        /// Kept edits or the stored speaker timeline changed the rows, so
+        /// they differ from `segments` and have to be read back.
+        read_back: bool,
+    },
+    /// The transcript changed since the snapshot was taken; nothing saved.
+    Changed,
+    /// A row edited by hand has no timing to keep it by; nothing saved.
+    UntimedEdit,
+}
+
+impl TranscriptsRepository {
+    /// Start and end of every timed row of the meeting.
+    pub async fn timed_rows(pool: &SqlitePool, meeting_id: &str) -> Result<Vec<(f64, f64)>, SqlxError> {
+        sqlx::query_as(
+            "SELECT audio_start_time, audio_end_time FROM transcripts
+             WHERE meeting_id = ? AND audio_start_time IS NOT NULL AND audio_end_time IS NOT NULL",
+        )
+        .bind(meeting_id)
+        .fetch_all(pool)
+        .await
+    }
+
+    /// Whether the meeting was transcribed from separate microphone and system tracks.
+    pub async fn has_source_tracks(pool: &SqlitePool, meeting_id: &str) -> Result<bool, SqlxError> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM transcripts WHERE meeting_id = ? AND recording_source IN ('microphone', 'system'))",
+        )
+        .bind(meeting_id)
+        .fetch_one(pool)
+        .await
+    }
+
+    /// Add rows to the meeting's transcript, all or none, keeping the segments' ids.
+    pub async fn insert_segments(
+        pool: &SqlitePool,
+        meeting_id: &str,
+        segments: &[TranscriptSegment],
+    ) -> Result<(), SqlxError> {
+        let mut transaction = pool.begin().await?;
+        for segment in segments {
+            Self::insert_segment(&mut transaction, meeting_id, &segment.id, segment).await?;
+        }
+        transaction.commit().await
+    }
+
+    /// A new meeting with its transcript, keeping the segments' ids; returns its id.
+    pub async fn import_meeting(
+        pool: &SqlitePool,
+        title: &str,
+        segments: &[TranscriptSegment],
+        folder_path: &str,
+    ) -> Result<String, SqlxError> {
+        let meeting_id = format!("meeting-{}", Uuid::new_v4());
+        let now = Utc::now();
+        let mut transaction = pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO meetings (id, title, created_at, updated_at, folder_path)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&meeting_id)
+        .bind(title)
+        .bind(now)
+        .bind(now)
+        .bind(folder_path)
+        .execute(&mut *transaction)
+        .await?;
+        for segment in segments {
+            Self::insert_segment(&mut transaction, &meeting_id, &segment.id, segment).await?;
+        }
+        transaction.commit().await?;
+        Ok(meeting_id)
+    }
+
+    /// The meeting's rows as playback shows them, to tell later whether they changed.
+    pub async fn playback_snapshot(pool: &SqlitePool, meeting_id: &str) -> Result<Vec<PlaybackRow>, SqlxError> {
+        Self::playback_rows(pool, meeting_id).await
+    }
+
+    async fn playback_rows<'e, E: sqlx::SqliteExecutor<'e>>(
+        executor: E,
+        meeting_id: &str,
+    ) -> Result<Vec<PlaybackRow>, SqlxError> {
+        sqlx::query_as("SELECT id, transcript, speaker FROM transcripts WHERE meeting_id = ? ORDER BY id")
+            .bind(meeting_id)
+            .fetch_all(executor)
+            .await
+    }
+
+    /// Replace the meeting's transcript with a new transcription, in one
+    /// transaction. With a `snapshot` the rows edited by hand stay, and new
+    /// segments overlapping them on the same track are dropped; the
+    /// transcript must still match the snapshot. Speaker names and the stored
+    /// speaker timeline carry over.
+    pub async fn replace_transcript(
+        pool: &SqlitePool,
+        meeting_id: &str,
+        snapshot: Option<Vec<PlaybackRow>>,
+        mut segments: Vec<TranscriptSegment>,
+    ) -> Result<Replaced, SqlxError> {
+        let mut tx = pool.begin().await?;
+
+        let edited = if let Some(before) = snapshot {
+            if before != Self::playback_rows(&mut *tx, meeting_id).await? {
+                return Ok(Replaced::Changed);
+            }
+            Self::edited_rows(&mut tx, meeting_id).await?
+        } else {
+            Vec::new()
+        };
+        if edited.iter().any(|(_, start, end, _)| start.is_none() || end.is_none()) {
+            return Ok(Replaced::UntimedEdit);
+        }
+
+        segments.retain(|segment| {
+            let Some((start, end)) = segment.audio_start_time.zip(segment.audio_end_time) else {
+                return true;
+            };
+            let source = segment.recording_source.map(|source| source.as_str());
+            !edited.iter().any(|(_, a, b, old_source)| {
+                let old_source = old_source.as_deref();
+                let same_track = source == old_source
+                    || [source, old_source]
+                        .iter()
+                        .any(|stream| stream.is_none() || *stream == Some("mix"));
+                same_track && a.zip(*b).is_some_and(|(a, b)| start < b && a < end)
+            })
+        });
+        Self::keep_speaker_names(&mut tx, meeting_id).await?;
+        let retained = serde_json::to_string(&edited.iter().map(|(id, ..)| id).collect::<Vec<_>>())
+            .map_err(|error| SqlxError::Encode(error.into()))?;
+        sqlx::query("DELETE FROM transcripts WHERE meeting_id = ? AND id NOT IN (SELECT value FROM json_each(?))")
+            .bind(meeting_id)
+            .bind(retained)
+            .execute(&mut *tx)
+            .await?;
+
+        for segment in &segments {
+            Self::insert_segment(&mut tx, meeting_id, &segment.id, segment).await?;
+        }
+
+        let reused_turns = Self::apply_stored_speaker_turns(&mut tx, meeting_id).await?;
+        let read_back = reused_turns || !edited.is_empty();
+        let count = if read_back {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
+                .bind(meeting_id)
+                .fetch_one(&mut *tx)
+                .await? as usize
+        } else {
+            segments.len()
+        };
+        tx.commit().await?;
+        Ok(Replaced::Saved { count, segments, read_back })
     }
 }
 
@@ -1344,5 +1508,71 @@ mod search_tests {
             .await
             .unwrap();
         assert_eq!(found, vec![("b".to_string(), 1), ("c".to_string(), 2)]);
+    }
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::{Replaced, TranscriptsRepository};
+    use crate::types::TranscriptSegment;
+    use sqlx::SqlitePool;
+
+    fn segment(id: &str, text: &str, start: f64) -> TranscriptSegment {
+        TranscriptSegment {
+            id: id.into(),
+            text: text.into(),
+            timestamp: "00:00:00".into(),
+            audio_start_time: Some(start),
+            audio_end_time: Some(start + 1.0),
+            duration: Some(1.0),
+            speaker: None,
+            words: Vec::new(),
+            recording_source: None,
+            term_corrections: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_transcription_replaces_the_rows_unless_they_changed_meanwhile() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::MIGRATOR.run(&pool).await.unwrap();
+        let meeting = TranscriptsRepository::import_meeting(&pool, "m", &[segment("a", "old", 0.0)], "folder")
+            .await
+            .unwrap();
+
+        let snapshot = TranscriptsRepository::playback_snapshot(&pool, &meeting).await.unwrap();
+        let Replaced::Saved { count, segments, read_back } = TranscriptsRepository::replace_transcript(
+            &pool,
+            &meeting,
+            Some(snapshot),
+            vec![segment("b", "new", 0.0), segment("c", "more", 2.0)],
+        )
+        .await
+        .unwrap() else {
+            panic!("not saved");
+        };
+        assert_eq!((count, segments.len(), read_back), (2, 2, false));
+        let rows = TranscriptsRepository::playback_snapshot(&pool, &meeting).await.unwrap();
+        assert_eq!(rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(), ["b", "c"]);
+
+        // Someone edited the transcript after the snapshot: nothing is replaced.
+        let stale = rows.clone();
+        sqlx::query("UPDATE transcripts SET transcript = 'edited' WHERE id = 'b'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            TranscriptsRepository::replace_transcript(&pool, &meeting, Some(stale), vec![segment("d", "x", 0.0)])
+                .await
+                .unwrap(),
+            Replaced::Changed
+        ));
+        assert_eq!(TranscriptsRepository::playback_snapshot(&pool, &meeting).await.unwrap().len(), 2);
+
+        assert!(!TranscriptsRepository::has_source_tracks(&pool, &meeting).await.unwrap());
+        assert_eq!(
+            TranscriptsRepository::timed_rows(&pool, &meeting).await.unwrap(),
+            [(0.0, 1.0), (2.0, 3.0)]
+        );
     }
 }

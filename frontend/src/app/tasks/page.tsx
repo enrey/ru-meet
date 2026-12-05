@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { invoke } from '@tauri-apps/api/core';
-import { AlertCircle, AudioLines, CheckCircle2, Clock3, FileText, ListTodo, Loader2, Pause, RotateCcw, ScanSearch, Upload, UsersRound, Volume2, XCircle, type LucideIcon } from 'lucide-react';
+import { AlertCircle, AudioLines, CheckCircle2, Clock3, Download, FileText, FileVideo, ListTodo, Loader2, Pause, RotateCcw, ScanSearch, Upload, UsersRound, Volume2, X, XCircle, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { TASK_KIND_LABELS, useTasks, type BackgroundTask, type TaskStatus } from '@/contexts/TasksContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -17,6 +17,8 @@ const KINDS: Record<BackgroundTask['kind'], { label: string; icon: LucideIcon }>
   import: { label: TASK_KIND_LABELS.import, icon: Upload },
   retranscription: { label: TASK_KIND_LABELS.retranscription, icon: AudioLines },
   'voice-match': { label: TASK_KIND_LABELS['voice-match'], icon: ScanSearch },
+  'recap-transcription': { label: TASK_KIND_LABELS['recap-transcription'], icon: FileVideo },
+  'recap-audio': { label: TASK_KIND_LABELS['recap-audio'], icon: Download },
 };
 const STATUSES: Record<TaskStatus, { label: string; icon: LucideIcon; style: string }> = {
   scheduled: { label: 'Scheduled retry', icon: Clock3, style: 'bg-sky-50 text-sky-700' },
@@ -110,6 +112,15 @@ export default function TasksPage() {
       toast.error(t('Could not retry task'), { description: String(reason) });
     } finally { setRetrying(null); }
   };
+  /** Forget a finished task; a failure is then not retried, after a restart either. */
+  const dismiss = async (task: BackgroundTask) => {
+    try {
+      await invoke('dismiss_task', { taskId: task.id });
+      await refresh();
+    } catch (reason) {
+      toast.error(t('Could not remove task'), { description: String(reason) });
+    }
+  };
   const row = (task: BackgroundTask, index: number) => {
     const kind = KINDS[task.kind];
     const status = STATUSES[task.status];
@@ -123,11 +134,26 @@ export default function TasksPage() {
         <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg ${task.status === 'running' ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-500'}`}><Icon className="h-3.5 w-3.5" aria-hidden /></span>
         <div className="flex min-w-0 flex-1 basis-60 items-baseline gap-2">
           <span className="shrink-0 text-sm font-medium text-slate-900">{t(kind.label)}</span>
-          {task.meetingId ? <Link href={`/meeting-details?id=${encodeURIComponent(task.meetingId)}`} title={title} className="min-w-0 truncate text-sm text-slate-500 underline-offset-4 hover:text-indigo-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500">{title}</Link> : <span title={title} className="min-w-0 truncate text-sm text-slate-500">{title}</span>}
+          {task.recapId ? <Link href={`/lecture-recaps/detail?id=${encodeURIComponent(task.recapId)}&view=paragraphs`} title={title} className="min-w-0 truncate text-sm text-slate-500 underline-offset-4 hover:text-indigo-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500">{title}</Link> : task.meetingId ? <Link href={`/meeting-details?id=${encodeURIComponent(task.meetingId)}`} title={title} className="min-w-0 truncate text-sm text-slate-500 underline-offset-4 hover:text-indigo-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500">{title}</Link> : <span title={title} className="min-w-0 truncate text-sm text-slate-500">{title}</span>}
         </div>
         <time dateTime={time.toISOString()} className="shrink-0 text-xs tabular-nums text-slate-400">{time.toLocaleString(getIntlLocale(locale), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</time>
+        {task.progress && !task.finishedAt && (
+          <span className="shrink-0 text-xs tabular-nums text-slate-500">{t('{done} of {total}', { done: task.progress[0], total: task.progress[1] })}</span>
+        )}
         <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${status.style}`}><StatusIcon aria-hidden className={`h-3 w-3 ${task.status === 'running' ? 'motion-safe:animate-spin' : ''}`} />{t(status.label)}</span>
         {(task.status === 'failed' || task.status === 'scheduled') && <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={!task.canRetry || retrying !== null} onClick={() => void retry(task)}><RotateCcw aria-hidden className={`mr-1.5 h-3.5 w-3.5 ${retrying === task.id ? 'motion-safe:animate-spin' : ''}`} />{task.status === 'scheduled' ? t('Run now') : t('Retry')}</Button>}
+        {!['queued', 'running', 'paused'].includes(task.status) && (
+          <button
+            type="button"
+            disabled={retrying === task.id}
+            onClick={() => void dismiss(task)}
+            title={t('Remove task')}
+            aria-label={t('Remove task')}
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+          >
+            <X aria-hidden className="h-3.5 w-3.5" />
+          </button>
+        )}
         {(task.scheduledAt || task.error) && (
           <div className="basis-full pl-[4.75rem]">
             {task.scheduledAt && <p className="text-xs text-sky-800">{t('Automatic retry after {time}, when recording and other tasks finish.', { time: new Date(task.scheduledAt).toLocaleTimeString(getIntlLocale(locale), { hour: '2-digit', minute: '2-digit' }) })}</p>}

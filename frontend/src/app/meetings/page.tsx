@@ -18,6 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { voiceprints } from '@/services/voiceprintService';
 import { useMeetingFavorite } from '@/hooks/useMeetingFavorite';
 import { getIntlLocale, useI18n, type TranslateFn } from '@/lib/i18n';
+import { groupByDate } from '@/lib/date-groups';
 
 type SummaryFilter = 'all' | 'with' | 'without' | 'favorites';
 
@@ -134,41 +135,6 @@ function ActivityIcon({ activity, t }: { activity: MeetingActivity; t: Translate
       </TooltipContent>
     </Tooltip>
   );
-}
-
-interface MeetingGroup {
-  label: string;
-  meetings: MeetingListItem[];
-}
-
-function startOfDay(date: Date): number {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
-/** Newest-first meetings bucketed into Today / Yesterday / Last 7 days / month. */
-function groupByDate(meetings: MeetingListItem[], t: TranslateFn, now = new Date()): MeetingGroup[] {
-  const today = startOfDay(now);
-  const day = 24 * 60 * 60 * 1000;
-  const monthFormat = new Intl.DateTimeFormat(getIntlLocale(), { month: 'long', year: 'numeric' });
-  const groups: MeetingGroup[] = [];
-
-  for (const meeting of meetings) {
-    const created = new Date(meeting.createdAt);
-    const createdDay = startOfDay(created);
-    let label: string;
-    if (createdDay >= today) label = t('Today');
-    else if (createdDay >= today - day) label = t('Yesterday');
-    else if (createdDay >= today - 6 * day) label = t('Last 7 days');
-    else {
-      const month = monthFormat.format(created);
-      label = month.charAt(0).toUpperCase() + month.slice(1);
-    }
-
-    const last = groups[groups.length - 1];
-    if (last?.label === label) last.meetings.push(meeting);
-    else groups.push({ label, meetings: [meeting] });
-  }
-  return groups;
 }
 
 function isProcessing(meeting: MeetingListItem): boolean {
@@ -783,10 +749,10 @@ export default function MeetingsLibraryPage() {
                 <h2 className="sticky top-0 z-[1] flex items-center gap-2 border-b border-slate-100 bg-slate-50/95 px-5 py-2 text-xs font-semibold text-slate-600 backdrop-blur">
                   {group.label}
                   <span className="rounded-full bg-slate-200/70 px-1.5 text-[11px] font-medium tabular-nums text-slate-500">
-                    {group.meetings.length}
+                    {group.items.length}
                   </span>
                 </h2>
-                {group.meetings.map((meeting) => {
+                {group.items.map((meeting) => {
                   const created = new Date(meeting.createdAt);
                   const match = matchContexts.get(meeting.id);
                   const isActive = currentMeeting?.id === meeting.id;

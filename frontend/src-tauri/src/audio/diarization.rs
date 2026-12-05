@@ -108,13 +108,7 @@ impl Default for DiarizationSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SpeakerTurn {
-    pub start: f64,
-    pub end: f64,
-    pub speaker: String,
-}
+pub use ru_meet_storage::types::SpeakerTurn;
 
 pub trait DiarizationEngine: Send + Sync {
     fn id(&self) -> &'static str;
@@ -706,7 +700,7 @@ pub fn rerun_diarization<R: Runtime>(
 /// `crate::processing`.
 pub(crate) fn start_for_folder<R: Runtime>(
     app: AppHandle<R>,
-    pool: sqlx::SqlitePool,
+    pool: ru_meet_storage::SqlitePool,
     meeting_id: String,
     folder: &std::path::Path,
 ) -> Result<(), String> {
@@ -719,7 +713,7 @@ pub(crate) fn start_for_folder<R: Runtime>(
 /// its status even when it missed the first progress event.
 pub fn start_recording_diarization<R: Runtime>(
     app: AppHandle<R>,
-    pool: sqlx::SqlitePool,
+    pool: ru_meet_storage::SqlitePool,
     meeting_id: String,
     audio_path: Option<String>,
 ) -> String {
@@ -785,7 +779,7 @@ pub(crate) fn interjection_gaps(turns: &[SpeakerTurn], rows: &[(f64, f64)]) -> V
 /// Re-running is idempotent, since recovered rows cover their turns.
 async fn short_replies_request<R: Runtime>(
     app: &AppHandle<R>,
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
 ) -> Result<Option<crate::background_worker::ShortReplies>> {
     use crate::audio::transcription::ProviderId;
@@ -796,13 +790,7 @@ async fn short_replies_request<R: Runtime>(
     if ProviderId::parse(Some(&provider), ProviderId::GigaAm).ok() != Some(ProviderId::GigaAm) {
         return Ok(None);
     }
-    let rows: Vec<(f64, f64)> = sqlx::query_as(
-        "SELECT audio_start_time, audio_end_time FROM transcripts
-         WHERE meeting_id = ? AND audio_start_time IS NOT NULL AND audio_end_time IS NOT NULL",
-    )
-    .bind(meeting_id)
-    .fetch_all(pool)
-    .await?;
+    let rows = TranscriptsRepository::timed_rows(pool, meeting_id).await?;
     if rows.is_empty() {
         return Ok(None);
     }
@@ -813,7 +801,7 @@ async fn short_replies_request<R: Runtime>(
 }
 
 async fn save_short_replies(
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
     replies: &[crate::audio::common::TimedUtterance],
 ) -> Result<()> {
@@ -821,17 +809,13 @@ async fn save_short_replies(
         return Ok(());
     }
     let segments = crate::audio::common::create_transcript_segments(replies);
-    let mut transaction = pool.begin().await?;
-    for segment in &segments {
-        TranscriptsRepository::insert_segment(&mut transaction, meeting_id, &segment.id, segment).await?;
-    }
-    transaction.commit().await?;
+    TranscriptsRepository::insert_segments(pool, meeting_id, &segments).await?;
     Ok(())
 }
 
 pub(crate) fn start_meeting_diarization<R: Runtime>(
     app: AppHandle<R>,
-    pool: sqlx::SqlitePool,
+    pool: ru_meet_storage::SqlitePool,
     meeting_id: String,
     audio_path: PathBuf,
 ) -> Result<(), String> {
@@ -883,9 +867,7 @@ pub(crate) fn start_meeting_diarization<R: Runtime>(
         set_meeting_job_status(&meeting_id, true, "Identifying speakers…");
         let _ = app.emit("diarization-progress", serde_json::json!({"stage":"processing", "message":"Identifying speakers…", "meetingId": meeting_id}));
         let heartbeat = spawn_progress_heartbeat(app.clone(), Some(meeting_id.clone()), engine.clone(), 0.0);
-        let system_track = match sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS (SELECT 1 FROM transcripts WHERE meeting_id = ? AND recording_source IN ('microphone', 'system'))"
-        ).bind(&meeting_id).fetch_one(&pool).await {
+        let system_track = match TranscriptsRepository::has_source_tracks(&pool, &meeting_id).await {
             Ok(value) => value,
             Err(error) => {
                 emit_rerun_error(&app, &meeting_id, error.to_string());

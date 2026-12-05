@@ -3,11 +3,15 @@
 import { useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 
-export function EditablePageTitle({ title, renameLabel, onRename }: {
+export function EditablePageTitle({ title, renameLabel, onRename, level = 'page' }: {
   title: string;
   renameLabel: string;
   onRename: (title: string) => Promise<void>;
+  /** A page's own title, or a section's within it. */
+  level?: 'page' | 'section';
 }) {
+  const Heading = level === 'page' ? 'h1' : 'h2';
+  const size = level === 'page' ? 'text-lg' : 'text-base';
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const committing = useRef(false);
@@ -39,7 +43,7 @@ export function EditablePageTitle({ title, renameLabel, onRename }: {
       title={renameLabel}
       className="group flex min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-slate-50"
     >
-      <h1 className="truncate text-lg font-semibold tracking-tight text-slate-900" title={title}>{title}</h1>
+      <Heading className={`truncate ${size} font-semibold tracking-tight text-slate-900`} title={title}>{title}</Heading>
       <Pencil aria-hidden className="h-3.5 w-3.5 shrink-0 text-slate-400 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
     </button>
   ) : (
@@ -60,7 +64,7 @@ export function EditablePageTitle({ title, renameLabel, onRename }: {
           setDraft(null);
         }
       }}
-      className="min-w-0 flex-1 rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 text-lg font-semibold text-slate-900 outline-none ring-2 ring-indigo-100"
+      className={`min-w-0 flex-1 rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 ${size} font-semibold text-slate-900 outline-none ring-2 ring-indigo-100`}
     />
   );
 }

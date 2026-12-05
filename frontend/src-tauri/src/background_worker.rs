@@ -915,8 +915,7 @@ mod tests {
         assert!(segment.words.first().unwrap().start > 2.0);
         let turns: Vec<SpeakerTurn> =
             serde_json::from_slice(&std::fs::read(fixture.join("turns.json")).unwrap()).unwrap();
-        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = ru_meet_storage::testing::memory_pool().await;
         let meeting = TranscriptsRepository::save_transcript(
             &pool,
             "GigaAM audio test",

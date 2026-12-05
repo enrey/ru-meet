@@ -99,7 +99,7 @@ pub(crate) fn start<R: Runtime>(
 
 async fn snapshot<R: Runtime>(
     app: &AppHandle<R>,
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
 ) -> Result<MeetingSnapshot, String> {
     meeting_snapshot(app, pool, meeting_id)
@@ -181,7 +181,7 @@ enum Finished {
 
 async fn run_speakers<R: Runtime>(
     app: &AppHandle<R>,
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
     snapshot: &MeetingSnapshot,
 ) -> Finished {
@@ -213,7 +213,7 @@ async fn run_speakers<R: Runtime>(
 }
 
 pub(crate) async fn automatic_summary_available<R: Runtime>(
-    app: &AppHandle<R>, pool: &sqlx::SqlitePool,
+    app: &AppHandle<R>, pool: &ru_meet_storage::SqlitePool,
 ) -> Result<bool, String> {
     let config = SettingsRepository::get_model_config(pool).await.map_err(|error| error.to_string())?;
     Ok(config.is_some_and(|config| crate::summary::commands::summary_model_available(app, &config.provider, &config.model)))
@@ -222,7 +222,7 @@ pub(crate) async fn automatic_summary_available<R: Runtime>(
 /// Prepare a saved meeting summary only when its queued retry actually starts.
 pub(crate) async fn queue_summary<R: Runtime>(
     app: &AppHandle<R>,
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
 ) -> Result<(), String> {
     let model = SettingsRepository::get_model_config(pool)
@@ -254,7 +254,7 @@ pub(crate) async fn queue_summary<R: Runtime>(
 
 async fn run_summary<R: Runtime>(
     app: &AppHandle<R>,
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
 ) -> Result<Finished, String> {
     if snapshot(app, pool, meeting_id).await?.stages.summary.state != StageState::Running {
@@ -276,7 +276,7 @@ async fn run_summary<R: Runtime>(
 /// consecutive segments of the same speaker merged - as the meeting page
 /// builds it - plus the plain segment texts for language detection.
 async fn transcript_for_summary(
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
 ) -> Result<(String, Vec<String>), String> {
     let (transcripts, _) =
@@ -316,7 +316,7 @@ async fn transcript_for_summary(
 /// The meeting's chosen summary language, else the cached detection, else a
 /// fresh detection (cached for next time) - the meeting page's order.
 async fn summary_language(
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
     texts: &[String],
 ) -> Option<String> {

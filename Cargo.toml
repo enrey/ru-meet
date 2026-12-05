@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/ndarray-linalg-nalgebra",
     "crates/ru-meet-audio",
+    "crates/ru-meet-storage",
     "frontend/src-tauri",
     "llama-helper"
 ]

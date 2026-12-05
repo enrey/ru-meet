@@ -45,7 +45,6 @@ export default function Home() {
         <TranscriptPanel
           isProcessingStop={isProcessingStop}
           isStopping={isStopping}
-          showModal={showModal}
         />
 
         <DraggableAudioStatus

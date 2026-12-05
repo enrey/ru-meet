@@ -5,26 +5,6 @@ use sqlx::SqlitePool;
 /// Transcription model of the `transcript_settings` row created on first save.
 pub const DEFAULT_PARAKEET_MODEL: &str = "parakeet-tdt-0.6b-v3-int8";
 
-#[derive(serde::Deserialize, Debug)]
-pub struct SaveModelConfigRequest {
-    pub provider: String,
-    pub model: String,
-    #[serde(rename = "whisperModel")]
-    pub whisper_model: String,
-    #[serde(rename = "apiKey")]
-    pub api_key: Option<String>,
-    #[serde(rename = "ollamaEndpoint")]
-    pub ollama_endpoint: Option<String>,
-}
-
-#[derive(serde::Deserialize, Debug)]
-pub struct SaveTranscriptConfigRequest {
-    pub provider: String,
-    pub model: String,
-    #[serde(rename = "apiKey")]
-    pub api_key: Option<String>,
-}
-
 pub struct SettingsRepository;
 
 // Transcript providers: localWhisper, parakeet, gigaam, deepgram, elevenLabs, groq, openai
@@ -291,9 +271,11 @@ impl SettingsRepository {
                 .fetch_optional(pool)
                 .await?;
         json.map(|value| {
-            serde_json::from_str(&value).map_err(|error| {
-                sqlx::Error::Protocol(format!("Invalid OpenAI-compatible config: {error}"))
-            })
+            serde_json::from_str::<crate::records::CustomOpenAIConfigRecord>(&value)
+                .map(CustomOpenAIConfig::from)
+                .map_err(|error| {
+                    sqlx::Error::Protocol(format!("Invalid OpenAI-compatible config: {error}"))
+                })
         })
         .transpose()
     }
@@ -312,7 +294,7 @@ impl SettingsRepository {
         config: &CustomOpenAIConfig,
     ) -> std::result::Result<(), sqlx::Error> {
         // Serialize config to JSON
-        let config_json = serde_json::to_string(config).map_err(|e| {
+        let config_json = serde_json::to_string(&crate::records::CustomOpenAIConfigRecord::from(config)).map_err(|e| {
             sqlx::Error::Protocol(format!("Failed to serialize config to JSON: {}", e).into())
         })?;
 

@@ -3,7 +3,7 @@
 import { AudioLines, Sparkles, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useMeetingPlayer, useSpaceToggle } from '@/contexts/MeetingPlaybackContext';
-import { PlayerControls, TrackBadge } from '@/components/MeetingDetails/MeetingPlayerBar';
+import { PlayerControls, RecapBlockNavigation, TrackBadge } from '@/components/MeetingDetails/MeetingPlayerBar';
 import { useI18n } from '@/lib/i18n';
 
 /**
@@ -18,7 +18,9 @@ export function DockedMeetingPlayer() {
   const session = player?.session;
   const page = player?.visiblePage;
   const sessionPageId = session?.recapBlock?.recapId ?? session?.meetingId;
-  const hasPagePlayer = page?.id === sessionPageId && (page?.kind === 'meeting' || session?.track === 'summary');
+  // A recap's page plays the blocks of the voiceover it shows; another one's stay docked.
+  const sameVoiceover = !page?.voiceoverId || !session?.recapBlock?.voiceoverId || page.voiceoverId === session.recapBlock.voiceoverId;
+  const hasPagePlayer = page?.id === sessionPageId && sameVoiceover && (page?.kind === 'meeting' || session?.track === 'summary');
   const visible = Boolean(session && player.started && !hasPagePlayer);
 
   useSpaceToggle(visible, player?.toggle);
@@ -37,7 +39,7 @@ export function DockedMeetingPlayer() {
             <button
               type="button"
               onClick={() => router.push(recapId
-                ? `/lecture-recaps/detail?id=${encodeURIComponent(recapId)}&view=paragraphs`
+                ? `/lecture-recaps/detail?id=${encodeURIComponent(recapId)}&view=paragraphs${recapBlock?.voiceoverId ? `&voiceover=${encodeURIComponent(recapBlock.voiceoverId)}` : ''}`
                 : `/meeting-details?id=${encodeURIComponent(meetingId)}`)}
               title={t(recapId ? 'Open recap' : 'Open meeting')}
               className="flex min-w-0 max-w-[16rem] shrink items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-950"
@@ -48,7 +50,7 @@ export function DockedMeetingPlayer() {
               <span className="truncate">{title}</span>
             </button>
             {recapBlock
-              ? <span className="shrink-0 rounded-full bg-violet-50 px-2 py-0.5 text-xs text-violet-700">{t('Block audio')}</span>
+              ? <RecapBlockNavigation showTitle={false} />
               : track === 'summary' && <TrackBadge track="summary" />}
             {player.buffering && (
               <span role="status" className="min-w-0 truncate text-xs text-slate-600">{t('Waiting for the next speech fragment')}</span>

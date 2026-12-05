@@ -6,7 +6,7 @@ use tauri_plugin_store::StoreExt;
 
 use crate::{
     database::{
-        models::{DateTimeUtc, MeetingModel},
+        models::MeetingModel,
         repositories::{
             meeting::{meeting_preview, MeetingsRepository},
             setting::SettingsRepository,
@@ -15,6 +15,10 @@ use crate::{
     },
     state::AppState,
     summary::CustomOpenAIConfig,
+};
+use super::dto::{
+    CustomOpenAIConfigDto, MeetingDetails, MeetingTranscript, RecordingRecoveryCandidateDto,
+    RecordingRecoveryMatchDto, SpeakerLabelUpdateDto, TranscriptSearchResult, TranscriptSegmentDto,
 };
 
 // Hardcoded server URL
@@ -33,7 +37,7 @@ pub struct ApiResponse<T> {
 pub struct MeetingListItem {
     pub id: String,
     pub title: String,
-    pub created_at: DateTimeUtc,
+    pub created_at: chrono::DateTime<chrono::Utc>,
     /// End of the last transcript segment; `None` when segments carry no timing.
     pub duration_seconds: Option<f64>,
     /// Distinct diarized speakers; 0 when diarization has not run.
@@ -69,7 +73,7 @@ pub(crate) struct MeetingSnapshot {
 
 pub(crate) async fn meeting_snapshot<R: Runtime>(
     app: &AppHandle<R>,
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
 ) -> Result<Option<MeetingSnapshot>, String> {
     let rows = MeetingsRepository::get_meeting_list(pool)
@@ -185,14 +189,6 @@ pub struct SearchRequest {
     pub query: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct TranscriptSearchResult {
-    pub id: String,
-    pub title: String,
-    #[serde(rename = "matchContext")]
-    pub match_context: String,
-    pub timestamp: String,
-}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ProfileRequest {
@@ -278,34 +274,7 @@ pub struct DeleteMeetingRequest {
     pub meeting_id: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct MeetingDetails {
-    pub id: String,
-    pub title: String,
-    pub created_at: String,
-    pub updated_at: String,
-    pub transcripts: Vec<MeetingTranscript>,
-}
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct MeetingTranscript {
-    pub id: String,
-    pub text: String,
-    pub timestamp: String,
-    // Recording-relative timestamps for audio-transcript synchronization
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio_start_time: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio_end_time: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub duration: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub speaker: Option<String>,
-    /// When each word (whitespace-separated token with a letter or digit) is
-    /// said, for highlighting during playback; `null` for a word without timing.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub word_starts: Option<Vec<Option<f64>>>,
-}
 
 /// Meeting metadata without transcripts (for pagination)
 #[derive(Debug, Serialize, Deserialize)]
@@ -319,7 +288,7 @@ pub struct MeetingMetadata {
 }
 
 /// Paginated transcripts response with total count
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 pub struct PaginatedTranscriptsResponse {
     pub transcripts: Vec<MeetingTranscript>,
     pub total_count: i64,
@@ -338,33 +307,13 @@ pub struct SaveMeetingSummaryRequest {
     pub summary: serde_json::Value,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct SaveTranscriptRequest {
     pub meeting_title: String,
-    pub transcripts: Vec<TranscriptSegment>,
+    pub transcripts: Vec<TranscriptSegmentDto>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct TranscriptSegment {
-    pub id: String,
-    pub text: String,
-    pub timestamp: String,
-    // NEW: Recording-relative timestamps for playback synchronization
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio_start_time: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio_end_time: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub duration: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub speaker: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub words: Vec<crate::audio::word_timing::WordTiming>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recording_source: Option<crate::audio::saved_transcription::RecordingSource>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub term_corrections: Vec<crate::audio::saved_transcription::TermCorrection>,
-}
+pub use ru_meet_storage::types::TranscriptSegment;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Profile {
@@ -522,7 +471,7 @@ pub async fn api_get_meetings<R: Runtime>(
                     MeetingListItem {
                         id: row.id,
                         title: row.title,
-                        created_at: row.created_at,
+                        created_at: row.created_at.0,
                         duration_seconds: row.duration_seconds,
                         speaker_count: row.speaker_count,
                         speaker_names: split_names(row.named_speakers.as_deref()),
@@ -566,7 +515,7 @@ pub async fn api_search_transcripts<R: Runtime>(
                 "Search completed successfully with {} results.",
                 results.len()
             );
-            Ok(results)
+            Ok(results.into_iter().map(TranscriptSearchResult::from).collect())
         }
         Err(e) => {
             log_error!("Transcript search failed");
@@ -978,7 +927,7 @@ pub async fn api_get_meeting<R: Runtime>(
     match MeetingsRepository::get_meeting(pool, &meeting_id).await {
         Ok(Some(meeting)) => {
             log_info!("Successfully retrieved meeting {}", meeting_id);
-            Ok(meeting)
+            Ok(meeting.into())
         }
         Ok(None) => {
             log_warn!("Meeting not found: {}", meeting_id);
@@ -995,12 +944,13 @@ pub async fn api_get_meeting<R: Runtime>(
 #[tauri::command]
 pub async fn api_match_saved_recordings(
     state: tauri::State<'_, AppState>,
-    candidates: Vec<crate::database::repositories::meeting::RecordingRecoveryCandidate>,
-) -> Result<Vec<crate::database::repositories::meeting::RecordingRecoveryMatch>, String> {
+    candidates: Vec<RecordingRecoveryCandidateDto>,
+) -> Result<Vec<RecordingRecoveryMatchDto>, String> {
+    let candidates: Vec<_> = candidates.into_iter().map(Into::into).collect();
     let matches = MeetingsRepository::match_saved_recordings(state.db_manager.pool(), &candidates)
         .await.map_err(|error| error.to_string())?;
     log_info!("Recovery reconciliation: {} of {} browser drafts already saved in SQLite", matches.len(), candidates.len());
-    Ok(matches)
+    Ok(matches.into_iter().map(RecordingRecoveryMatchDto::from).collect())
 }
 
 #[tauri::command]
@@ -1218,7 +1168,7 @@ pub async fn api_save_transcript<R: Runtime>(
     // Convert serde_json::Value to TranscriptSegment
     let transcripts_to_save: Vec<TranscriptSegment> = transcripts
         .into_iter()
-        .map(serde_json::from_value)
+        .map(|value| serde_json::from_value::<TranscriptSegmentDto>(value).map(TranscriptSegment::from))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| {
             log_error!("Failed to parse transcript segments");
@@ -1263,10 +1213,12 @@ pub async fn api_update_transcript_speakers<R: Runtime>(
     app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
     meeting_id: String,
-    labels: Vec<crate::database::repositories::transcript::SpeakerLabelUpdate>,
+    labels: Vec<SpeakerLabelUpdateDto>,
     turns: Vec<crate::audio::diarization::SpeakerTurn>,
 ) -> Result<(), String> {
     let pool = state.db_manager.pool();
+    let labels: Vec<crate::database::repositories::transcript::SpeakerLabelUpdate> =
+        labels.into_iter().map(Into::into).collect();
 
     // Prefer deriving the labels from the turns against the rows actually in the
     // database. `labels` is matched on exact float timestamps carried by the
@@ -1301,13 +1253,9 @@ pub async fn open_meeting_folder<R: Runtime>(
     let pool = state.db_manager.pool();
 
     // Get meeting with folder_path
-    let meeting: Option<MeetingModel> = sqlx::query_as(
-        "SELECT id, title, created_at, updated_at, folder_path FROM meetings WHERE id = ?",
-    )
-    .bind(&meeting_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| format!("Database error: {}", e))?;
+    let meeting: Option<MeetingModel> = MeetingsRepository::get_meeting_metadata(pool, &meeting_id)
+        .await
+        .map_err(|e| format!("Database error: {}", e))?;
 
     match meeting {
         Some(m) => {
@@ -1528,7 +1476,7 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
 pub async fn api_get_custom_openai_config<R: Runtime>(
     _app: AppHandle<R>,
     state: tauri::State<'_, AppState>,
-) -> Result<Option<CustomOpenAIConfig>, String> {
+) -> Result<Option<CustomOpenAIConfigDto>, String> {
     log_info!("api_get_custom_openai_config called");
 
     let pool = state.db_manager.pool();
@@ -1536,7 +1484,7 @@ pub async fn api_get_custom_openai_config<R: Runtime>(
     match SettingsRepository::get_custom_openai_config(pool).await {
         Ok(config) => {
             log_info!("Custom OpenAI config lookup; found={}", config.is_some());
-            Ok(config)
+            Ok(config.map(CustomOpenAIConfigDto::from))
         }
         Err(e) => {
             log_error!("Failed to get custom OpenAI config");

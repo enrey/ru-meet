@@ -52,6 +52,21 @@ pub(crate) enum Action {
     VoiceMatch {
         meeting_id: String,
     },
+    /// Transcribe an audio or video file added to a recap as its source.
+    RecapMedia {
+        recap_id: String,
+        source_id: String,
+        path: std::path::PathBuf,
+        title: String,
+    },
+    /// Save a recap's whole speech as an MP3, voicing its blocks not voiced yet.
+    RecapAudio {
+        recap_id: String,
+        title: String,
+        texts: Vec<String>,
+        options: crate::audio::tts::summary_audio::SpeechOptions,
+        path: std::path::PathBuf,
+    },
 }
 
 impl Action {
@@ -63,6 +78,8 @@ impl Action {
             Self::Import { .. } => "import",
             Self::Retranscription { .. } => "retranscription",
             Self::VoiceMatch { .. } => "voice-match",
+            Self::RecapMedia { .. } => "recap-transcription",
+            Self::RecapAudio { .. } => "recap-audio",
         }
     }
     fn meeting_id(&self) -> Option<&str> {
@@ -73,15 +90,33 @@ impl Action {
             | Self::Summary { meeting_id, .. }
             | Self::Retranscription { meeting_id, .. }
             | Self::VoiceMatch { meeting_id } => Some(meeting_id),
-            Self::Import { .. } => None,
+            Self::Import { .. } | Self::RecapMedia { .. } | Self::RecapAudio { .. } => None,
+        }
+    }
+    /// The recap the task works for, so its page can show it.
+    fn recap_id(&self) -> Option<&str> {
+        match self {
+            Self::RecapMedia { recap_id, .. } | Self::RecapAudio { recap_id, .. } => Some(recap_id),
+            _ => None,
         }
     }
     fn key(&self) -> String {
         let target = match self {
-            Self::Import { source, .. } => source,
-            _ => self.meeting_id().unwrap_or_default(),
+            Self::Import { source, .. } => source.clone(),
+            Self::RecapMedia { recap_id, source_id, .. } => format!("{recap_id}/{source_id}"),
+            // One saving of a recap's audio at a time.
+            Self::RecapAudio { recap_id, .. } => recap_id.clone(),
+            _ => self.meeting_id().unwrap_or_default().to_owned(),
         };
         format!("{}:{target}", self.kind())
+    }
+    fn title(&self) -> Option<String> {
+        match self {
+            Self::Import { title, .. } | Self::RecapMedia { title, .. } | Self::RecapAudio { title, .. } => {
+                Some(title.clone())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -112,6 +147,9 @@ pub struct TaskView {
     finished_at: Option<String>,
     can_retry: bool,
     scheduled_at: Option<String>,
+    recap_id: Option<String>,
+    /// Steps done of all, for work that counts them.
+    progress: Option<[u32; 2]>,
 }
 
 struct Entry {
@@ -147,10 +185,7 @@ impl Task {
             id,
             kind: action.kind().into(),
             meeting_id: action.meeting_id().map(str::to_owned),
-            title: match &action {
-                Action::Import { title, .. } => Some(title.clone()),
-                _ => None,
-            },
+            title: action.title(),
             status: Status::Queued,
             error: None,
             created_at: chrono::Utc::now().to_rfc3339(),
@@ -158,6 +193,8 @@ impl Task {
             finished_at: None,
             can_retry: false,
             scheduled_at: None,
+            recap_id: action.recap_id().map(str::to_owned),
+            progress: None,
         };
         queue.entries.push(Entry {
             key: action.key(),
@@ -262,6 +299,18 @@ fn finish(id: u64, fallback: Status) {
     CHANGED.notify_waiters();
 }
 
+/// Whether `action` is queued or running: a second copy is not wanted. A
+/// finished failure being retried does not count, its retry queues the copy.
+pub(crate) fn is_active(action: &Action) -> bool {
+    let key = action.key();
+    QUEUE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entries
+        .iter()
+        .any(|entry| entry.key == key && !entry.finished)
+}
+
 /// Whether `action` waits in the queue and has not started yet: it will then
 /// see every change made before it starts, so a second copy is not needed.
 pub(crate) fn is_waiting(action: &Action) -> bool {
@@ -272,6 +321,24 @@ pub(crate) fn is_waiting(action: &Action) -> bool {
         .entries
         .iter()
         .any(|entry| !entry.finished && entry.key == key && entry.view.status == Status::Queued)
+}
+
+/// The task running in this async task, for work that leaves it (blocking threads).
+pub(crate) fn current() -> Option<u64> {
+    CURRENT.try_with(|id| *id).ok()
+}
+
+/// How far task `id` has got: `done` steps of `total`.
+pub(crate) fn set_progress(id: u64, done: u32, total: u32) {
+    if let Some(entry) = QUEUE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entries
+        .iter_mut()
+        .find(|entry| entry.view.id == id)
+    {
+        entry.view.progress = Some([done, total]);
+    }
 }
 
 pub(crate) fn fail_current(error: impl ToString) {
@@ -327,6 +394,30 @@ pub fn get_tasks() -> Snapshot {
         tasks,
         recording_paused,
     }
+}
+
+/// Forget a finished task: a failure no longer wanted is not retried again,
+/// after a restart either.
+#[tauri::command]
+pub fn dismiss_task(task_id: u64) -> Result<(), String> {
+    let action = {
+        let mut queue = QUEUE.lock().map_err(|_| "The task queue is unavailable")?;
+        let index = queue
+            .entries
+            .iter()
+            .position(|entry| entry.view.id == task_id)
+            .ok_or("Task not found")?;
+        let entry = &queue.entries[index];
+        if !entry.finished || entry.retrying {
+            return Err("Only finished tasks can be removed".into());
+        }
+        queue.entries.remove(index).action
+    };
+    if let Some(action) = action {
+        recovery::completed(action, Status::Cancelled, None);
+    }
+    CHANGED.notify_waiters();
+    Ok(())
 }
 
 #[tauri::command]
@@ -409,9 +500,7 @@ async fn retry<R: Runtime>(app: AppHandle<R>, action: Action) -> Result<(), Stri
         .pool()
         .clone();
     if let Some(meeting_id) = action.meeting_id() {
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM meetings WHERE id = ?)")
-            .bind(meeting_id)
-            .fetch_one(&pool)
+        let exists = crate::database::repositories::meeting::MeetingsRepository::exists(&pool, meeting_id)
             .await
             .map_err(|error| error.to_string())?;
         if !exists {
@@ -503,6 +592,15 @@ async fn retry<R: Runtime>(app: AppHandle<R>, action: Action) -> Result<(), Stri
         }
         Action::VoiceMatch { meeting_id } => {
             crate::audio::voiceprint::queue_meeting_matching(app, meeting_id);
+            Ok(())
+        }
+        Action::RecapAudio { recap_id, title, texts, options, path } => {
+            crate::audio::tts::summary_audio::queue_recap_audio(app, recap_id, title, texts, options, path)
+        }
+        Action::RecapMedia { ref recap_id, ref source_id, .. } => {
+            if !crate::recaps::retry_media_source(&app, recap_id, source_id).await? {
+                recovery::completed(action, Status::Cancelled, None);
+            }
             Ok(())
         }
     }

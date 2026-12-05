@@ -35,41 +35,7 @@ static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}]+").un
 static LATIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Latin}").unwrap());
 static CYRILLIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{Cyrillic}").unwrap());
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RecordingSource {
-    Mix,
-    Microphone,
-    System,
-}
-
-impl RecordingSource {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Mix => "mix",
-            Self::Microphone => "microphone",
-            Self::System => "system",
-        }
-    }
-
-    pub(crate) fn from_str(value: &str) -> Option<Self> {
-        match value {
-            "mix" => Some(Self::Mix),
-            "microphone" => Some(Self::Microphone),
-            "system" => Some(Self::System),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TermCorrection {
-    pub original: String,
-    pub replacement: String,
-    pub start: Option<f64>,
-    pub end: Option<f64>,
-    pub method: String,
-}
+pub use ru_meet_storage::types::{RecordingSource, TermCorrection};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct PostRecording {

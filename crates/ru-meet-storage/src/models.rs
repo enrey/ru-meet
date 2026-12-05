@@ -1,8 +1,7 @@
 use chrono::{DateTime, NaiveDateTime, Utc};
-use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct MeetingModel {
     pub id: String,
     pub title: String,
@@ -33,7 +32,7 @@ pub struct MeetingListRow {
     pub is_favorite: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, sqlx::Type)]
+#[derive(Debug, Clone, sqlx::Type)]
 #[sqlx(transparent)]
 pub struct DateTimeUtc(pub DateTime<Utc>);
 
@@ -44,7 +43,7 @@ impl From<NaiveDateTime> for DateTimeUtc {
 }
 
 // Renamed from TranscriptSegment to Transcript to match the table name
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct Transcript {
     pub id: String,
     pub meeting_id: String,
@@ -60,11 +59,22 @@ pub struct Transcript {
     pub speaker: Option<String>,
     #[sqlx(default)]
     pub recording_source: Option<String>,
+    /// JSON of `records::TermCorrectionRecord`s; read it with `term_corrections()`.
     #[sqlx(default)]
-    pub term_corrections: Option<String>,
+    pub(crate) term_corrections: Option<String>,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+impl Transcript {
+    /// The term corrections made in this row; none when the stored JSON is unreadable.
+    pub fn term_corrections(&self) -> Vec<crate::types::TermCorrection> {
+        self.term_corrections
+            .as_deref()
+            .and_then(|json| crate::records::decode_term_corrections(json).ok())
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, FromRow)]
 pub struct SummaryProcess {
     pub meeting_id: String,
     pub status: String,
@@ -81,7 +91,7 @@ pub struct SummaryProcess {
     pub result_backup_timestamp: Option<chrono::DateTime<chrono::Utc>>, // When backup was created
 }
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct TranscriptChunk {
     pub meeting_id: String,
     pub meeting_name: Option<String>,
@@ -93,52 +103,40 @@ pub struct TranscriptChunk {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct Setting {
     pub id: String,
     pub provider: String,
     pub model: String,
     #[sqlx(rename = "whisperModel")]
-    #[serde(rename = "whisperModel")]
     pub whisper_model: String,
     #[sqlx(rename = "groqApiKey")]
-    #[serde(rename = "groqApiKey")]
     pub groq_api_key: Option<String>,
     #[sqlx(rename = "openaiApiKey")]
-    #[serde(rename = "openaiApiKey")]
     pub openai_api_key: Option<String>,
     #[sqlx(rename = "anthropicApiKey")]
-    #[serde(rename = "anthropicApiKey")]
     pub anthropic_api_key: Option<String>,
     #[sqlx(rename = "ollamaApiKey")]
-    #[serde(rename = "ollamaApiKey")]
     pub ollama_api_key: Option<String>,
     #[sqlx(rename = "openRouterApiKey")]
-    #[serde(rename = "openRouterApiKey")]
     pub open_router_api_key: Option<String>,
     #[sqlx(rename = "ollamaEndpoint")]
-    #[serde(rename = "ollamaEndpoint")]
     pub ollama_endpoint: Option<String>,
 }
 
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+#[derive(Debug, Clone, FromRow)]
 pub struct TranscriptSetting {
     pub id: String,
     pub provider: String,
     pub model: String,
     #[sqlx(rename = "whisperApiKey")]
-    #[serde(rename = "whisperApiKey")]
     pub whisper_api_key: Option<String>,
     #[sqlx(rename = "deepgramApiKey")]
-    #[serde(rename = "deepgramApiKey")]
     pub deepgram_api_key: Option<String>,
     #[sqlx(rename = "elevenLabsApiKey")]
-    #[serde(rename = "elevenLabsApiKey")]
     pub eleven_labs_api_key: Option<String>,
     #[sqlx(rename = "groqApiKey")]
-    #[serde(rename = "groqApiKey")]
     pub groq_api_key: Option<String>,
     #[sqlx(rename = "openaiApiKey")]
-    #[serde(rename = "openaiApiKey")]
     pub openai_api_key: Option<String>,
 }

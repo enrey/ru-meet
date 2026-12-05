@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { AlignLeft, AudioLines, FileText, FileVideo, Link2, Loader2, Plus } from 'lucide-react';
+import type { RecapSourceDto } from '@/bindings/RecapSourceDto';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { AlertCircle, AlignLeft, AudioLines, FileText, FileVideo, Files, Link2, Loader2, Plus, Upload, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -11,25 +13,42 @@ import { Textarea } from '@/components/ui/textarea';
 import { getIntlLocale, useI18n } from '@/lib/i18n';
 
 export const SOURCE_TYPES = {
-  text: { label: 'Text', icon: AlignLeft },
-  transcript: { label: 'Transcript', icon: FileText },
-  mediaFile: { label: 'Media file', icon: FileVideo },
-  videoLink: { label: 'Video link', icon: Link2 },
+  document: { label: 'File', tab: 'From files', icon: Files },
+  text: { label: 'Text', tab: 'Text', icon: AlignLeft },
+  transcript: { label: 'Transcript', tab: 'Transcript', icon: FileText },
+  mediaFile: { label: 'Media file', tab: 'Media file', icon: FileVideo },
+  videoLink: { label: 'Video link', tab: 'Video link', icon: Link2 },
 };
 
 type SourceKind = keyof typeof SOURCE_TYPES;
 type SourceInput =
+  | { kind: 'documents'; documents: { name: string; text: string; mediaPath?: string }[] }
   | { kind: 'text'; text: string }
   | { kind: 'transcript'; meetingId: string }
   | { kind: 'mediaFile'; path: string }
   | { kind: 'videoLink'; url: string };
 
-export interface RecapSource {
-  id: string;
-  kind: SourceKind;
+/** A file added to the "From files" tab, read to text by the backend. */
+type DocumentItem = { key: string; name: string } & (
+  | { state: 'reading' }
+  /** Audio and video carry their path: a task transcribes them once added. */
+  | { state: 'ready'; text: string; mediaPath?: string }
+  | { state: 'error'; error: string }
+);
+
+interface RecapDocument {
+  name: string;
   text: string;
-  title?: string;
+  mediaPath?: string;
 }
+
+const fileName = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
+const fileStem = (name: string) => name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
+const extensionOf = (name: string) => name.includes('.') ? name.split('.').at(-1)!.toLowerCase() : '';
+
+/** A recap source; `mediaPath` is audio or video still to be transcribed by a
+ * task (its text is empty until then), `error` why that failed. */
+export type RecapSource = RecapSourceDto;
 
 interface RecapTranscript {
   id: string;
@@ -61,7 +80,9 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
   const { t, locale } = useI18n();
   const fieldsId = useId();
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<SourceKind>('text');
+  const [mode, setMode] = useState<SourceKind>('document');
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [dragging, setDragging] = useState(false);
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [mediaPath, setMediaPath] = useState<string | null>(null);
@@ -73,15 +94,28 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
   const [picking, setPicking] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Audio and video the backend transcribes instead of reading. */
+  const [mediaExtensions, setMediaExtensions] = useState<string[]>([]);
   const mediaName = mediaPath?.split(/[\\/]/).at(-1);
   const busy = picking || submitting;
   const dateFormat = new Intl.DateTimeFormat(getIntlLocale(locale), { dateStyle: 'medium' });
+  const numberFormat = new Intl.NumberFormat(getIntlLocale(locale));
+  const readyDocuments = documents.flatMap((item) => item.state === 'ready' ? [{ name: item.name, text: item.text, mediaPath: item.mediaPath }] : []);
+  const readingDocuments = documents.some((item) => item.state === 'reading');
   const source: SourceInput | null = {
+    document: readyDocuments.length && !readingDocuments ? { kind: 'documents' as const, documents: readyDocuments } : null,
     text: text.trim() ? { kind: 'text' as const, text } : null,
     transcript: transcripts?.some((transcript) => transcript.id === meetingId) ? { kind: 'transcript' as const, meetingId } : null,
     mediaFile: mediaPath ? { kind: 'mediaFile' as const, path: mediaPath } : null,
     videoLink: videoLink.trim() ? { kind: 'videoLink' as const, url: videoLink.trim() } : null,
   }[mode];
+
+  useEffect(() => {
+    if (!open || mediaExtensions.length) return;
+    void invoke<string[]>('recap_media_extensions').then(setMediaExtensions, (reason) => {
+      console.warn('Could not load the media extensions:', reason);
+    });
+  }, [open, mediaExtensions.length]);
 
   useEffect(() => {
     if (!open || mode !== 'transcript') return;
@@ -104,6 +138,107 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
     return () => { current = false; };
   }, [open, mode, transcriptAttempt]);
 
+  /** Adds files once each, reads them in the background and shows each one's result. */
+  const documentKeys = useRef(new Set<string>());
+  documentKeys.current = new Set(documents.map((item) => item.key));
+  const addDocuments = useCallback((files: { key: string; name: string; read: () => Promise<RecapDocument> }[]) => {
+    setMode('document');
+    setError(null);
+    const fresh = files.filter((file, index) => !documentKeys.current.has(file.key)
+      && files.findIndex((other) => other.key === file.key) === index);
+    if (!fresh.length) return;
+    // An untitled recap takes the name of its first file.
+    setTitle((current) => current.trim() ? current : fileStem(fresh[0].name));
+    for (const { key } of fresh) documentKeys.current.add(key);
+    setDocuments((current) => [...current, ...fresh.map(({ key, name }) => ({ key, name, state: 'reading' as const }))]);
+    for (const file of fresh) {
+      const settle = (next: DocumentItem) => setDocuments((items) => items.map((item) => item.key === file.key ? next : item));
+      void file.read().then(
+        (document) => settle({ key: file.key, name: file.name, state: 'ready', text: document.text, mediaPath: document.mediaPath }),
+        (reason) => settle({ key: file.key, name: file.name, state: 'error', error: String(reason) }),
+      );
+    }
+  }, []);
+
+  const isMediaName = useCallback((name: string) => mediaExtensions.includes(extensionOf(name)), [mediaExtensions]);
+
+  const addPaths = useCallback((paths: string[]) => addDocuments(paths.map((path) => ({
+    key: path,
+    name: fileName(path),
+    // Audio and video are not read here: a task transcribes them once added.
+    read: isMediaName(path)
+      ? async () => ({ name: fileName(path), text: '', mediaPath: path })
+      : () => invoke<RecapDocument>('read_recap_document', { path }),
+  }))), [addDocuments, isMediaName]);
+
+  // The webview does not tell pasted files' paths: their bytes go to the backend.
+  const addPastedFiles = useCallback((files: File[]) => addDocuments(files.map((file) => ({
+    key: `paste:${file.name}:${file.size}:${file.lastModified}`,
+    name: file.name,
+    read: async () => {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const headers = { headers: { 'x-file-name': encodeURIComponent(file.name) } };
+      // Pasted audio and video are kept on disk until their transcription.
+      if (isMediaName(file.name)) {
+        const mediaPath = await invoke<string>('stash_recap_media', bytes, headers);
+        return { name: file.name, text: '', mediaPath };
+      }
+      return invoke<RecapDocument>('read_recap_document_bytes', bytes, headers);
+    },
+  }))), [addDocuments, isMediaName]);
+
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+
+  // Files dropped onto the window or pasted with Ctrl+V while the dialog is open.
+  useEffect(() => {
+    if (!open) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview().onDragDropEvent((event) => {
+      const { payload } = event;
+      if (payload.type === 'enter' || payload.type === 'over') {
+        setDragging(!busyRef.current);
+      } else if (payload.type === 'leave') {
+        setDragging(false);
+      } else if (payload.type === 'drop') {
+        setDragging(false);
+        if (!busyRef.current && payload.paths.length) addPaths(payload.paths);
+      }
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    }, (reason) => console.error('Could not listen for dropped files:', reason));
+
+    const onPaste = (event: ClipboardEvent) => {
+      const files = Array.from(event.clipboardData?.files ?? []);
+      if (!files.length || busyRef.current) return;
+      event.preventDefault();
+      addPastedFiles(files);
+    };
+    document.addEventListener('paste', onPaste);
+    return () => {
+      disposed = true;
+      unlisten?.();
+      document.removeEventListener('paste', onPaste);
+      setDragging(false);
+    };
+  }, [open, addPaths, addPastedFiles]);
+
+  async function pickDocuments() {
+    if (busy) return;
+    setPicking(true);
+    setError(null);
+    try {
+      const paths = await invoke<string[]>('pick_recap_documents');
+      if (paths.length) addPaths(paths);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setPicking(false);
+    }
+  }
+
   function changeOpen(next: boolean) {
     if (busy) return;
     setOpen(next);
@@ -120,7 +255,10 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
     setError(null);
     try {
       const path = await invoke<string | null>('pick_recap_media');
-      if (path) setMediaPath(path);
+      if (path) {
+        setMediaPath(path);
+        setTitle((current) => current.trim() ? current : fileStem(fileName(path)));
+      }
     } catch (reason) {
       setError(String(reason));
     } finally {
@@ -136,7 +274,8 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
     try {
       await onSubmit(title, source);
       setOpen(false);
-      setMode('text');
+      setMode('document');
+      setDocuments([]);
       setTitle('');
       setText('');
       setMediaPath(null);
@@ -150,8 +289,8 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
   }
 
   const action = adding ? 'Add source' : 'Create';
-  const progress = mode === 'mediaFile' ? 'Transcribing media…'
-    : mode === 'videoLink' ? 'Downloading and transcribing video…'
+  const progress = mode === 'videoLink' ? 'Downloading and transcribing video…'
+    : mode === 'document' && readyDocuments.length > 1 ? (adding ? 'Adding files…' : 'Creating…')
     : adding ? 'Adding…' : 'Creating…';
   const field = (name: string) => fieldsId + '-' + name;
 
@@ -163,7 +302,13 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
           {t(action)}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[90vh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-2xl border-slate-200 p-5 sm:p-6">
+      <DialogContent className="max-h-[90vh] w-[calc(100%_-_2rem)] max-w-2xl overflow-y-auto rounded-2xl border-slate-200 p-5 sm:p-6">
+        {dragging && (
+          <div aria-hidden className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-indigo-400 bg-indigo-50/90 text-indigo-800 backdrop-blur-sm">
+            <Upload className="h-8 w-8" />
+            <p className="text-sm font-semibold">{t('Drop files to add them')}</p>
+          </div>
+        )}
         <DialogHeader>
           <div className="mb-2 grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 text-indigo-700">
             <AudioLines aria-hidden className="h-5 w-5" />
@@ -176,19 +321,76 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
           {!adding && (
             <div className="space-y-1.5">
               <label htmlFor={field('title')} className="block text-sm font-medium">{t('Recap title (optional)')}</label>
-              <Input id={field('title')} value={title} onChange={(event) => setTitle(event.target.value)} disabled={busy} placeholder={t('First two words of the source')} />
+              <Input id={field('title')} value={title} onChange={(event) => setTitle(event.target.value)} disabled={busy} placeholder={t(mode === 'document' ? 'Name of the first file' : 'First two words of the source')} />
             </div>
           )}
 
           <Tabs value={mode} onValueChange={(value) => { setMode(value as SourceKind); setError(null); }} className="space-y-3">
-            <TabsList aria-label={t('Source type')} className="grid h-auto w-full grid-cols-2 sm:grid-cols-4">
-              {Object.entries(SOURCE_TYPES).map(([kind, { label, icon: Icon }]) => (
+            <TabsList aria-label={t('Source type')} className="grid h-auto w-full grid-cols-2 sm:grid-cols-5">
+              {Object.entries(SOURCE_TYPES).map(([kind, { tab, icon: Icon }]) => (
                 <TabsTrigger key={kind} value={kind} disabled={busy} className="gap-1.5 py-2 data-[state=active]:text-indigo-700">
                   <Icon aria-hidden className="h-4 w-4 shrink-0" />
-                  {t(label)}
+                  {t(tab)}
                 </TabsTrigger>
               ))}
             </TabsList>
+
+            <TabsContent value="document" className="space-y-3">
+              <div className={`flex flex-col items-center gap-2 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors ${
+                dragging ? 'border-indigo-400 bg-indigo-50' : 'border-slate-300 bg-slate-50'
+              }`}>
+                <div className="grid h-10 w-10 place-items-center rounded-full bg-white text-indigo-600 shadow-sm">
+                  <Upload aria-hidden className="h-5 w-5" />
+                </div>
+                <p className="text-sm font-medium text-slate-800">{t('Drag files here or paste them with Ctrl+V')}</p>
+                <p className="max-w-md text-xs leading-5 text-slate-500">{t('Markdown, TXT, PDF, DOCX, XLSX, PPTX, HTML, CSV, XML, ZIP and other text files.')}</p>
+                {mediaExtensions.length > 0 && (
+                  <p className="max-w-md text-xs leading-5 text-slate-500">
+                    {t('Audio and video ({formats}) are transcribed locally.', { formats: mediaExtensions.map((value) => value.toUpperCase()).join(', ') })}
+                  </p>
+                )}
+                <Button type="button" variant="outline" disabled={busy} onClick={() => void pickDocuments()} className="mt-1">
+                  <Files aria-hidden />
+                  {t(documents.length ? 'Add more files' : 'Choose files')}
+                </Button>
+              </div>
+              {documents.length > 0 && (
+                <ul className="max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-white">
+                  {documents.map((item) => (
+                    <li key={item.key} className="flex items-center gap-3 px-3 py-2">
+                      {item.state === 'reading' ? (
+                        <Loader2 aria-hidden className="h-4 w-4 shrink-0 text-slate-400 motion-safe:animate-spin" />
+                      ) : item.state === 'error' ? (
+                        <AlertCircle aria-hidden className="h-4 w-4 shrink-0 text-red-600" />
+                      ) : isMediaName(item.name) ? (
+                        <FileVideo aria-hidden className="h-4 w-4 shrink-0 text-indigo-600" />
+                      ) : (
+                        <FileText aria-hidden className="h-4 w-4 shrink-0 text-indigo-600" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-slate-900" title={item.key.startsWith('paste:') ? item.name : item.key}>{item.name}</p>
+                        <p className={`truncate text-xs ${item.state === 'error' ? 'text-red-700' : 'text-slate-500'}`}>
+                          {item.state === 'reading' ? t(isMediaName(item.name) ? 'Saving…' : 'Reading…')
+                            : item.state === 'error' ? t(item.error)
+                            : item.mediaPath ? t('Transcribed in the background after adding')
+                            : t('{count} characters', { count: numberFormat.format(item.text.length) })}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setDocuments((items) => items.filter((other) => other.key !== item.key))}
+                        aria-label={t('Remove {name}', { name: item.name })}
+                        title={t('Remove')}
+                        className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+                      >
+                        <X aria-hidden className="h-4 w-4" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </TabsContent>
 
             <TabsContent value="text" className="space-y-2">
               <label htmlFor={field('text')} className="block text-sm font-medium">{t('Source text')}</label>

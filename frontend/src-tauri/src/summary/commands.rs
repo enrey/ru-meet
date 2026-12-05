@@ -256,7 +256,7 @@ pub async fn api_detect_transcript_summary_language(
 }
 
 async fn resolve_meeting_folder(
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
 ) -> Result<MeetingFolderResolution, String> {
     let meeting = MeetingsRepository::get_meeting_metadata(pool, meeting_id)
@@ -546,7 +546,7 @@ fn summary_model_available_at(root: Option<&std::path::Path>, provider: &str, mo
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn start_summary<R: Runtime>(
     app: AppHandle<R>,
-    pool: sqlx::SqlitePool,
+    pool: ru_meet_storage::SqlitePool,
     m_id: String,
     text: String,
     model: String,

@@ -1,5 +1,4 @@
 pub mod commands;
 pub mod manager;
-pub mod models;
-pub mod repositories;
+pub use ru_meet_storage::{models, repositories};
 pub mod setup;

@@ -1,12 +1,14 @@
 //! Stream and save recap blocks, and play existing meeting readings.
 
-use super::commands::{can_speak, data_root, engine, speaking_variant};
+use super::commands::{can_speak, data_root, engine, engine_loaded, speaking_variant};
 use super::qwen::Variant;
-use super::text;
+use super::{expression, text};
 use crate::database::models::DateTimeUtc;
+use crate::database::repositories::recap::{MeetingRecap, RecapRepository};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -41,7 +43,153 @@ struct Timings {
 /// One synthesis at a time: they all share the GPU.
 static WORKER: Mutex<()> = Mutex::new(());
 
-fn pool<R: Runtime>(app: &AppHandle<R>) -> sqlx::SqlitePool {
+/// The player's queue of recap blocks being voiced; 0 when none. A block of
+/// another queue stops before its next sentence, so the blocks voiced ahead
+/// of a queue left behind do not hold the GPU from the new one.
+static RECAP_QUEUE: AtomicU64 = AtomicU64::new(0);
+
+/// How a recap block is turned into speech, chosen on the recap page.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpeechOptions {
+    /// Stress marks by RUAccent, for the checkpoint that reads them.
+    pub stress: bool,
+    /// «ё» put back by RUAccent's dictionary, for every model.
+    pub yo: bool,
+    /// Numbers, dates, money and units read as words in their case.
+    pub normalize_text: bool,
+    /// Silence trimmed and every sentence brought to one loudness.
+    pub even_loudness: bool,
+}
+
+/// The texts blocks are spoken from under `options`: numbers as words, then
+/// «ё» and stress marks. RU-Stress and Higgs read the marks: base Qwen gets
+/// them, manual `+` included, removed. `None` when the dictionary is wanted
+/// but not downloaded and `download` is off.
+async fn speech_texts<R: Runtime>(
+    app: &AppHandle<R>,
+    texts: Vec<String>,
+    options: SpeechOptions,
+    variant: Variant,
+    download: bool,
+) -> Result<Option<Vec<String>>, String> {
+    let texts: Vec<String> = if options.normalize_text {
+        texts.iter().map(|text| super::normalize::normalize(text).text).collect()
+    } else {
+        texts
+    };
+    // The pronunciation dictionary, before the stress marks: its `+` stay manual.
+    let entries = super::pronunciation::load(app);
+    let texts: Vec<String> = texts.iter().map(|text| super::pronunciation::apply(&entries, variant, text)).collect();
+    // RU-Stress was trained on U+0301 marks; Higgs Audio v3 follows them too (heard on homographs).
+    let reads_marks = matches!(variant, Variant::RuStress | Variant::Higgs);
+    let marks = super::stress::Marks {
+        stress: options.stress && reads_marks,
+        yo: options.yo,
+        // Higgs needs the marks to stress content words right, but says a marked function word too distinctly.
+        content_only: variant == Variant::Higgs,
+    };
+    let Some(texts) = super::stress::stress_texts(app, texts, marks, download).await? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        texts
+            .iter()
+            .map(|text| {
+                if reads_marks {
+                    super::stress::plus_to_acute(text)
+                } else {
+                    super::stress::strip_stress_marks(text)
+                }
+            })
+            .collect(),
+    ))
+}
+
+/// A recap block as it is voiced: by which voice, in what manner, saying what.
+struct BlockSpeech {
+    voice: String,
+    /// The block's own Higgs tags, for every sentence; empty for other models.
+    tags: String,
+    spoken: String,
+}
+
+/// Whether Higgs is given its voice's transcript stress-marked: it follows
+/// the marks of what it says only when the transcript has them too.
+fn stressed_reference(variant: Variant, options: SpeechOptions) -> bool {
+    variant == Variant::Higgs && options.stress
+}
+
+/// The transcript of `voice` stress-marked as Higgs reads what it says, or
+/// `None` when the voice has none or the marks cannot be placed.
+async fn stressed_transcript<R: Runtime>(app: &AppHandle<R>, voice: &str, options: SpeechOptions) -> Option<String> {
+    let transcript = super::voices::transcript(app, voice)?;
+    let marks = super::stress::Marks { stress: true, yo: options.yo, content_only: true };
+    match super::stress::stress_texts(app, vec![transcript], marks, true).await {
+        Ok(Some(marked)) => marked.into_iter().next(),
+        Ok(None) => None,
+        Err(error) => {
+            log::warn!("Could not stress-mark the voice transcript: {error}");
+            None
+        }
+    }
+}
+
+impl BlockSpeech {
+    fn folder<R: Runtime>(&self, app: &AppHandle<R>, variant: Variant, options: SpeechOptions) -> Result<PathBuf> {
+        let mut said = format!("{}{}", self.tags, self.spoken);
+        // Voiced against the stress-marked transcript: another reading than before.
+        if stressed_reference(variant, options) {
+            said.push_str("\u{0}stressed-reference");
+        }
+        // Voiced against a reference prepared otherwise: other takes.
+        if variant == Variant::Higgs {
+            said.push_str(&format!("\u{0}reference-{}", super::higgs::TAKES_VERSION));
+        }
+        Ok(recap_block_folder(&recap_block_root(app, variant, &self.voice)?, &block_key(&said, options)))
+    }
+}
+
+/// Blocks as `variant` voices them: their settings split off, the rest
+/// prepared by `speech_texts`.
+async fn block_speech<R: Runtime>(
+    app: &AppHandle<R>,
+    texts: Vec<String>,
+    options: SpeechOptions,
+    variant: Variant,
+    download: bool,
+) -> Result<Option<Vec<BlockSpeech>>, String> {
+    let mut settings = Vec::with_capacity(texts.len());
+    let mut bodies = Vec::with_capacity(texts.len());
+    for text in &texts {
+        let leading = expression::leading(text);
+        let voice = super::voices::resolve(app, leading.voice.as_deref());
+        let tags = if variant == Variant::Higgs { leading.tags } else { String::new() };
+        settings.push((voice, tags));
+        bodies.push(leading.rest.to_string());
+    }
+    let Some(spoken) = speech_texts(app, bodies, options, variant, download).await? else {
+        return Ok(None);
+    };
+    Ok(Some(
+        settings
+            .into_iter()
+            .zip(spoken)
+            .map(|((voice, tags), spoken)| BlockSpeech { voice, tags, spoken })
+            .collect(),
+    ))
+}
+
+/// The cache key of a block: what it says, and whether its loudness is evened.
+fn block_key(text: &str, options: SpeechOptions) -> String {
+    if options.even_loudness {
+        format!("{text}\u{0}even")
+    } else {
+        text.to_string()
+    }
+}
+
+fn pool<R: Runtime>(app: &AppHandle<R>) -> ru_meet_storage::SqlitePool {
     app.state::<crate::state::AppState>()
         .db_manager
         .pool()
@@ -50,7 +198,7 @@ fn pool<R: Runtime>(app: &AppHandle<R>) -> sqlx::SqlitePool {
 
 /// The summary as the reading speaks it.
 pub(crate) async fn summary_markdown(
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
 ) -> Result<Option<String>> {
     let process =
@@ -110,6 +258,21 @@ pub(crate) struct SavedSummaryAudio {
 pub struct SavedAudioFile {
     path: String,
     duration: f32,
+    /// When each word is heard in this file, for the recap blocks' highlight.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    words: Vec<SpokenWord>,
+}
+
+impl SavedAudioFile {
+    fn with_words(mut self, words: Vec<SpokenWord>) -> Self {
+        self.words = words;
+        self
+    }
+}
+
+/// The word times saved with the audio in `folder`.
+fn saved_words(folder: &Path) -> Vec<SpokenWord> {
+    read_timings(folder).map(|timings| timings.words).unwrap_or_default()
 }
 
 #[derive(Debug, Serialize)]
@@ -122,12 +285,6 @@ pub struct SavedRecap {
     #[serde(skip)]
     pub(crate) linked: bool,
 }
-
-pub(crate) const MEETING_RECAP_LINKED: &str = "(
-    EXISTS (SELECT 1 FROM recap_sources WHERE meeting_id = m.id)
-    OR EXISTS (SELECT 1 FROM recap_texts WHERE meeting_id = m.id)
-    OR r.meeting_id IS NOT NULL
-)";
 
 fn saved_audio_file<R: Runtime>(
     app: &AppHandle<R>,
@@ -173,31 +330,24 @@ fn allow_saved_audio<R: Runtime>(
     Ok(SavedAudioFile {
         path: path.to_string_lossy().into_owned(),
         duration,
+        words: Vec::new(),
     })
 }
 
-/// The recap's edited text, or the summary it started from, alongside the saved audio.
+/// The recap's first voiceover, or the summary it started from, alongside the saved audio.
 pub(crate) async fn get_meeting_recap<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
 ) -> Result<Option<SavedRecap>, String> {
     let pool = pool(&app);
-    let query = format!(
-        "SELECT COALESCE(r.title, m.title), m.folder_path, {MEETING_RECAP_LINKED}
-         FROM meetings m LEFT JOIN meeting_recap_titles r ON r.meeting_id = m.id WHERE m.id = ?"
-    );
-    let Some((title, folder_path, linked)) =
-        sqlx::query_as::<_, (String, Option<String>, bool)>(&query)
-            .bind(&meeting_id)
-            .fetch_optional(&pool)
+    let Some(MeetingRecap { title, folder_path, linked, .. }) =
+        RecapRepository::meeting_recap(&pool, &meeting_id)
             .await
             .map_err(|error| error.to_string())?
     else {
         return Ok(None);
     };
-    let edited = sqlx::query_scalar("SELECT text FROM recap_texts WHERE meeting_id = ?")
-        .bind(&meeting_id)
-        .fetch_optional(&pool)
+    let edited = RecapRepository::first_voiceover_text(&pool, &meeting_id)
         .await
         .map_err(|error| error.to_string())?;
     let source = summary_markdown(&pool, &meeting_id)
@@ -220,40 +370,17 @@ pub(crate) async fn get_meeting_recap<R: Runtime>(
     }))
 }
 
-pub(crate) async fn save_meeting_recap_text<R: Runtime>(
-    app: AppHandle<R>,
-    meeting_id: String,
-    text: String,
-) -> Result<(), String> {
-    sqlx::query(
-        "INSERT INTO recap_texts (meeting_id, text) VALUES (?, ?) \
-         ON CONFLICT(meeting_id) DO UPDATE SET text = excluded.text",
-    )
-    .bind(meeting_id)
-    .bind(text)
-    .execute(&pool(&app))
-    .await
-    .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
 /// List the audio already on disk, independently of the current text and TTS settings.
 pub(crate) async fn list_meeting_recaps<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<Vec<SavedSummaryAudio>, String> {
-    let query = format!(
-        "SELECT m.id, COALESCE(r.title, m.title), m.created_at, m.folder_path, {MEETING_RECAP_LINKED}
-         FROM meetings m LEFT JOIN meeting_recap_titles r ON r.meeting_id = m.id
-         ORDER BY m.created_at DESC, m.id"
-    );
-    let meetings = sqlx::query_as::<_, (String, String, DateTimeUtc, Option<String>, bool)>(&query)
-        .fetch_all(&pool(&app))
+    let meetings = RecapRepository::meeting_recaps(&pool(&app))
         .await
         .map_err(|error| error.to_string())?;
 
     tokio::task::spawn_blocking(move || -> Result<Vec<SavedSummaryAudio>> {
         let mut readings = Vec::new();
-        for (meeting_id, title, created_at, folder, linked) in meetings {
+        for MeetingRecap { meeting_id, title, created_at, folder_path: folder, linked } in meetings {
             let audio = saved_audio_file(&app, &meeting_id, folder.as_deref())?;
             if !linked && audio.is_none() {
                 continue;
@@ -275,6 +402,8 @@ pub(crate) async fn list_meeting_recaps<R: Runtime>(
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RecapBlockAudioEvent {
+    /// The speech model is loading before the first sentence: it can take a minute.
+    Loading,
     Chunk { audio: SavedAudioFile, last: bool },
     Ready { audio: SavedAudioFile },
 }
@@ -285,31 +414,65 @@ pub async fn tts_recap_block_audio<R: Runtime>(
     app: AppHandle<R>,
     text: String,
     regenerate: Option<bool>,
+    options: Option<SpeechOptions>,
+    queue: Option<u64>,
     on_audio: tauri::ipc::Channel<RecapBlockAudioEvent>,
 ) -> Result<(), String> {
+    if let Some(queue) = queue {
+        RECAP_QUEUE.store(queue, Ordering::SeqCst);
+    }
+    let keep_running = move || queue.is_none_or(|queue| RECAP_QUEUE.load(Ordering::SeqCst) == queue);
+    let options = options.unwrap_or_default();
+    let variant = speaking_variant(&app);
+    let block = block_speech(&app, vec![text], options, variant, true)
+        .await?
+        .and_then(|blocks| blocks.into_iter().next())
+        .ok_or_else(|| "Could not prepare the block text".to_string())?;
+    if variant == Variant::Higgs {
+        super::voices::ensure_transcript(&app, &block.voice).await;
+    }
+    let reference = if stressed_reference(variant, options) {
+        stressed_transcript(&app, &block.voice, options).await
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || -> Result<()> {
         let regenerate = regenerate.unwrap_or_default();
-        let variant = speaking_variant(&app);
-        let folder = recap_block_folder(&recap_block_root(&app, variant)?, &text);
+        let folder = block.folder(&app, variant, options)?;
         if regenerate || saved_audio_in(&folder).is_none() {
             if !can_speak(&app) {
                 bail!("Recap speech is turned off or not installed");
             }
             std::fs::create_dir_all(&folder)?;
+            if !engine_loaded(variant) {
+                let _ = on_audio.send(RecapBlockAudioEvent::Loading);
+            }
+            // What each streamed sentence says, for its word times.
+            let said: Vec<String> = text::summary_to_chunks(&block.spoken)
+                .into_iter()
+                .map(|(_, chunk)| text::spoken(&chunk))
+                .collect();
             let built = build_audio(
                 &app,
-                &text,
+                &block.spoken,
                 &folder,
                 variant,
+                Voicing { voice: &block.voice, tags: &block.tags, reference: reference.as_deref() },
                 regenerate,
-                || true,
+                options.even_loudness,
+                keep_running,
                 |done, total, path| {
                     let (samples, rate) = read_wav(path)?;
                     if rate == 0 || samples.is_empty() {
                         bail!("Speech synthesis produced no audio");
                     }
                     let duration = samples.len() as f32 / rate as f32;
-                    let audio = allow_saved_audio(&app, path.to_path_buf(), duration)?;
+                    let (from, to) = speech_span(&samples, rate);
+                    let words = said
+                        .get(done - 1)
+                        .map(|sentence| word_times(sentence, from as f32 / rate as f32, to as f32 / rate as f32))
+                        .unwrap_or_default();
+                    let audio = allow_saved_audio(&app, path.to_path_buf(), duration)?.with_words(words);
                     let _ = on_audio.send(RecapBlockAudioEvent::Chunk {
                         audio,
                         last: done == total,
@@ -323,7 +486,7 @@ pub async fn tts_recap_block_audio<R: Runtime>(
         }
         let (path, duration) =
             saved_audio_in(&folder).context("The block audio could not be prepared")?;
-        let audio = allow_saved_audio(&app, path, duration)?;
+        let audio = allow_saved_audio(&app, path, duration)?.with_words(saved_words(&folder));
         let _ = on_audio.send(RecapBlockAudioEvent::Ready { audio });
         Ok(())
     })
@@ -332,19 +495,49 @@ pub async fn tts_recap_block_audio<R: Runtime>(
     .map_err(|error| error.to_string())
 }
 
-/// Whether each exact block text already has a playable audio file.
+/// Stop voicing the blocks of `queue`, unless a newer queue took its place.
+#[tauri::command]
+pub fn tts_recap_stop(queue: u64) {
+    let _ = RECAP_QUEUE.compare_exchange(queue, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+/// What each block says to the selected model under `options`: «ё», stress
+/// marks and numbers as words, without the block's settings. `None` while the
+/// stress dictionary is not downloaded; nothing is downloaded or voiced.
+#[tauri::command]
+pub async fn tts_recap_spoken_texts<R: Runtime>(
+    app: AppHandle<R>,
+    texts: Vec<String>,
+    options: Option<SpeechOptions>,
+) -> Result<Option<Vec<String>>, String> {
+    let options = options.unwrap_or_default();
+    let variant = speaking_variant(&app);
+    Ok(block_speech(&app, texts, options, variant, false)
+        .await?
+        .map(|blocks| blocks.into_iter().map(|block| block.spoken).collect()))
+}
+
+/// Whether each exact block text already has a playable audio file under `options`.
 #[tauri::command]
 pub async fn tts_recap_blocks_ready<R: Runtime>(
     app: AppHandle<R>,
     texts: Vec<String>,
+    options: Option<SpeechOptions>,
 ) -> Result<Vec<bool>, String> {
-    let root = recap_block_root(&app, speaking_variant(&app)).map_err(|error| error.to_string())?;
+    let options = options.unwrap_or_default();
+    let variant = speaking_variant(&app);
+    let count = texts.len();
+    let Some(blocks) = block_speech(&app, texts, options, variant, false).await? else {
+        return Ok(vec![false; count]);
+    };
     tokio::task::spawn_blocking(move || {
-        texts
+        blocks
             .iter()
-            .map(|text| {
-                !text.trim().is_empty()
-                    && saved_audio_in(&recap_block_folder(&root, text)).is_some()
+            .map(|block| {
+                !block.spoken.trim().is_empty()
+                    && block
+                        .folder(&app, variant, options)
+                        .is_ok_and(|folder| saved_audio_in(&folder).is_some())
             })
             .collect()
     })
@@ -357,30 +550,34 @@ pub async fn tts_recap_blocks_ready<R: Runtime>(
 pub async fn tts_recap_cached_audio<R: Runtime>(
     app: AppHandle<R>,
     texts: Vec<String>,
+    options: Option<SpeechOptions>,
 ) -> Result<Option<Vec<SavedAudioFile>>, String> {
     if texts.is_empty() {
         return Ok(None);
     }
+    let options = options.unwrap_or_default();
     let selected = speaking_variant(&app);
-    let roots = std::iter::once(selected)
-        .chain(
-            Variant::all()
-                .into_iter()
-                .filter(|variant| *variant != selected),
-        )
-        .map(|variant| recap_block_root(&app, variant))
-        .collect::<Result<Vec<_>>>()
-        .map_err(|error| error.to_string())?;
+    let mut candidates: Vec<(Variant, Vec<BlockSpeech>)> = Vec::new();
+    for variant in std::iter::once(selected).chain(Variant::all().into_iter().filter(|variant| *variant != selected)) {
+        if let Some(blocks) = block_speech(&app, texts.clone(), options, variant, false).await? {
+            candidates.push((variant, blocks));
+        }
+    }
     tokio::task::spawn_blocking(move || {
         let mut files = Vec::with_capacity(texts.len());
-        for text in texts {
-            let Some((path, duration)) = roots
-                .iter()
-                .find_map(|root| saved_audio_in(&recap_block_folder(root, &text)))
-            else {
+        for index in 0..texts.len() {
+            let Some((folder, (path, duration))) = candidates.iter().find_map(|(variant, blocks)| {
+                let folder = blocks[index].folder(&app, *variant, options).ok()?;
+                let saved = saved_audio_in(&folder)?;
+                Some((folder, saved))
+            }) else {
                 return Ok(None);
             };
-            files.push(allow_saved_audio(&app, path, duration).map_err(|error| error.to_string())?);
+            files.push(
+                allow_saved_audio(&app, path, duration)
+                    .map_err(|error| error.to_string())?
+                    .with_words(saved_words(&folder)),
+            );
         }
         Ok(Some(files))
     })
@@ -388,13 +585,219 @@ pub async fn tts_recap_cached_audio<R: Runtime>(
     .map_err(|error| error.to_string())?
 }
 
-fn recap_block_root<R: Runtime>(app: &AppHandle<R>, variant: Variant) -> Result<PathBuf> {
+/// Where the user wants the whole recap's speech saved, asked with a save dialog.
+#[tauri::command]
+pub async fn pick_recap_audio_path<R: Runtime>(app: AppHandle<R>, title: String) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    // Characters Windows and macOS refuse in a file name.
+    let name: String = title
+        .chars()
+        .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() { '_' } else { c })
+        .collect();
+    let name = match name.trim().trim_end_matches('.') {
+        "" => "recap".to_string(),
+        name => name.to_string(),
+    };
+    tokio::task::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("MP3", &["mp3"])
+            .set_file_name(format!("{name}.mp3"))
+            .blocking_save_file()
+            .map(|path| path.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Save the speech of every block as an MP3 at `path`, in a task: blocks not
+/// voiced yet are voiced first, saved ones are reused. Returns once queued.
+#[tauri::command]
+pub async fn tts_recap_export_audio<R: Runtime>(
+    app: AppHandle<R>,
+    recap_id: String,
+    title: String,
+    texts: Vec<String>,
+    options: Option<SpeechOptions>,
+    path: String,
+) -> Result<(), String> {
+    let texts: Vec<String> = texts.into_iter().filter(|text| !text.trim().is_empty()).collect();
+    if texts.is_empty() {
+        return Err("There is nothing to read in this recap".into());
+    }
+    queue_recap_audio(app, recap_id, title, texts, options.unwrap_or_default(), PathBuf::from(path))
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecapAudioSaved {
+    recap_id: String,
+    title: String,
+    path: String,
+    error: Option<String>,
+}
+
+/// Queue the saving of a recap's audio, unless one for the recap is under way.
+pub(crate) fn queue_recap_audio<R: Runtime>(
+    app: AppHandle<R>,
+    recap_id: String,
+    title: String,
+    texts: Vec<String>,
+    options: SpeechOptions,
+    path: PathBuf,
+) -> Result<(), String> {
+    let action = crate::tasks::Action::RecapAudio {
+        recap_id: recap_id.clone(),
+        title: title.clone(),
+        texts: texts.clone(),
+        options,
+        path: path.clone(),
+    };
+    if crate::tasks::is_active(&action) {
+        return Err("The recap audio is already being saved".into());
+    }
+    let task = crate::tasks::Task::register(action);
+    tauri::async_runtime::spawn(async move {
+        task.run(async move {
+            let result = export_recap_audio(&app, texts, options, path.clone(), crate::tasks::current()).await;
+            if let Err(error) = &result {
+                crate::tasks::fail_current(error);
+            }
+            use tauri::Emitter;
+            let _ = app.emit(
+                "recap-audio-saved",
+                RecapAudioSaved { recap_id, title, path: path.to_string_lossy().into_owned(), error: result.err() },
+            );
+        })
+        .await;
+    });
+    Ok(())
+}
+
+async fn export_recap_audio<R: Runtime>(
+    app: &AppHandle<R>,
+    texts: Vec<String>,
+    options: SpeechOptions,
+    output: PathBuf,
+    task: Option<u64>,
+) -> Result<(), String> {
+    let variant = speaking_variant(app);
+    let blocks = block_speech(app, texts, options, variant, true)
+        .await?
+        .ok_or_else(|| "Could not prepare the block text".to_string())?;
+    // Each voice the blocks use, prepared once as the block command does.
+    let mut references = std::collections::HashMap::new();
+    for block in &blocks {
+        if references.contains_key(&block.voice) {
+            continue;
+        }
+        if variant == Variant::Higgs {
+            super::voices::ensure_transcript(app, &block.voice).await;
+        }
+        let reference = if stressed_reference(variant, options) {
+            stressed_transcript(app, &block.voice, options).await
+        } else {
+            None
+        };
+        references.insert(block.voice.clone(), reference);
+    }
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let total = blocks.len() as u32;
+        let mut files = Vec::with_capacity(blocks.len());
+        for (index, block) in blocks.iter().enumerate() {
+            if let Some(task) = task {
+                crate::tasks::set_progress(task, index as u32, total);
+            }
+            let folder = block.folder(&app, variant, options)?;
+            if saved_audio_in(&folder).is_none() {
+                if !can_speak(&app) {
+                    bail!("Recap speech is turned off or not installed");
+                }
+                std::fs::create_dir_all(&folder)?;
+                let reference = references.get(&block.voice).cloned().flatten();
+                let built = build_audio(
+                    &app,
+                    &block.spoken,
+                    &folder,
+                    variant,
+                    Voicing { voice: &block.voice, tags: &block.tags, reference: reference.as_deref() },
+                    false,
+                    options.even_loudness,
+                    || true,
+                    |_, _, _| Ok(()),
+                )?;
+                if !built {
+                    bail!("The block audio could not be prepared");
+                }
+            }
+            let (file, _) = saved_audio_in(&folder).context("The block audio could not be prepared")?;
+            files.push(file);
+        }
+        if let Some(task) = task {
+            crate::tasks::set_progress(task, total, total);
+        }
+        join_as_mp3(&files, &output)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
+}
+
+/// The files one after another, a paragraph's pause between them, as an MP3.
+fn join_as_mp3(files: &[PathBuf], output: &Path) -> Result<()> {
+    let ffmpeg = crate::audio::ffmpeg::find_ffmpeg_path().context("ffmpeg is needed to save the recap audio")?;
+    let mut command = std::process::Command::new(ffmpeg);
+    command.args(["-y", "-loglevel", "error"]);
+    for file in files {
+        command.arg("-i").arg(file);
+    }
+    // Every file brought to one format, then a pause after all but the last.
+    let mut filter = String::new();
+    let mut parts = String::new();
+    for index in 0..files.len() {
+        filter.push_str(&format!("[{index}:a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono"));
+        if index + 1 < files.len() {
+            filter.push_str(&format!(",apad=pad_dur={PARAGRAPH_GAP_SECONDS}"));
+        }
+        filter.push_str(&format!("[a{index}];"));
+        parts.push_str(&format!("[a{index}]"));
+    }
+    filter.push_str(&format!("{parts}concat=n={}:v=0:a=1[out]", files.len()));
+    let partial = output.with_extension("partial.mp3");
+    command
+        .args(["-filter_complex", &filter, "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "128k"])
+        .arg(&partial);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let result = command.output().context("Could not run ffmpeg");
+    let saved = match result {
+        Ok(out) if out.status.success() => std::fs::rename(&partial, output).context("Could not save the recap audio"),
+        Ok(out) => Err(anyhow!("ffmpeg could not save the recap audio: {}", String::from_utf8_lossy(&out.stderr).trim())),
+        Err(error) => Err(error),
+    };
+    if saved.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    saved
+}
+
+fn recap_block_root<R: Runtime>(app: &AppHandle<R>, variant: Variant, voice: &str) -> Result<PathBuf> {
     let root = data_root(app)?.join("recap-block-speech");
     // Preserve access to the existing base-model audio.
-    Ok(if variant == Variant::RuStress {
+    let root = if variant == Variant::RuStress {
         root.join(variant.id())
     } else {
         root
+    };
+    // Another voice keeps its own audio; the bundled one keeps the folders it had.
+    Ok(match super::voices::cache_tag(voice) {
+        tag if tag.is_empty() => root,
+        tag => root.join(format!("voice{tag}")),
     })
 }
 
@@ -402,12 +805,23 @@ fn recap_block_folder(root: &Path, text: &str) -> PathBuf {
     root.join(format!("{:x}", md5::compute(text.as_bytes())))
 }
 
+/// Who reads a block, and the Higgs tags every sentence of it takes.
+#[derive(Clone, Copy)]
+struct Voicing<'a> {
+    voice: &'a str,
+    tags: &'a str,
+    /// The voice's transcript stress-marked, for Higgs; `None` keeps its own.
+    reference: Option<&'a str>,
+}
+
 fn build_audio<R: Runtime>(
     app: &AppHandle<R>,
     markdown: &str,
     folder: &Path,
     variant: Variant,
+    voicing: Voicing,
     regenerate: bool,
+    even: bool,
     keep_running: impl Fn() -> bool,
     progress: impl Fn(usize, usize, &Path) -> Result<()>,
 ) -> Result<bool> {
@@ -423,7 +837,17 @@ fn build_audio<R: Runtime>(
     if chunks.is_empty() {
         bail!("There is nothing to read in this summary");
     }
-    let wanted = digest(variant.id(), &chunks);
+    let mut cache = format!("{}{}", variant.id(), super::voices::cache_tag(voicing.voice));
+    // Sentences said against the stress-marked transcript are other takes.
+    if voicing.reference.is_some() {
+        cache.push_str("+stressed-reference");
+    }
+    if variant == Variant::Higgs {
+        cache.push_str(&format!("+{}", super::higgs::TAKES_VERSION));
+    }
+    let flavour = format!("{cache}{}", voicing.tags);
+    let flavour = if even { format!("{flavour}+even") } else { flavour };
+    let wanted = digest(&flavour, &chunks);
     if !regenerate
         && read_timings(folder).is_some_and(|timings| {
             timings.digest == wanted && folder.join(&timings.audio).is_file()
@@ -436,42 +860,43 @@ fn build_audio<R: Runtime>(
     let total = chunks.len();
     let mut sentences: Vec<PathBuf> = Vec::with_capacity(total);
     let mut synthesized = 0;
-    let fresh_sentences = folder.join("fresh-sentences");
+    let mut render = Render {
+        app,
+        variant,
+        voice: voicing.voice.to_string(),
+        tags: voicing.tags.to_string(),
+        reference: voicing.reference.map(str::to_string),
+        cache,
+        regenerate,
+        seed: take_seed(regenerate),
+        even,
+        fresh: folder.join("fresh-sentences"),
+        rate: 1.0,
+        synthesized: &mut synthesized,
+    };
     drop(preparation_permit);
+    // Stopped only between sentences: stopping one midway would end the
+    // resident speech process, and the next block would wait for its reload.
+    let finish_sentence = || true;
     for (index, (_, chunk)) in chunks.iter().enumerate() {
         if !keep_running() {
             return Ok(false);
         }
-        let path = if regenerate {
-            fresh_sentences.join(format!("{index}.wav"))
-        } else {
-            sentence_path(app, variant.id(), chunk)?
-        };
-        if regenerate || !path.is_file() {
-            let partial = path.with_extension("partial.wav");
-            if !engine(app, variant)?.synthesize(chunk, &partial, &keep_running)? {
-                return Ok(false);
-            }
-            std::fs::rename(&partial, &path)?;
-            synthesized += 1;
-        }
-        // Cancelled or superseded while this sentence was synthesized.
-        if !keep_running() {
+        let Some(path) = render.chunk(index, chunk, &finish_sentence)? else {
             return Ok(false);
-        }
+        };
         progress(index + 1, total, &path)?;
         sentences.push(path);
     }
 
-    if !keep_running() {
-        return Ok(false);
-    }
+    // Word times are shared over what is said, without the markup.
+    let spoken_chunks: Vec<(usize, String)> = chunks
+        .iter()
+        .map(|(paragraph, chunk)| (*paragraph, text::spoken(chunk)))
+        .collect();
     let (audio, duration, words) = tauri::async_runtime::block_on(
-        crate::background_worker::pack_speech(app, folder, chunks, sentences, &keep_running),
+        crate::background_worker::pack_speech(app, folder, spoken_chunks, sentences, &finish_sentence),
     )?;
-    if !keep_running() {
-        return Ok(false);
-    }
     let timings = Timings {
         version: FORMAT_VERSION,
         digest: wanted,
@@ -489,8 +914,204 @@ fn build_audio<R: Runtime>(
     Ok(true)
 }
 
+/// Turns chunks into sentence files: what the model says, the pauses and tempo
+/// the markup asks for, and the even loudness the page asks for.
+struct Render<'a, R: Runtime> {
+    app: &'a AppHandle<R>,
+    variant: Variant,
+    voice: String,
+    /// The block's Higgs tags, put before each utterance.
+    tags: String,
+    /// The transcript Higgs is given for the voice, when not its own.
+    reference: Option<String>,
+    /// The sentence cache folder: the checkpoint and the voice.
+    cache: String,
+    regenerate: bool,
+    /// The Higgs seed of every sentence of the block.
+    seed: u64,
+    even: bool,
+    /// Where a regenerated block keeps its sentences, apart from the cache.
+    fresh: PathBuf,
+    /// The tempo set by the last `[rate:…]` of the block.
+    rate: f32,
+    synthesized: &'a mut usize,
+}
+
+impl<R: Runtime> Render<'_, R> {
+    /// The model's audio of one utterance, synthesized when missing.
+    fn say(&mut self, name: &str, text: &str, keep_running: &impl Fn() -> bool) -> Result<Option<PathBuf>> {
+        // Higgs reads the tags; the other models would read them out.
+        let text = if self.variant == Variant::Higgs {
+            expression::with_block_tags(&self.tags, text)
+        } else {
+            expression::strip(text)
+        };
+        let text = text.as_str();
+        let path = if self.regenerate {
+            self.fresh.join(format!("{name}.wav"))
+        } else {
+            sentence_path(self.app, &self.cache, text)?
+        };
+        if self.regenerate || !path.is_file() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let partial = path.with_extension("partial.wav");
+            let engine = engine(self.app, self.variant, &self.voice, self.reference.as_deref())?;
+            if !engine.synthesize(text, &partial, self.seed, keep_running)? {
+                return Ok(None);
+            }
+            std::fs::rename(&partial, &path)?;
+            *self.synthesized += 1;
+            // The new take replaces the cached one, so the block rebuilt later keeps it.
+            if self.regenerate {
+                replace_cached(&path, &sentence_path(self.app, &self.cache, text)?)?;
+            }
+        }
+        Ok(Some(path))
+    }
+
+    /// Where chunk `chunk` put together from its pieces is cached.
+    fn made_path(&self, chunk: &str) -> Result<PathBuf> {
+        let mut key = format!("{chunk}\u{0}{}\u{0}{}", self.rate, self.even);
+        if !self.tags.is_empty() {
+            key.push_str(&format!("\u{0}{}", self.tags));
+        }
+        Ok(data_root(self.app)?
+            .join("tts-cache")
+            .join(&self.cache)
+            .join("made")
+            .join(format!("{:x}.wav", md5::compute(key.as_bytes()))))
+    }
+
+    /// The file of chunk `index`: the model's own when it is one plain
+    /// utterance, otherwise its pieces put together.
+    fn chunk(&mut self, index: usize, chunk: &str, keep_running: &impl Fn() -> bool) -> Result<Option<PathBuf>> {
+        let pieces = text::pieces(chunk);
+        let unchanged = (self.rate - 1.0).abs() < 0.01;
+        if let [text::Piece::Say(say)] = pieces.as_slice() {
+            if unchanged && !self.even {
+                return self.say(&index.to_string(), say, keep_running);
+            }
+        }
+        // The tempo this chunk starts with, which its cache key holds.
+        let cached = self.made_path(chunk)?;
+        let made = if self.regenerate {
+            self.fresh.join(format!("{index}-made.wav"))
+        } else {
+            cached.clone()
+        };
+        if !self.regenerate && made.is_file() {
+            for piece in &pieces {
+                if let text::Piece::Rate(rate) = piece {
+                    self.rate = *rate;
+                }
+            }
+            return Ok(Some(made));
+        }
+        let mut samples: Vec<f32> = Vec::new();
+        let mut sample_rate = 0;
+        let mut silence_ms = 0;
+        for (part, piece) in pieces.iter().enumerate() {
+            match piece {
+                text::Piece::Rate(rate) => self.rate = *rate,
+                text::Piece::Pause(ms) => silence_ms += ms,
+                text::Piece::Say(say) => {
+                    let Some(path) = self.say(&format!("{index}-{part}"), say, keep_running)? else {
+                        return Ok(None);
+                    };
+                    let path = if (self.rate - 1.0).abs() < 0.01 {
+                        path
+                    } else {
+                        let stretched = path.with_extension(format!("x{}.wav", (self.rate * 100.0).round()));
+                        if self.regenerate || !stretched.is_file() {
+                            stretch(&path, &stretched, self.rate)?;
+                        }
+                        stretched
+                    };
+                    let (audio, rate) = read_wav(&path)?;
+                    if sample_rate == 0 {
+                        sample_rate = rate;
+                    } else if rate != sample_rate {
+                        bail!("Sentences were synthesized at different sample rates");
+                    }
+                    samples.extend(std::iter::repeat(0.0).take((silence_ms as u64 * rate as u64 / 1000) as usize));
+                    silence_ms = 0;
+                    let audio: Vec<f32> = audio.iter().map(|sample| *sample as f32 / 32768.0).collect();
+                    if self.even {
+                        samples.extend(ru_meet_audio::speech::even_phrase(&audio, rate));
+                    } else {
+                        samples.extend(audio);
+                    }
+                }
+            }
+        }
+        if sample_rate == 0 {
+            bail!("Speech synthesis produced no audio");
+        }
+        samples.extend(std::iter::repeat(0.0).take((silence_ms as u64 * sample_rate as u64 / 1000) as usize));
+        if let Some(parent) = made.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let pcm: Vec<i16> = samples.iter().map(|sample| (sample.clamp(-1.0, 1.0) * 32767.0) as i16).collect();
+        let partial = made.with_extension("partial.wav");
+        write_wav(&partial, &pcm, sample_rate)?;
+        std::fs::rename(&partial, &made)?;
+        if self.regenerate {
+            replace_cached(&made, &cached)?;
+        }
+        Ok(Some(made))
+    }
+}
+
+/// The voice's own seed, or, for a block voiced anew, another one shared by
+/// all its sentences, so they still sound alike.
+fn take_seed(regenerate: bool) -> u64 {
+    if !regenerate {
+        return super::higgs::VOICE_SEED;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let digest = md5::compute(now.as_nanos().to_le_bytes()).0;
+    u64::from_le_bytes(digest[..8].try_into().expect("eight bytes")) % (1 << 31)
+}
+
+/// Put a regenerated file in the cache in place of the take there.
+fn replace_cached(fresh: &Path, cached: &Path) -> Result<()> {
+    if let Some(parent) = cached.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let partial = cached.with_extension("partial.wav");
+    std::fs::copy(fresh, &partial)?;
+    std::fs::rename(&partial, cached)?;
+    Ok(())
+}
+
+/// Change the tempo of a WAV without changing its pitch, through ffmpeg's `atempo`.
+fn stretch(source: &Path, destination: &Path, rate: f32) -> Result<()> {
+    let ffmpeg = crate::audio::ffmpeg::find_ffmpeg_path().context("ffmpeg is needed to change the speech tempo")?;
+    let partial = destination.with_extension("partial.wav");
+    let mut command = std::process::Command::new(ffmpeg);
+    command
+        .args(["-y", "-loglevel", "error", "-i"])
+        .arg(source)
+        .args(["-filter:a", &format!("atempo={rate:.3}"), "-ac", "1", "-c:a", "pcm_s16le"])
+        .arg(&partial);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command.output().context("Could not run ffmpeg")?;
+    if !output.status.success() {
+        bail!("ffmpeg could not change the tempo: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    std::fs::rename(&partial, destination)?;
+    Ok(())
+}
+
 /// Samples of a mono 16-bit PCM WAV, which is what `llama-tts` writes.
-fn read_wav(path: &Path) -> Result<(Vec<i16>, u32)> {
+pub(super) fn read_wav(path: &Path) -> Result<(Vec<i16>, u32)> {
     let bytes =
         std::fs::read(path).with_context(|| format!("Could not read {}", path.display()))?;
     if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
@@ -619,7 +1240,7 @@ fn stitch(
     Ok((samples, rate, words))
 }
 
-fn write_wav(path: &Path, samples: &[i16], rate: u32) -> Result<()> {
+pub(super) fn write_wav(path: &Path, samples: &[i16], rate: u32) -> Result<()> {
     let data_len = (samples.len() * 2) as u32;
     let mut bytes = Vec::with_capacity(44 + data_len as usize);
     bytes.extend_from_slice(b"RIFF");

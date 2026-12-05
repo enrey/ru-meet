@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { getRecapSpeechOptions } from '@/lib/recap-speech-options';
 import { ArrowUpRight, CircleAlert, Loader2, Pause, Play } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -26,12 +27,12 @@ interface LinkedRecap {
 type RecapStatus =
   | { kind: 'loading' | 'missing' | 'incomplete' | 'error' }
   | { kind: 'audio'; title: string; audio: AudioFile }
-  | { kind: 'blocks'; blocks: { index: number; text: string; savedAudio: AudioFile }[] };
+  | { kind: 'blocks'; total: number; blocks: { index: number; text: string; savedAudio: AudioFile }[] };
 
 const ICON_BUTTON =
   'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400';
 
-export function MeetingRecapAction({ meetingId, hasTranscript }: { meetingId: string; hasTranscript: boolean }) {
+export function MeetingRecapAction({ meetingId, hasSummary }: { meetingId: string; hasSummary: boolean }) {
   const { t } = useI18n();
   const router = useRouter();
   const player = useMeetingPlayer();
@@ -49,13 +50,14 @@ export function MeetingRecapAction({ meetingId, hasTranscript }: { meetingId: st
       const recap = await invoke<LinkedRecap | null>('meeting_recap_status', { meetingId });
       if (!recap) return { kind: 'missing' } as const;
       if (recap.audio) return { kind: 'audio', title: recap.title, audio: recap.audio } as const;
-      const blocks = parseRecapBlocks(recap.text)
+      const parsed = parseRecapBlocks(recap.text);
+      const blocks = parsed
         .map((block, index) => ({ index, text: recapBlockText(block) }))
         .filter((block) => block.text.trim());
       if (!blocks.length) return { kind: 'incomplete' } as const;
-      const audio = await invoke<AudioFile[] | null>('tts_recap_cached_audio', { texts: blocks.map((block) => block.text) });
+      const audio = await invoke<AudioFile[] | null>('tts_recap_cached_audio', { texts: blocks.map((block) => block.text), options: getRecapSpeechOptions() });
       if (audio?.length !== blocks.length) return { kind: 'incomplete' } as const;
-      return { kind: 'blocks', blocks: blocks.map((block, index) => ({ ...block, savedAudio: audio[index] })) } as const;
+      return { kind: 'blocks', total: parsed.length, blocks: blocks.map((block, index) => ({ ...block, savedAudio: audio[index] })) } as const;
     }
     void load().then((next) => {
       if (!cancelled) setStatus(next);
@@ -98,7 +100,7 @@ export function MeetingRecapAction({ meetingId, hasTranscript }: { meetingId: st
       player.play();
     } else if (status.kind === 'blocks') {
       player.playRecapBlocks(meetingId, status.blocks.map((block) => ({
-        ...block, title: t('Block {number}', { number: block.index + 1 }),
+        ...block, title: t('Block {number} of {total}', { number: block.index + 1, total: status.total }),
       })), false);
     }
   }
@@ -116,7 +118,7 @@ export function MeetingRecapAction({ meetingId, hasTranscript }: { meetingId: st
   }
 
   const incomplete = t('The recap is incomplete. Open it to finish.');
-  const mainLabel = t(ready ? (playing ? 'Pause' : 'Play recap') : 'Create recap from transcript');
+  const mainLabel = t(ready ? (playing ? 'Pause' : 'Play recap') : 'Create recap from summary');
   return (
     <div className="flex shrink-0 items-center">
       {status.kind === 'incomplete' ? (
@@ -127,8 +129,8 @@ export function MeetingRecapAction({ meetingId, hasTranscript }: { meetingId: st
         <button
           type="button"
           aria-label={mainLabel}
-          title={!ready && !hasTranscript ? t('The recording has no transcript yet') : mainLabel}
-          disabled={ready ? !player : !hasTranscript}
+          title={!ready && !hasSummary ? t('The recording has no summary yet') : mainLabel}
+          disabled={ready ? !player : !hasSummary}
           onClick={ready ? play : () => setConfirming(true)}
           className={`${ICON_BUTTON} disabled:opacity-50 ${ready ? 'text-indigo-600 hover:bg-indigo-50' : 'text-slate-400 enabled:hover:bg-slate-100 enabled:hover:text-slate-700'}`}
         >
@@ -144,7 +146,7 @@ export function MeetingRecapAction({ meetingId, hasTranscript }: { meetingId: st
         <DialogContent className="max-w-md rounded-2xl border-slate-200">
           <DialogHeader>
             <DialogTitle>{t('Create a recap from this recording?')}</DialogTitle>
-            <DialogDescription>{t('The transcript will become the source and be copied into the recap as is. The recap will open in Paragraphs.')}</DialogDescription>
+            <DialogDescription>{t('The summary will become the source and be copied into the recap as is. The recap will open in Paragraphs.')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={creating} onClick={() => setConfirming(false)}>{t('Cancel')}</Button>

@@ -2,7 +2,7 @@
 
 use super::common::{create_transcript_segments, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
-use crate::database::repositories::transcript::TranscriptsRepository;
+use crate::database::repositories::transcript::{Replaced, TranscriptsRepository};
 use crate::state::AppState;
 use anyhow::{anyhow, Result};
 use log::{error, info, warn};
@@ -301,9 +301,7 @@ async fn run_retranscription<R: Runtime>(
     };
     let playback_snapshot =
         if post_recording.is_some() {
-            Some(sqlx::query_as::<_, (String, String, Option<String>)>(
-            "SELECT id, transcript, speaker FROM transcripts WHERE meeting_id = ? ORDER BY id")
-            .bind(&meeting_id).fetch_all(pool).await?)
+            Some(TranscriptsRepository::playback_snapshot(pool, &meeting_id).await?)
         } else {
             None
         };
@@ -353,83 +351,26 @@ async fn run_retranscription<R: Runtime>(
         segment.term_corrections = original.corrections;
     }
 
-    // Wrap delete+insert+update in a transaction to prevent data loss
-    let mut conn = pool
-        .acquire()
-        .await
-        .map_err(|e| anyhow!("DB error: {}", e))?;
-    let mut tx = sqlx::Connection::begin(&mut *conn)
-        .await
-        .map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
-
-    let edited = if let Some(before) = playback_snapshot {
-        let after = sqlx::query_as::<_, (String, String, Option<String>)>(
-            "SELECT id, transcript, speaker FROM transcripts WHERE meeting_id = ? ORDER BY id",
-        )
-        .bind(&meeting_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        if before != after {
-            return Err(anyhow!(
-                "The transcript changed while it was being processed"
-            ));
-        }
-        TranscriptsRepository::edited_rows(&mut tx, &meeting_id).await?
-    } else {
-        Vec::new()
-    };
-    if edited
-        .iter()
-        .any(|(_, start, end, _)| start.is_none() || end.is_none())
+    // Delete, insert and update in one transaction to prevent data loss.
+    let (segments_count, segments, read_back) = match TranscriptsRepository::replace_transcript(
+        pool,
+        &meeting_id,
+        playback_snapshot,
+        segments,
+    )
+    .await
+    .map_err(|e| anyhow!("Failed to save transcripts: {}", e))?
     {
-        return Err(anyhow!(
-            "Retranscription cannot align an untimed, manually edited row"
-        ));
-    }
-
-    segments.retain(|segment| {
-        let Some((start, end)) = segment.audio_start_time.zip(segment.audio_end_time) else {
-            return true;
-        };
-        let source = segment.recording_source.map(|source| source.as_str());
-        !edited.iter().any(|(_, a, b, old_source)| {
-            let old_source = old_source.as_deref();
-            let same_track = source == old_source
-                || [source, old_source]
-                    .iter()
-                    .any(|stream| stream.is_none() || *stream == Some("mix"));
-            same_track && a.zip(*b).is_some_and(|(a, b)| start < b && a < end)
-        })
-    });
-    TranscriptsRepository::keep_speaker_names(&mut tx, &meeting_id).await?;
-    let retained = serde_json::to_string(&edited.iter().map(|(id, ..)| id).collect::<Vec<_>>())?;
-    sqlx::query("DELETE FROM transcripts WHERE meeting_id = ? AND id NOT IN (SELECT value FROM json_each(?))")
-        .bind(&meeting_id)
-        .bind(retained)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| anyhow!("Failed to delete existing transcripts: {}", e))?;
-
-    for segment in &segments {
-        TranscriptsRepository::insert_segment(&mut tx, &meeting_id, &segment.id, segment)
-            .await
-            .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;
-    }
-
-    let reused_turns =
-        TranscriptsRepository::apply_stored_speaker_turns(&mut tx, &meeting_id).await?;
-    let read_back = reused_turns || !edited.is_empty();
-    let segments_count = if read_back {
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
-            .bind(&meeting_id)
-            .fetch_one(&mut *tx)
-            .await? as usize
-    } else {
-        segments.len()
+        Replaced::Saved { count, segments, read_back } => (count, segments, read_back),
+        Replaced::Changed => {
+            return Err(anyhow!("The transcript changed while it was being processed"))
+        }
+        Replaced::UntimedEdit => {
+            return Err(anyhow!(
+                "Retranscription cannot align an untimed, manually edited row"
+            ))
+        }
     };
-    tx.commit()
-        .await
-        .map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;
 
     info!(
         "Updated {} transcripts for meeting {} in transaction",

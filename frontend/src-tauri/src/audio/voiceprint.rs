@@ -18,7 +18,8 @@ use crate::state::AppState;
 use anyhow::{anyhow, Result};
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
-use sqlx::SqlitePool;
+use ts_rs::TS;
+use ru_meet_storage::SqlitePool;
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -277,12 +278,9 @@ pub(crate) fn embed_samples(samples: &[f32], clips: &[(f64, f64)]) -> Result<Vec
 }
 
 async fn meeting_audio(pool: &SqlitePool, meeting_id: &str) -> Result<PathBuf, String> {
-    let folder: Option<String> = sqlx::query_scalar("SELECT folder_path FROM meetings WHERE id = ?")
-        .bind(meeting_id)
-        .fetch_optional(pool)
+    let folder = crate::database::repositories::meeting::MeetingsRepository::folder_path(pool, meeting_id)
         .await
-        .map_err(|error| error.to_string())?
-        .flatten();
+        .map_err(|error| error.to_string())?;
     folder
         .and_then(|folder| super::retranscription::find_audio_file(std::path::Path::new(&folder)).ok())
         .ok_or_else(|| "This meeting has no saved recording".to_string())
@@ -290,15 +288,9 @@ async fn meeting_audio(pool: &SqlitePool, meeting_id: &str) -> Result<PathBuf, S
 
 /// Every label used in a meeting, by the timeline or the transcript.
 async fn speaker_labels(pool: &SqlitePool, meeting_id: &str) -> Result<Vec<String>, String> {
-    sqlx::query_scalar(
-        "SELECT speaker FROM diarization_turns WHERE meeting_id = ?
-         UNION SELECT speaker FROM transcripts WHERE meeting_id = ? AND speaker IS NOT NULL",
-    )
-    .bind(meeting_id)
-    .bind(meeting_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|error| error.to_string())
+    VoiceprintRepository::speaker_labels(pool, meeting_id)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Whether `name` may become the label of `speaker`: it is free, or belongs
@@ -514,9 +506,10 @@ pub async fn remember_voice<R: Runtime>(
 pub async fn get_meeting_voice_links(
     state: tauri::State<'_, AppState>,
     meeting_id: String,
-) -> Result<Vec<SpeakerProfileLink>, String> {
+) -> Result<Vec<SpeakerProfileLinkDto>, String> {
     VoiceprintRepository::meeting_links(state.db_manager.pool(), &meeting_id)
         .await
+        .map(|links| links.into_iter().map(SpeakerProfileLinkDto::from).collect())
         .map_err(|error| error.to_string())
 }
 
@@ -571,10 +564,87 @@ pub async fn reject_voice_suggestion<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn list_voice_profiles(state: tauri::State<'_, AppState>) -> Result<Vec<VoiceProfileInfo>, String> {
+pub async fn list_voice_profiles(state: tauri::State<'_, AppState>) -> Result<Vec<VoiceProfileDto>, String> {
     VoiceprintRepository::list_profiles(state.db_manager.pool(), EXTRACTOR)
         .await
+        .map(|profiles| profiles.into_iter().map(VoiceProfileDto::from).collect())
         .map_err(|error| error.to_string())
+}
+
+/// A voice sample as the voice library shows it.
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceSampleDto {
+    id: String,
+    meeting_id: Option<String>,
+    meeting_title: Option<String>,
+    start: f64,
+    end: f64,
+    /// False for samples of an older extractor: kept, but not matched.
+    current: bool,
+    created_at: String,
+}
+
+/// A voice profile as the voice library shows it.
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceProfileDto {
+    id: String,
+    name: String,
+    created_at: String,
+    updated_at: String,
+    samples: Vec<VoiceSampleDto>,
+    /// Meetings where this profile was confirmed for a speaker.
+    #[ts(type = "number")]
+    confirmed_meetings: i64,
+}
+
+impl From<VoiceProfileInfo> for VoiceProfileDto {
+    fn from(profile: VoiceProfileInfo) -> Self {
+        Self {
+            id: profile.id,
+            name: profile.name,
+            created_at: profile.created_at,
+            updated_at: profile.updated_at,
+            samples: profile
+                .samples
+                .into_iter()
+                .map(|sample| VoiceSampleDto {
+                    id: sample.id,
+                    meeting_id: sample.meeting_id,
+                    meeting_title: sample.meeting_title,
+                    start: sample.start,
+                    end: sample.end,
+                    current: sample.current,
+                    created_at: sample.created_at,
+                })
+                .collect(),
+            confirmed_meetings: profile.confirmed_meetings,
+        }
+    }
+}
+
+/// A meeting speaker's link to a voice profile, as the meeting screen shows it.
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeakerProfileLinkDto {
+    speaker: String,
+    profile_id: String,
+    profile_name: String,
+    status: String,
+    similarity: Option<f64>,
+}
+
+impl From<SpeakerProfileLink> for SpeakerProfileLinkDto {
+    fn from(link: SpeakerProfileLink) -> Self {
+        Self {
+            speaker: link.speaker,
+            profile_id: link.profile_id,
+            profile_name: link.profile_name,
+            status: link.status,
+            similarity: link.similarity,
+        }
+    }
 }
 
 /// Renames the profile only: names already confirmed in meetings stay as
@@ -681,22 +751,8 @@ pub(crate) fn queue_meeting_matching<R: Runtime>(app: AppHandle<R>, meeting_id: 
 /// Meetings, newest first, with a speaker the library could still name: not
 /// `Others`, not named by hand, not confirmed and without a pending
 /// suggestion. A rejected suggestion may be followed by another person.
-async fn meetings_to_match(pool: &SqlitePool) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT d.meeting_id FROM diarization_turns d
-         JOIN meetings m ON m.id = d.meeting_id
-         WHERE d.speaker <> ? AND d.original_speaker IS NULL
-           AND NOT EXISTS (SELECT 1 FROM diarization_turns n
-               WHERE n.meeting_id = d.meeting_id AND n.speaker = d.speaker AND n.original_speaker IS NOT NULL)
-           AND NOT EXISTS (SELECT 1 FROM meeting_speaker_profiles l
-               WHERE l.meeting_id = d.meeting_id AND l.speaker = d.speaker AND l.status <> ?)
-         GROUP BY d.meeting_id
-         ORDER BY MAX(m.created_at) DESC",
-    )
-    .bind(OTHERS_SPEAKER)
-    .bind(STATUS_REJECTED)
-    .fetch_all(pool)
-    .await
+async fn meetings_to_match(pool: &SqlitePool) -> Result<Vec<String>, ru_meet_storage::Error> {
+    VoiceprintRepository::meetings_to_match(pool, OTHERS_SPEAKER).await
 }
 
 /// One matching task per meeting that has a recording and someone to name.
@@ -1022,9 +1078,7 @@ mod tests {
     #[ignore = "needs a local database copy, recordings and the WeSpeaker model"]
     async fn voiceprint_report() {
         super::super::diarization::configure_worker(std::env::var("VOICEPRINT_MODELS").unwrap().into());
-        let pool = SqlitePool::connect(&format!("sqlite:{}?mode=ro", std::env::var("VOICEPRINT_DB").unwrap()))
-            .await
-            .unwrap();
+        let pool = ru_meet_storage::testing::read_only_pool(&std::env::var("VOICEPRINT_DB").unwrap()).await;
         let mut meetings = Vec::new();
         for meeting in std::env::var("VOICEPRINT_MEETINGS").unwrap().split(',') {
             let turns = TranscriptsRepository::get_speaker_turns(&pool, meeting).await.unwrap();
@@ -1073,8 +1127,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_meetings_with_someone_to_name_are_matched() {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = ru_meet_storage::testing::memory_pool().await;
         let open = TranscriptsRepository::save_transcript(&pool, "open", &[], None).await.unwrap();
         let named = TranscriptsRepository::save_transcript(&pool, "named", &[], None).await.unwrap();
         let turns = [turn(0.0, 10.0, "Speaker 1"), turn(10.0, 20.0, "Speaker 2"), turn(20.0, 30.0, OTHERS_SPEAKER)];
@@ -1127,8 +1180,7 @@ mod tests {
 
     #[tokio::test]
     async fn links_follow_renames_and_rediarization() {
-        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let pool = ru_meet_storage::testing::memory_pool().await;
         let meeting = TranscriptsRepository::save_transcript(&pool, "voices", &[], None).await.unwrap();
         let turns = [turn(0.0, 10.0, "Speaker 1"), turn(10.0, 20.0, "Speaker 2"), turn(20.0, 30.0, "Speaker 3")];
         TranscriptsRepository::apply_speaker_turns(&pool, &meeting, &turns).await.unwrap();
@@ -1173,13 +1225,14 @@ mod tests {
             .unwrap();
         let links = VoiceprintRepository::meeting_links(&pool, &meeting).await.unwrap();
         assert_eq!(links.iter().map(|l| l.speaker.as_str()).collect::<Vec<_>>(), ["Анна"]);
-        let speakers: Vec<String> = sqlx::query_scalar(
-            "SELECT DISTINCT speaker FROM diarization_turns WHERE meeting_id = ? ORDER BY speaker",
-        )
-        .bind(&meeting)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
+        let mut speakers: Vec<String> = TranscriptsRepository::get_speaker_turns(&pool, &meeting)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|turn| turn.speaker)
+            .collect();
+        speakers.sort();
+        speakers.dedup();
         assert_eq!(speakers, ["Анна", "Игорь"]);
 
         // Forgetting a voice removes its samples and links only.

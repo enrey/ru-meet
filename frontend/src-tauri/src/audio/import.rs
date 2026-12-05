@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
-use uuid::Uuid;
 
 use super::audio_processing::create_meeting_folder;
 use super::common::{create_transcript_segments, write_transcripts_json};
@@ -612,52 +611,19 @@ fn emit_progress<R: Runtime>(app: &AppHandle<R>, stage: &str, progress: u32, mes
 
 /// Create a new meeting with transcripts in the database
 async fn create_meeting_with_transcripts(
-    pool: &sqlx::SqlitePool,
+    pool: &ru_meet_storage::SqlitePool,
     title: &str,
     segments: &[TranscriptSegment],
     folder_path: String,
 ) -> Result<String> {
-    let meeting_id = format!("meeting-{}", Uuid::new_v4());
-    let now = chrono::Utc::now();
-
-    // Start transaction
-    let mut conn = pool
-        .acquire()
-        .await
-        .map_err(|e| anyhow!("DB error: {}", e))?;
-    let mut tx = sqlx::Connection::begin(&mut *conn)
-        .await
-        .map_err(|e| anyhow!("Failed to start transaction: {}", e))?;
-
-    // Insert meeting
-    sqlx::query(
-        "INSERT INTO meetings (id, title, created_at, updated_at, folder_path)
-         VALUES (?, ?, ?, ?, ?)",
+    let meeting_id = crate::database::repositories::transcript::TranscriptsRepository::import_meeting(
+        pool,
+        title,
+        segments,
+        &folder_path,
     )
-    .bind(&meeting_id)
-    .bind(title)
-    .bind(now)
-    .bind(now)
-    .bind(&folder_path)
-    .execute(&mut *tx)
     .await
     .map_err(|e| anyhow!("Failed to create meeting: {}", e))?;
-
-    // Insert transcripts
-    for segment in segments {
-        crate::database::repositories::transcript::TranscriptsRepository::insert_segment(
-            &mut tx,
-            &meeting_id,
-            &segment.id,
-            segment,
-        )
-        .await
-        .map_err(|e| anyhow!("Failed to insert transcript: {}", e))?;
-    }
-
-    tx.commit()
-        .await
-        .map_err(|e| anyhow!("Failed to commit transaction: {}", e))?;
 
     info!(
         "Created meeting '{}' with {} transcripts",

@@ -1,21 +1,16 @@
 use crate::types::{MeetingDetails, MeetingTranscript};
 use crate::models::{MeetingListRow, MeetingModel, Transcript};
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
 use sqlx::{Connection, Error as SqlxError, SqliteConnection, SqlitePool};
 use tracing::{error, info};
 
 pub struct MeetingsRepository;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RecordingRecoveryCandidate {
     pub draft_id: String,
     pub folder_path: Option<String>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct RecordingRecoveryMatch {
     pub draft_id: String,
     pub meeting_id: String,
@@ -462,6 +457,24 @@ fn truncate_chars(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((cut, _)) => format!("{}…", text[..cut].trim_end()),
         None => text.to_owned(),
+    }
+}
+
+impl MeetingsRepository {
+    pub async fn exists(pool: &SqlitePool, meeting_id: &str) -> Result<bool, SqlxError> {
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM meetings WHERE id = ?)")
+            .bind(meeting_id)
+            .fetch_one(pool)
+            .await
+    }
+
+    /// The recording folder of the meeting; `None` when it has none or is gone.
+    pub async fn folder_path(pool: &SqlitePool, meeting_id: &str) -> Result<Option<String>, SqlxError> {
+        Ok(sqlx::query_scalar::<_, Option<String>>("SELECT folder_path FROM meetings WHERE id = ?")
+            .bind(meeting_id)
+            .fetch_optional(pool)
+            .await?
+            .flatten())
     }
 }
 
