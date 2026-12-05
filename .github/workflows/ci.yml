@@ -88,7 +88,7 @@ jobs:
       - name: Placeholders for the sidecar and frontend bundle
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force frontend/out | Out-Null
+          New-Item -ItemType Directory -Force frontend/out, frontend/src-tauri/binaries | Out-Null
           $sidecar = "frontend/src-tauri/binaries/llama-helper-x86_64-pc-windows-msvc.exe"
           if (-not (Test-Path $sidecar)) { New-Item -ItemType File $sidecar | Out-Null }
 
