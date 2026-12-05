@@ -132,7 +132,7 @@ impl MeetingsRepository {
         }
 
         let mut conn = pool.acquire().await?;
-        let mut transaction = conn.begin().await?;
+        let mut transaction = conn.begin_with(crate::WRITE_TRANSACTION).await?;
 
         match delete_meeting_with_transaction(&mut transaction, meeting_id).await {
             Ok(success) => {
@@ -167,7 +167,7 @@ impl MeetingsRepository {
         }
 
         let mut conn = pool.acquire().await?;
-        let mut transaction = conn.begin().await?;
+        let mut transaction = conn.begin_with(crate::WRITE_TRANSACTION).await?;
 
         // Get meeting details
         let meeting: Option<MeetingModel> = sqlx::query_as(
@@ -302,7 +302,7 @@ impl MeetingsRepository {
         }
 
         let mut conn = pool.acquire().await?;
-        let mut transaction = conn.begin().await?;
+        let mut transaction = conn.begin_with(crate::WRITE_TRANSACTION).await?;
 
         let now = Utc::now().naive_utc();
 
@@ -326,7 +326,7 @@ impl MeetingsRepository {
         meeting_id: &str,
         new_title: &str,
     ) -> Result<bool, SqlxError> {
-        let mut transaction = pool.begin().await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         let now = Utc::now();
 
         // Update meetings table

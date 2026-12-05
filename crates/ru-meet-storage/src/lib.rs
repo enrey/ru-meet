@@ -12,14 +12,32 @@ pub mod repositories;
 pub mod testing;
 pub mod types;
 
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{migrate::MigrateDatabase, Result, Sqlite};
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 pub use migrate::MIGRATOR;
 /// The pool the app passes to repositories. The app has no `sqlx` of its own,
 /// so it cannot run a query except through a repository method (ADR 0011).
 pub use sqlx::{Error, SqlitePool};
+
+/// How every transaction that writes is opened. A DEFERRED transaction that
+/// reads first and writes later cannot wait for another writer: SQLite fails
+/// its lock upgrade with "database is locked" at once, bypassing the busy
+/// timeout. IMMEDIATE takes the write lock up front and waits for it.
+pub(crate) const WRITE_TRANSACTION: &str = "BEGIN IMMEDIATE";
+
+/// Connection settings of the app database: WAL lets the UI read while a
+/// background job writes, and a writer waits up to the busy timeout for the
+/// lock instead of failing.
+fn connect_options(db_path: &Path) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(db_path)
+        .journal_mode(SqliteJournalMode::Wal)
+        .busy_timeout(Duration::from_secs(15))
+}
 
 #[derive(Clone)]
 pub struct Storage {
@@ -55,7 +73,7 @@ impl Storage {
             }
         }
 
-        let pool = SqlitePool::connect(&url).await?;
+        let pool = SqlitePool::connect_with(connect_options(db_path)).await?;
 
         migrate::repair_line_ending_checksums(&pool).await?;
         MIGRATOR.run(&pool).await?;
@@ -75,7 +93,7 @@ impl Storage {
         let url = db_path.to_string_lossy();
         log::info!("Creating fresh database at {}", db_path.display());
         Sqlite::create_database(&url).await?;
-        let pool = SqlitePool::connect(&url).await?;
+        let pool = SqlitePool::connect_with(connect_options(db_path)).await?;
         MIGRATOR.run(&pool).await?;
         Self::recover_interrupted_summary_processes(&pool).await?;
 
@@ -124,5 +142,65 @@ impl Storage {
         log::info!("Database connection pool closed");
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::{Storage, WRITE_TRANSACTION};
+
+    #[tokio::test]
+    async fn the_database_runs_in_wal_mode() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Storage::create_empty(&directory.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+            .fetch_one(storage.pool())
+            .await
+            .unwrap();
+        assert_eq!(mode, "wal");
+    }
+
+    /// Two transactions that read and then write at the same time: as
+    /// DEFERRED one of them fails with "database is locked" without waiting;
+    /// as write transactions the second waits for the first.
+    #[tokio::test]
+    async fn concurrent_read_then_write_transactions_wait_for_each_other() {
+        let directory = tempfile::tempdir().unwrap();
+        let storage = Storage::create_empty(&directory.path().join("db.sqlite"))
+            .await
+            .unwrap();
+        let pool = storage.pool().clone();
+        sqlx::query("CREATE TABLE counter (value INTEGER NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO counter VALUES (0)")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let increment = |pool: sqlx::SqlitePool| async move {
+            let mut transaction = pool.begin_with(WRITE_TRANSACTION).await?;
+            let value: i64 = sqlx::query_scalar("SELECT value FROM counter")
+                .fetch_one(&mut *transaction)
+                .await?;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            sqlx::query("UPDATE counter SET value = ?")
+                .bind(value + 1)
+                .execute(&mut *transaction)
+                .await?;
+            transaction.commit().await
+        };
+        let (first, second) = tokio::join!(increment(pool.clone()), increment(pool.clone()));
+        first.unwrap();
+        second.unwrap();
+
+        let value: i64 = sqlx::query_scalar("SELECT value FROM counter")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(value, 2, "no increment is lost");
     }
 }

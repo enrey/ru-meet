@@ -381,7 +381,7 @@ impl TranscriptsRepository {
         let meeting_id = format!("meeting-{}", Uuid::new_v4());
 
         let mut conn = pool.acquire().await?;
-        let mut transaction = conn.begin().await?;
+        let mut transaction = conn.begin_with(crate::WRITE_TRANSACTION).await?;
 
         let now = Utc::now();
 
@@ -485,7 +485,7 @@ impl TranscriptsRepository {
         meeting_id: &str,
         turns: &[SpeakerTurn],
     ) -> Result<(), SqlxError> {
-        let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         let turns = replace_speaker_turns(&mut transaction, meeting_id, turns).await?;
         Self::assign_speakers(&mut transaction, meeting_id, &turns).await?;
         VoiceprintRepository::reconcile_after_diarization(&mut transaction, meeting_id).await?;
@@ -709,7 +709,7 @@ impl TranscriptsRepository {
         .await?;
 
         let mut conn = pool.acquire().await?;
-        let mut transaction = conn.begin().await?;
+        let mut transaction = conn.begin_with(crate::WRITE_TRANSACTION).await?;
         let mut updated = 0u64;
         for (id, start, end) in segments {
             let (Some(start), Some(end)) = (start, end) else {
@@ -792,7 +792,7 @@ impl TranscriptsRepository {
         old_name: &str,
         new_name: &str,
     ) -> Result<bool, String> {
-        let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await.map_err(|error| error.to_string())?;
         let old_count: i64 = sqlx::query_scalar(
             "SELECT (SELECT COUNT(*) FROM diarization_turns WHERE meeting_id = ? AND speaker = ?) + \
                     (SELECT COUNT(*) FROM transcripts WHERE meeting_id = ? AND speaker = ?)",
@@ -983,7 +983,7 @@ impl TranscriptsRepository {
         meeting_id: &str,
         segments: &[TranscriptSegment],
     ) -> Result<(), SqlxError> {
-        let mut transaction = pool.begin().await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         for segment in segments {
             Self::insert_segment(&mut transaction, meeting_id, &segment.id, segment).await?;
         }
@@ -999,7 +999,7 @@ impl TranscriptsRepository {
     ) -> Result<String, SqlxError> {
         let meeting_id = format!("meeting-{}", Uuid::new_v4());
         let now = Utc::now();
-        let mut transaction = pool.begin().await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         sqlx::query(
             "INSERT INTO meetings (id, title, created_at, updated_at, folder_path)
              VALUES (?, ?, ?, ?, ?)",
@@ -1044,7 +1044,7 @@ impl TranscriptsRepository {
         snapshot: Option<Vec<PlaybackRow>>,
         mut segments: Vec<TranscriptSegment>,
     ) -> Result<Replaced, SqlxError> {
-        let mut tx = pool.begin().await?;
+        let mut tx = pool.begin_with(crate::WRITE_TRANSACTION).await?;
 
         let edited = if let Some(before) = snapshot {
             if before != Self::playback_rows(&mut *tx, meeting_id).await? {

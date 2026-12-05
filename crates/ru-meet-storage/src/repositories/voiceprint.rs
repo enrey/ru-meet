@@ -175,7 +175,7 @@ impl VoiceprintRepository {
         samples: &[NewSample],
     ) -> Result<(), SqlxError> {
         let now = Utc::now().to_rfc3339();
-        let mut transaction = pool.begin().await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         for sample in samples {
             sqlx::query(
                 "INSERT INTO voice_samples (id, profile_id, extractor, embedding, meeting_id, start_time, end_time, created_at)
@@ -215,7 +215,7 @@ impl VoiceprintRepository {
     /// Forgets a voice: samples and links go, while names already confirmed
     /// in meetings stay in their transcripts.
     pub async fn delete_profile(pool: &SqlitePool, id: &str) -> Result<bool, SqlxError> {
-        let mut transaction = pool.begin().await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         for table in ["meeting_speaker_profiles", "voice_samples"] {
             sqlx::query(&format!("DELETE FROM {table} WHERE profile_id = ?"))
                 .bind(id)
@@ -313,7 +313,7 @@ impl VoiceprintRepository {
         clear_pending: bool,
     ) -> Result<(), SqlxError> {
         let now = Utc::now().to_rfc3339();
-        let mut transaction = pool.begin().await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         if clear_pending {
             sqlx::query("DELETE FROM meeting_speaker_profiles WHERE meeting_id = ? AND status = 'suggested'")
                 .bind(meeting_id)

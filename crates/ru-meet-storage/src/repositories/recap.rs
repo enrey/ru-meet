@@ -326,7 +326,7 @@ impl RecapRepository {
         sources: &[RecapSource],
     ) -> Result<String, SqlxError> {
         let id = format!("{PROJECT_PREFIX}{}", uuid::Uuid::new_v4());
-        let mut transaction = pool.begin().await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         sqlx::query(
             "INSERT INTO recap_projects (id, title, created_at, source_text) VALUES (?, ?, ?, ?)",
         )
@@ -378,7 +378,7 @@ impl RecapRepository {
         original: Vec<RecapSource>,
         change: impl FnOnce(&mut Vec<RecapSource>) -> Result<(), E>,
     ) -> Result<Result<Vec<RecapSource>, E>, SqlxError> {
-        let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         let saved = sqlx::query_scalar::<_, String>(
             "SELECT sources_json FROM recap_sources WHERE recap_id = ?",
         )
@@ -407,7 +407,7 @@ impl RecapRepository {
         voiceover_text: String,
         source_id: String,
     ) -> Result<bool, SqlxError> {
-        let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         let query = format!(
             "SELECT {MEETING_RECAP_LINKED} FROM meetings m
              LEFT JOIN meeting_recap_titles r ON r.meeting_id = m.id WHERE m.id = ?"

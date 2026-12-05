@@ -50,17 +50,19 @@ pub async fn open(app_handle: &tauri::AppHandle) -> Result<Storage> {
                 log::warn!("Database appears corrupted, likely due to orphaned WAL file. Attempting recovery...");
                 log::warn!("Error details: {}", error_msg);
 
-                // Delete potentially corrupted WAL/SHM files
-                if wal_path.exists() {
-                    match fs::remove_file(&wal_path) {
-                        Ok(_) => log::info!("Removed orphaned WAL file: {:?}", wal_path),
-                        Err(e) => log::warn!("Failed to remove WAL file: {}", e),
-                    }
-                }
-                if shm_path.exists() {
-                    match fs::remove_file(&shm_path) {
-                        Ok(_) => log::info!("Removed orphaned SHM file: {:?}", shm_path),
-                        Err(e) => log::warn!("Failed to remove SHM file: {}", e),
+                // Set the WAL/SHM files aside rather than delete them: the
+                // WAL may hold committed transactions not yet in the main
+                // file, which can still be recovered by hand.
+                for path in [&wal_path, &shm_path] {
+                    if path.exists() {
+                        let aside = path.with_extension(format!(
+                            "{}.bak",
+                            path.extension().and_then(|e| e.to_str()).unwrap_or("")
+                        ));
+                        match fs::rename(path, &aside) {
+                            Ok(_) => log::info!("Moved {:?} aside to {:?}", path, aside),
+                            Err(e) => log::warn!("Failed to move {:?} aside: {}", path, e),
+                        }
                     }
                 }
 

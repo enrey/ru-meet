@@ -221,7 +221,7 @@ impl SettingsRepository {
     ) -> std::result::Result<(), sqlx::Error> {
         // Custom OpenAI uses JSON config - clear the entire config
         if provider == "custom-openai" {
-            let mut transaction = pool.begin().await?;
+            let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
             sqlx::query("DELETE FROM openai_compatible_connection WHERE id = 1")
                 .execute(&mut *transaction)
                 .await?;
