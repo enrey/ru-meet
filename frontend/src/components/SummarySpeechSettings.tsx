@@ -28,6 +28,7 @@ interface TtsStatus {
   enabled: boolean
   model: string
   unloadAfterMinutes: number
+  voice: string
   models: TtsModel[]
   problem: string | null
 }
@@ -36,7 +37,16 @@ interface TtsSettings {
   enabled: boolean
   model: string
   unloadAfterMinutes: number
+  voice: string
 }
+
+/** The voice is chosen in the recap's voicing settings and kept here as it is. */
+function settingsOf(status: TtsStatus): TtsSettings {
+  return { enabled: status.enabled, model: status.model, unloadAfterMinutes: status.unloadAfterMinutes, voice: status.voice }
+}
+
+/** Higgs Audio v3, run by audio.cpp; its weights are for non-commercial use only. */
+const HIGGS_MODEL = "higgs-v3-q8"
 
 /** Minutes without speech before the loaded model is freed; 0 = keep it loaded. */
 const UNLOAD_OPTIONS = [1, 5, 15, 30, 0]
@@ -54,6 +64,7 @@ export function SummarySpeechSettings() {
       .then(setStatus)
       .catch((error) => console.error("Could not read TTS status:", error))
   }, [])
+
 
   useEffect(() => {
     void refresh()
@@ -103,6 +114,7 @@ export function SummarySpeechSettings() {
 
   if (!status) return null
 
+
   const models = status.models.filter((model) => model.installed || model.downloadable)
   const activeModel = models.find((model) => model.installed && model.id === status.model)
     ?? models.find((model) => model.installed)
@@ -117,7 +129,7 @@ export function SummarySpeechSettings() {
     if (model.installed) {
       setPendingModel(null)
       if (id !== status.model) {
-        void save({ enabled: status.enabled, model: id, unloadAfterMinutes: status.unloadAfterMinutes })
+        void save({ ...settingsOf(status), model: id })
       }
     } else {
       setPendingModel(id)
@@ -149,7 +161,7 @@ export function SummarySpeechSettings() {
             checked={status.enabled && isInstalled}
             disabled={!isInstalled || busy}
             onCheckedChange={(checked) =>
-              void save({ enabled: checked, model: status.model, unloadAfterMinutes: status.unloadAfterMinutes })
+              void save({ ...settingsOf(status), enabled: checked })
             }
           />
         </div>
@@ -164,6 +176,11 @@ export function SummarySpeechSettings() {
                 ? t("Applies to new recap audio.")
                 : activeModel && status.enabled && t("Currently using {model}", { model: activeModel.label })}
             </p>
+            {selectedModel.id === HIGGS_MODEL && (
+              <p className="mt-1 max-w-sm text-xs text-amber-700">
+                {t("Higgs Audio v3 runs on audio.cpp. Its weights are licensed for research and non-commercial use only.")}
+              </p>
+            )}
           </div>
           <div className="w-full shrink-0 sm:w-60">
             <Select value={selectedModel.id} disabled={busy} onValueChange={selectModel}>
@@ -186,7 +203,7 @@ export function SummarySpeechSettings() {
               </div>
             ) : !selectedModel.installed && (
               <div className="mt-2 flex items-center justify-between gap-2">
-                <span className="text-xs text-slate-600">{t("Up to 1.5 GB")}</span>
+                <span className="text-xs text-slate-600">{t(selectedModel.id === HIGGS_MODEL ? "About 5.2 GB" : "Up to 1.5 GB")}</span>
                 <Button type="button" size="sm" disabled={busy} onClick={() => void downloadModel(selectedModel.id)}>
                   <Download aria-hidden="true" /> {t("Download")}
                 </Button>
@@ -209,7 +226,7 @@ export function SummarySpeechSettings() {
               value={String(status.unloadAfterMinutes)}
               disabled={busy}
               onValueChange={(value) =>
-                void save({ enabled: status.enabled, model: status.model, unloadAfterMinutes: Number(value) })
+                void save({ ...settingsOf(status), unloadAfterMinutes: Number(value) })
               }
             >
               <SelectTrigger id="speech-unload">

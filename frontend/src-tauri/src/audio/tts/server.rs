@@ -78,6 +78,7 @@ fn retire(keep: impl Fn(&Server) -> bool) {
 /// Recording gets the machine: an idle speech process goes too.
 fn stop_for_recording() {
     retire(|_| false);
+    super::higgs::unload();
 }
 
 fn idle_limit() -> Option<Duration> {
@@ -95,6 +96,7 @@ fn start_watchdog() {
             .spawn(|| loop {
                 std::thread::sleep(Duration::from_secs(10));
                 let Some(limit) = idle_limit() else { continue };
+                super::higgs::unload_idle(limit);
                 retire(|server| {
                     server.busy.load(Ordering::SeqCst)
                         || server.last_used.lock().unwrap_or_else(|e| e.into_inner()).elapsed() < limit
@@ -103,9 +105,25 @@ fn start_watchdog() {
     });
 }
 
-/// Unload now, e.g. after the settings changed the model.
+/// Unload now, e.g. after the settings changed the model: every engine.
 pub(super) fn unload() {
     retire(|_| false);
+    super::higgs::unload();
+}
+
+/// Whether the Qwen process is up with its models loaded.
+pub(super) fn is_loaded() -> bool {
+    current().is_some_and(|server| matches!(server.process.try_wait(), Ok(None)))
+}
+
+/// Unload the Qwen process alone, before another engine takes the card.
+pub(super) fn unload_qwen() {
+    retire(|_| false);
+}
+
+/// Make sure the idle and recording rules cover a process started elsewhere.
+pub(super) fn watch() {
+    start_watchdog();
 }
 
 /// Speak `text` into the WAV `output` with a resident model.
@@ -178,6 +196,8 @@ fn ensure(
         }
     }
     retire(|_| false);
+    // One engine on the card: Higgs goes first.
+    super::higgs::unload();
 
     let started = Instant::now();
     let mut command = Command::new(std::env::current_exe()?);

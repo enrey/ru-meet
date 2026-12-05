@@ -35,6 +35,9 @@ pub enum Variant {
     /// Qwen3-TTS 12Hz 1.7B fine-tuned for explicit Russian stress.
     #[serde(rename = "1.7b-ru-stress")]
     RuStress,
+    /// Higgs Audio v3 4B in Q8_0, run by audio.cpp rather than llama.cpp (ADR 0012).
+    #[serde(rename = "higgs-v3-q8")]
+    Higgs,
 }
 
 impl Variant {
@@ -43,6 +46,7 @@ impl Variant {
             Variant::Small => "0.6b",
             Variant::Large => "1.7b",
             Variant::RuStress => "1.7b-ru-stress",
+            Variant::Higgs => "higgs-v3-q8",
         }
     }
 
@@ -51,11 +55,12 @@ impl Variant {
             Variant::Small => "Qwen3-TTS 0.6B (faster)",
             Variant::Large => "Qwen3-TTS 1.7B Base",
             Variant::RuStress => "Qwen3-TTS 1.7B RU-Stress",
+            Variant::Higgs => "Higgs Audio v3 4B (Q8_0)",
         }
     }
 
-    pub fn all() -> [Variant; 3] {
-        [Variant::RuStress, Variant::Small, Variant::Large]
+    pub fn all() -> [Variant; 4] {
+        [Variant::RuStress, Variant::Small, Variant::Large, Variant::Higgs]
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -73,9 +78,42 @@ pub struct QwenTts {
     codec: PathBuf,
     speaker: PathBuf,
     variant: Variant,
+    /// Set for Higgs, which audio.cpp's server speaks instead of llama.cpp.
+    higgs: Option<super::higgs::Paths>,
+    /// What is said in the reference, which Higgs clones better with.
+    reference_text: Option<String>,
 }
 
 impl QwenTts {
+    /// Higgs Audio v3 on audio.cpp's server, cloning `speaker`.
+    pub(super) fn load_higgs(paths: super::higgs::Paths, speaker: &Path, reference_text: Option<String>) -> Result<Self> {
+        let executable = paths.runtime.join(super::higgs::executable_name());
+        if !executable.is_file() {
+            bail!("The Higgs runtime is missing: {}", executable.display());
+        }
+        if !paths.model.is_file() {
+            bail!("The Higgs model is missing: {}", paths.model.display());
+        }
+        if !speaker.is_file() {
+            bail!("The reference voice is missing: {}", speaker.display());
+        }
+        Ok(Self {
+            runtime: paths.runtime.clone(),
+            executable,
+            model: paths.model.clone(),
+            codec: PathBuf::new(),
+            speaker: speaker.to_path_buf(),
+            variant: Variant::Higgs,
+            higgs: Some(paths),
+            reference_text,
+        })
+    }
+
+    /// What this engine was told is said in its reference.
+    pub fn reference_text(&self) -> Option<&str> {
+        self.reference_text.as_deref()
+    }
+
     /// `runtime` holds the llama.cpp binaries, `models` the unpacked
     /// checkpoints, `speaker` the reference recording to clone.
     pub fn load(runtime: &Path, models: &Path, speaker: &Path, variant: Variant) -> Result<Self> {
@@ -106,6 +144,8 @@ impl QwenTts {
             codec,
             speaker: speaker.to_path_buf(),
             variant,
+            higgs: None,
+            reference_text: None,
         })
     }
 
@@ -113,16 +153,36 @@ impl QwenTts {
         self.variant
     }
 
+    /// The reference recording this engine clones.
+    pub fn speaker(&self) -> &Path {
+        &self.speaker
+    }
+
     /// Speak one chunk of text straight into `output`, which receives a WAV.
+    /// `seed` picks the Higgs take; the other models do not take one.
     pub fn synthesize(
         &self,
         text: &str,
         output: &Path,
+        seed: u64,
         continue_work: impl Fn() -> bool,
     ) -> Result<bool> {
         if let Some(parent) = output.parent() {
             std::fs::create_dir_all(parent).ok();
         }
+        // Higgs reads U+0301 after the stressed vowel, as RU-Stress does.
+        if let Some(paths) = &self.higgs {
+            let reference = super::higgs::Reference { audio: &self.speaker, text: self.reference_text.as_deref() };
+            return super::higgs::synthesize(paths, text, Some(reference), output, seed, &continue_work);
+        }
+        // Only the stress fine-tune reads U+0301; the base checkpoints read worse with it.
+        let unmarked;
+        let text = if self.variant == Variant::RuStress {
+            text
+        } else {
+            unmarked = text.replace('\u{301}', "");
+            unmarked.as_str()
+        };
 
         let paths = super::server::Paths {
             runtime: self.runtime.clone(),

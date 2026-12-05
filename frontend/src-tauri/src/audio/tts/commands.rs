@@ -23,10 +23,17 @@ pub struct TtsSettings {
     /// 0 keeps it loaded until the app closes or a recording starts.
     #[serde(default = "default_unload_after_minutes")]
     pub unload_after_minutes: u32,
+    /// Which voice the Base checkpoints clone, see `voices.rs`.
+    #[serde(default = "default_voice")]
+    pub voice: String,
+}
+
+fn default_voice() -> String {
+    super::voices::DEFAULT_VOICE.to_string()
 }
 
 fn default_unload_after_minutes() -> u32 {
-    5
+    15
 }
 
 impl Default for TtsSettings {
@@ -35,6 +42,7 @@ impl Default for TtsSettings {
             enabled: true,
             model: Variant::RuStress,
             unload_after_minutes: default_unload_after_minutes(),
+            voice: default_voice(),
         }
     }
 }
@@ -59,6 +67,7 @@ pub struct TtsStatus {
     /// The selected checkpoint.
     pub model: String,
     pub unload_after_minutes: u32,
+    pub voice: String,
     pub models: Vec<TtsModel>,
     /// Why the feature is unavailable, when it is.
     pub problem: Option<String>,
@@ -83,12 +92,32 @@ pub(super) fn runtime_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
     Ok(data_root(app)?.join("tts-runtime"))
 }
 
-/// The reference recording whose voice the models clone.
-pub(super) fn speaker_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
+/// audio.cpp's server, which speaks Higgs (ADR 0012); apart from `tts-runtime`,
+/// which a llama.cpp update replaces whole.
+pub(super) fn higgs_runtime_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
+    Ok(data_root(app)?.join("tts-audiocpp"))
+}
+
+/// What the Higgs server needs on disk: its program, the model, its own folder.
+pub(super) fn higgs_paths<R: Runtime>(app: &AppHandle<R>) -> Result<super::higgs::Paths> {
+    Ok(super::higgs::Paths {
+        runtime: higgs_runtime_root(app)?,
+        model: models_root(app)?.join(Variant::Higgs.id()).join("model.gguf"),
+        data: data_root(app)?.join("tts-higgs"),
+    })
+}
+
+/// The bundled reference recording, the voice cloned unless another is chosen.
+pub(super) fn default_voice_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
     Ok(data_root(app)?.join("voices").join("default.wav"))
 }
 
 fn is_installed<R: Runtime>(app: &AppHandle<R>, variant: Variant) -> bool {
+    if variant == Variant::Higgs {
+        return higgs_paths(app).is_ok_and(|paths| {
+            paths.model.is_file() && paths.runtime.join(super::higgs::executable_name()).is_file()
+        });
+    }
     models_root(app)
         .map(|root| {
             let directory = root.join(variant.id());
@@ -144,7 +173,8 @@ pub fn tts_get_status<R: Runtime>(app: AppHandle<R>) -> TtsStatus {
                 .map(|path| path.display().to_string())
                 .unwrap_or_default()
         ))
-    } else if !runtime_root(&app)
+    } else if speaking_variant(&app) != Variant::Higgs
+        && !runtime_root(&app)
         .map(|path| {
             path.join(if cfg!(windows) {
                 "llama-tts.exe"
@@ -164,6 +194,7 @@ pub fn tts_get_status<R: Runtime>(app: AppHandle<R>) -> TtsStatus {
         enabled: settings.enabled,
         model: settings.model.id().to_string(),
         unload_after_minutes: settings.unload_after_minutes,
+        voice: settings.voice,
         models,
         problem,
     }
@@ -190,7 +221,7 @@ pub fn tts_set_settings<R: Runtime>(
         settings.clone(),
     );
     // A different model or turning speech off frees the loaded one now.
-    if previous.model != settings.model || !settings.enabled {
+    if previous.model != settings.model || previous.voice != settings.voice || !settings.enabled {
         super::server::unload();
     }
     Ok(())
@@ -213,6 +244,15 @@ pub async fn tts_download_model<R: Runtime>(app: AppHandle<R>, model: String) ->
     tts_set_settings(app.clone(), next)?;
     preload(&app);
     Ok(())
+}
+
+/// Whether `variant`'s model is in memory, so speech starts without loading it.
+pub(crate) fn engine_loaded(variant: Variant) -> bool {
+    if variant == Variant::Higgs {
+        super::higgs::is_loaded()
+    } else {
+        super::server::is_loaded()
+    }
 }
 
 /// Reading aloud is turned on and everything it needs is installed.
@@ -242,21 +282,35 @@ pub(super) fn speaking_variant<R: Runtime>(app: &AppHandle<R>) -> Variant {
     }
 }
 
-pub(super) fn engine<R: Runtime>(app: &AppHandle<R>, wanted: Variant) -> Result<Arc<QwenTts>> {
+/// The engine of `wanted` cloning `voice`, loaded when another one is.
+/// `reference_text` replaces the voice's transcript for Higgs (stress-marked,
+/// so that it follows the marks of what it says).
+pub(super) fn engine<R: Runtime>(
+    app: &AppHandle<R>,
+    wanted: Variant,
+    voice: &str,
+    reference_text: Option<&str>,
+) -> Result<Arc<QwenTts>> {
     let mut guard = ENGINE
         .lock()
         .map_err(|_| anyhow!("The TTS engine lock is poisoned"))?;
+    let speaker = super::voices::speaker_path(app, voice)?;
+    let reference_text = (wanted == Variant::Higgs)
+        .then(|| reference_text.map(str::to_string).or_else(|| super::voices::transcript(app, voice)))
+        .flatten();
     if let Some(engine) = guard.as_ref() {
-        if engine.variant() == wanted {
+        if engine.variant() == wanted
+            && engine.speaker() == speaker
+            && engine.reference_text() == reference_text.as_deref()
+        {
             return Ok(engine.clone());
         }
     }
-    let loaded = Arc::new(QwenTts::load(
-        &runtime_root(app)?,
-        &models_root(app)?,
-        &speaker_path(app)?,
-        wanted,
-    )?);
+    let loaded = Arc::new(if wanted == Variant::Higgs {
+        QwenTts::load_higgs(higgs_paths(app)?, &speaker, reference_text)?
+    } else {
+        QwenTts::load(&runtime_root(app)?, &models_root(app)?, &speaker, wanted)?
+    });
     *guard = Some(loaded.clone());
     Ok(loaded)
 }
@@ -273,7 +327,7 @@ pub fn preload<R: Runtime>(app: &AppHandle<R>) {
     tauri::async_runtime::spawn(async move {
         let _ = tokio::task::spawn_blocking(move || {
             let started = std::time::Instant::now();
-            match engine(&app, speaking_variant(&app)) {
+            match engine(&app, speaking_variant(&app), &super::voices::resolve(&app, None), None) {
                 Ok(_) => log::info!(
                     "TTS engine ready in {:.1}s",
                     started.elapsed().as_secs_f32()

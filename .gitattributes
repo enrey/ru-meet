@@ -5,4 +5,4 @@
 # machine than everywhere else, and sqlx refuses to start once any two builds
 # disagree. Keep the historical LF bytes: they are the bytes embedded in
 # migrations that have already been shipped and applied to user databases.
-frontend/src-tauri/migrations/*.sql text eol=lf
+crates/ru-meet-storage/migrations/*.sql text eol=lf

@@ -350,7 +350,7 @@ impl VoiceprintRepository {
     /// survive only while their label still exists: the label is the
     /// confirmed name, which `replace_speaker_turns` carries over just for
     /// turns whose source interval matches exactly.
-    pub(crate) async fn reconcile_after_diarization(
+    pub async fn reconcile_after_diarization(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
     ) -> Result<(), SqlxError> {
@@ -368,7 +368,7 @@ impl VoiceprintRepository {
 
     /// Keeps links attached to their speaker through a rename. A manual name
     /// replaces any pending suggestion; on a merge a confirmed link wins.
-    pub(crate) async fn follow_speaker_rename(
+    pub async fn follow_speaker_rename(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
         old_name: &str,

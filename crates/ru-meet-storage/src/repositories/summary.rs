@@ -1,4 +1,4 @@
-use crate::database::models::SummaryProcess;
+use crate::models::SummaryProcess;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::SqlitePool;

@@ -1,5 +1,5 @@
-use crate::api::{MeetingDetails, MeetingTranscript};
-use crate::database::models::{MeetingListRow, MeetingModel, Transcript};
+use crate::types::{MeetingDetails, MeetingTranscript};
+use crate::models::{MeetingListRow, MeetingModel, Transcript};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, Error as SqlxError, SqliteConnection, SqlitePool};

@@ -9,10 +9,16 @@
 pub mod commands;
 mod install;
 mod llama_ffi;
+pub(crate) mod expression;
+mod higgs;
 mod qwen;
+pub mod normalize;
+pub mod pronunciation;
 pub mod server;
+pub mod stress;
 pub mod summary_audio;
-mod text;
+pub mod voices;
+pub(crate) mod text;
 
 pub use commands::{
     __cmd__tts_download_model, __cmd__tts_get_status, __cmd__tts_set_settings,

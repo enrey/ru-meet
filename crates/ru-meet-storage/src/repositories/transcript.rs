@@ -1,7 +1,7 @@
-use crate::api::{TranscriptSearchResult, TranscriptSegment};
-use crate::audio::diarization::SpeakerTurn;
-use crate::audio::word_timing::WordTiming;
-use crate::database::repositories::voiceprint::VoiceprintRepository;
+use crate::types::{TranscriptSearchResult, TranscriptSegment};
+use crate::types::SpeakerTurn;
+use crate::types::WordTiming;
+use crate::repositories::voiceprint::VoiceprintRepository;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sqlx::{Connection, Error as SqlxError, SqlitePool};
@@ -441,7 +441,7 @@ impl TranscriptsRepository {
         Ok(meeting_id)
     }
 
-    pub(crate) async fn insert_segment(
+    pub async fn insert_segment(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
         id: &str,
@@ -548,7 +548,7 @@ impl TranscriptsRepository {
     /// Before the transcript rows are replaced: move the names the user gave
     /// speakers into the stored timeline, where the new rows will find them.
     /// Rows renamed by older versions still hold names their timeline lost.
-    pub(crate) async fn keep_speaker_names(
+    pub async fn keep_speaker_names(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
     ) -> Result<(), SqlxError> {
@@ -570,7 +570,7 @@ impl TranscriptsRepository {
 
     /// Reuse the current speaker timeline when replacing a transcript from
     /// the same recording. In particular, carry over renamed speaker labels.
-    pub(crate) async fn apply_stored_speaker_turns(
+    pub async fn apply_stored_speaker_turns(
         transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
     ) -> Result<bool, SqlxError> {
@@ -682,7 +682,7 @@ impl TranscriptsRepository {
         Ok(())
     }
 
-    pub(crate) async fn edited_rows(
+    pub async fn edited_rows(
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         meeting_id: &str,
     ) -> Result<Vec<(String, Option<f64>, Option<f64>, Option<String>)>, SqlxError> {
@@ -990,7 +990,7 @@ impl TranscriptsRepository {
 #[cfg(test)]
 mod word_timing_tests {
     use super::*;
-    use crate::database::repositories::meeting::MeetingsRepository;
+    use crate::repositories::meeting::MeetingsRepository;
 
     #[test]
     fn word_timing_ties_keep_context_and_points_use_half_open_turns() {
@@ -1061,10 +1061,9 @@ mod word_timing_tests {
     }
 
     #[tokio::test]
-    async fn word_timing_splits_screen_rows_and_exports_and_preserves_manual_edits() {
+    async fn word_timing_splits_screen_rows_and_preserves_manual_edits() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-        let folder = tempfile::tempdir().unwrap();
+        crate::MIGRATOR.run(&pool).await.unwrap();
         let turn = |start, end, speaker: &str| SpeakerTurn {
             start,
             end,
@@ -1105,7 +1104,7 @@ mod word_timing_tests {
                 segment(text, 12.0, 15.0, words),
                 segment("Старая строка", 20.0, 23.0, vec![]),
             ],
-            Some(folder.path().to_string_lossy().into_owned()),
+            None,
         )
         .await
         .unwrap();
@@ -1162,13 +1161,6 @@ mod word_timing_tests {
                 .unwrap()
                 .is_empty());
         }
-        crate::audio::transcript_export::export_diarized_transcripts(&pool, &meeting)
-            .await
-            .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(folder.path().join("transcript_with_speakers.md")).unwrap(),
-            "А: Начинаем?\n\nБ: «Да».\n\nА: Тогда отправлю документы. Старая строка\n"
-        );
 
         TranscriptsRepository::apply_speaker_turns(&pool, &meeting, &[turn(12.0, 23.0, "А")])
             .await
@@ -1216,7 +1208,7 @@ mod word_timing_tests {
     #[tokio::test]
     async fn renamed_rows_lend_names_to_a_new_timeline_and_split_again() {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        crate::MIGRATOR.run(&pool).await.unwrap();
         let turn = |start, end, speaker: &str| SpeakerTurn { start, end, speaker: speaker.into() };
         let text = "Раз два. Да. Три четыре.";
         let words = [("Раз", 0.5, 1.5), ("Да", 4.2, 4.6), ("Три", 6.0, 7.0)]

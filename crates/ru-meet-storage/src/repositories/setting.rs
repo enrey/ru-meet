@@ -1,6 +1,9 @@
-use crate::database::models::{Setting, TranscriptSetting};
-use crate::summary::CustomOpenAIConfig;
+use crate::models::{Setting, TranscriptSetting};
+use crate::types::CustomOpenAIConfig;
 use sqlx::SqlitePool;
+
+/// Transcription model of the `transcript_settings` row created on first save.
+pub const DEFAULT_PARAKEET_MODEL: &str = "parakeet-tdt-0.6b-v3-int8";
 
 #[derive(serde::Deserialize, Debug)]
 pub struct SaveModelConfigRequest {
@@ -198,7 +201,7 @@ impl SettingsRepository {
                 "{}" = $1
             "#,
             api_key_column,
-            crate::config::DEFAULT_PARAKEET_MODEL,
+            DEFAULT_PARAKEET_MODEL,
             api_key_column
         );
         sqlx::query(&query).bind(api_key).execute(pool).await?;

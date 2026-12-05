@@ -14,7 +14,11 @@
 
 use std::{fs, path::Path};
 
-pub fn ensure_lf_line_endings() {
+fn main() {
+    ensure_lf_line_endings();
+}
+
+fn ensure_lf_line_endings() {
     let directory = Path::new("migrations");
     println!("cargo:rerun-if-changed=migrations");
 
