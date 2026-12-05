@@ -176,26 +176,6 @@ export class ParakeetAPI {
     return await invoke('parakeet_get_available_models');
   }
 
-  static async loadModel(modelName: string): Promise<void> {
-    await invoke('parakeet_load_model', { modelName });
-  }
-
-  static async getCurrentModel(): Promise<string | null> {
-    return await invoke('parakeet_get_current_model');
-  }
-
-  static async isModelLoaded(): Promise<boolean> {
-    return await invoke('parakeet_is_model_loaded');
-  }
-
-  static async transcribeAudio(audioData: number[]): Promise<string> {
-    return await invoke('parakeet_transcribe_audio', { audioData });
-  }
-
-  static async getModelsDirectory(): Promise<string> {
-    return await invoke('parakeet_get_models_directory');
-  }
-
   static async downloadModel(modelName: string): Promise<void> {
     await invoke('parakeet_download_model', { modelName });
   }
@@ -206,17 +186,5 @@ export class ParakeetAPI {
 
   static async deleteCorruptedModel(modelName: string): Promise<string> {
     return await invoke('parakeet_delete_corrupted_model', { modelName });
-  }
-
-  static async hasAvailableModels(): Promise<boolean> {
-    return await invoke('parakeet_has_available_models');
-  }
-
-  static async validateModelReady(): Promise<string> {
-    return await invoke('parakeet_validate_model_ready');
-  }
-
-  static async openModelsFolder(): Promise<void> {
-    await invoke('open_parakeet_models_folder');
   }
 }

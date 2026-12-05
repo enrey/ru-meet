@@ -60,10 +60,6 @@ export class StorageService {
     });
   }
 
-  async updateTranscriptSpeakers(meetingId: string, labels: TranscriptSpeakerLabel[], turns: SpeakerTurn[]): Promise<void> {
-    return invoke('api_update_transcript_speakers', { meetingId, labels, turns });
-  }
-
   /**
    * Get meeting details by ID
    * @param meetingId - ID of the meeting to fetch

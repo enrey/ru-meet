@@ -10,13 +10,6 @@ use uuid::Uuid;
 
 pub struct TranscriptsRepository;
 
-#[derive(Debug)]
-pub struct SpeakerLabelUpdate {
-    pub audio_start_time: f64,
-    pub audio_end_time: f64,
-    pub speaker: String,
-}
-
 #[derive(Serialize, Deserialize)]
 struct DiarizationSource {
     text: String,
@@ -485,50 +478,6 @@ impl TranscriptsRepository {
         .execute(&mut **transaction)
         .await?;
         Ok(())
-    }
-
-    /// Persists labels produced by the post-save diarization worker. Matching
-    /// by recording-relative bounds is stable across frontend and SQLite data.
-    pub async fn update_speakers(
-        pool: &SqlitePool,
-        meeting_id: &str,
-        labels: &[SpeakerLabelUpdate],
-        turns: &[SpeakerTurn],
-    ) -> Result<(), SqlxError> {
-        let mut conn = pool.acquire().await?;
-        let mut transaction = conn.begin().await?;
-
-        // First, so user-given names carry over to the new labels.
-        let applied = replace_speaker_turns(&mut transaction, meeting_id, turns).await?;
-        let names: std::collections::HashMap<String, String> = applied
-            .iter()
-            .zip(turns.iter().filter(|turn| {
-                turn.start.is_finite() && turn.end.is_finite() && turn.start >= 0.0 && turn.end > turn.start
-            }))
-            .map(|(named, raw)| (raw.speaker.clone(), named.speaker.clone()))
-            .collect();
-
-        sqlx::query("UPDATE transcripts SET speaker = NULL WHERE meeting_id = ?")
-            .bind(meeting_id)
-            .execute(&mut *transaction)
-            .await?;
-
-        for label in labels {
-            sqlx::query(
-                "UPDATE transcripts
-                 SET speaker = ?
-                 WHERE meeting_id = ? AND audio_start_time = ? AND audio_end_time = ?",
-            )
-            .bind(names.get(&label.speaker).unwrap_or(&label.speaker))
-            .bind(meeting_id)
-            .bind(label.audio_start_time)
-            .bind(label.audio_end_time)
-            .execute(&mut *transaction)
-            .await?;
-        }
-
-        VoiceprintRepository::reconcile_after_diarization(&mut transaction, meeting_id).await?;
-        transaction.commit().await
     }
 
     pub async fn apply_speaker_turns(

@@ -30,7 +30,7 @@
 | Product and source-build overview | `README.md` |
 | Platform build requirements | `docs/BUILDING.md` |
 | GPU configuration | `docs/GPU_ACCELERATION.md` |
-| High-level architecture | `docs/architecture.md` |
+| High-level architecture | `ARCHITECTURE.md` |
 | Current CI behavior | `.github/workflows/` |
 
 - Write ADRs under `docs/adr/` in Russian.

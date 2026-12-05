@@ -98,36 +98,6 @@ pub async fn builtin_ai_list_models<R: Runtime>(
     Ok(models)
 }
 
-/// Get information about a specific model
-#[tauri::command]
-pub async fn builtin_ai_get_model_info<R: Runtime>(
-    app: AppHandle<R>,
-    state: State<'_, ModelManagerState>,
-    model_name: String,
-) -> Result<Option<ModelInfo>, String> {
-    let manager = {
-        // Ensure manager is initialized
-        {
-            let manager_lock = state.0.lock().await;
-            if manager_lock.is_none() {
-                drop(manager_lock);
-                init_model_manager(&app)
-                    .await
-                    .map_err(|e| format!("Failed to initialize model manager: {}", e))?;
-            }
-        }
-
-        let manager_lock = state.0.lock().await;
-        manager_lock
-            .as_ref()
-            .ok_or_else(|| "Model manager not initialized".to_string())?
-            .clone()
-    };
-
-    let info = manager.get_model_info(&model_name).await;
-    Ok(info)
-}
-
 /// Download a built-in AI model with progress updates
 #[tauri::command]
 pub async fn builtin_ai_download_model<R: Runtime>(
@@ -309,7 +279,6 @@ pub async fn builtin_ai_is_model_ready<R: Runtime>(
 
 /// Check if any summary model is available (for onboarding)
 /// Returns the first available model name by priority, or None if no models exist
-#[tauri::command]
 pub async fn builtin_ai_get_available_summary_model<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, ModelManagerState>,

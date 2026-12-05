@@ -154,7 +154,7 @@ pnpm tauri:dev
 - **ONNX Runtime**, DirectML, CUDA, Vulkan, Metal и CoreML — выполнение моделей и аппаратное ускорение;
 - **SQLite** — локальное хранение встреч, расшифровок и настроек.
 
-Описание устройства проекта: [архитектура Ru-Meet](docs/architecture.md).
+Описание устройства проекта: [архитектура Ru-Meet](ARCHITECTURE.md).
 
 ## Участие в разработке
 

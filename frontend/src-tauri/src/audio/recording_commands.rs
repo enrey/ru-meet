@@ -593,7 +593,6 @@ pub async fn resume_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), Strin
 }
 
 /// Check if recording is currently paused
-#[tauri::command]
 pub async fn is_recording_paused() -> bool {
     super::recording_session::RECORDING_SESSION.phase()
         == super::recording_session::SessionPhase::Paused

@@ -5,7 +5,6 @@
 //! change of the storage does not alter the frontend's contract (ADR 0015).
 
 use ru_meet_storage::repositories::meeting::{RecordingRecoveryCandidate, RecordingRecoveryMatch};
-use ru_meet_storage::repositories::transcript::SpeakerLabelUpdate;
 use ru_meet_storage::types::{self as storage, RecordingSource, TermCorrection, WordTiming};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -154,25 +153,6 @@ impl From<RecordingRecoveryMatch> for RecordingRecoveryMatchDto {
     }
 }
 
-#[derive(Debug, Deserialize, TS)]
-pub struct SpeakerLabelUpdateDto {
-    #[serde(alias = "audioStartTime")]
-    pub audio_start_time: f64,
-    #[serde(alias = "audioEndTime")]
-    pub audio_end_time: f64,
-    pub speaker: String,
-}
-
-impl From<SpeakerLabelUpdateDto> for SpeakerLabelUpdate {
-    fn from(label: SpeakerLabelUpdateDto) -> Self {
-        Self {
-            audio_start_time: label.audio_start_time,
-            audio_end_time: label.audio_end_time,
-            speaker: label.speaker,
-        }
-    }
-}
-
 /// The OpenAI-compatible server settings as the settings screen shows them.
 #[derive(Debug, Serialize, TS)]
 pub struct CustomOpenAIConfigDto {
@@ -249,9 +229,6 @@ mod tests {
             serde_json::to_string(&config).unwrap(),
             r#"{"endpoint":"e","apiKey":null,"model":"m","maxTokens":1,"temperature":null,"topP":0.5}"#
         );
-        let label: SpeakerLabelUpdateDto =
-            serde_json::from_str(r#"{"audioStartTime":1.0,"audio_end_time":2.0,"speaker":"A"}"#).unwrap();
-        assert_eq!((label.audio_start_time, label.audio_end_time), (1.0, 2.0));
         let segment: TranscriptSegmentDto = serde_json::from_str(
             r#"{"id":"s","text":"x","timestamp":"t","audio_start_time":1.0,"audio_end_time":null,"duration":null}"#,
         )

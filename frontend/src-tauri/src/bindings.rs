@@ -11,7 +11,7 @@ use ts_rs::{Config, TS};
 
 use crate::api::{
     CustomOpenAIConfigDto, MeetingDetails, MeetingTranscript, RecordingRecoveryCandidateDto,
-    RecordingRecoveryMatchDto, SpeakerLabelUpdateDto, TranscriptSearchResult,
+    RecordingRecoveryMatchDto, TranscriptSearchResult,
 };
 use crate::audio::voiceprint::{SpeakerProfileLinkDto, VoiceProfileDto, VoiceSampleDto};
 use crate::recaps::{RecapSourceDto, RecapVoiceoverDto, SourceKindDto};
@@ -33,7 +33,6 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<RecordingRecoveryCandidateDto>(&cfg),
         file::<RecordingRecoveryMatchDto>(&cfg),
         file::<SourceKindDto>(&cfg),
-        file::<SpeakerLabelUpdateDto>(&cfg),
         file::<SpeakerProfileLinkDto>(&cfg),
         file::<TranscriptSearchResult>(&cfg),
         file::<VoiceProfileDto>(&cfg),

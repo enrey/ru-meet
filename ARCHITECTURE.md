@@ -11,6 +11,7 @@
 | HEAD | `8547c92c818267e1182e76b5da13aa5600e0e698` («Убрать запуск встроенной LLM из основного процесса») |
 | Рабочее дерево | `frontend/src-tauri/Cargo.toml` помечен изменённым, но `git diff` содержательных правок не показывает (только окончания строк). Неотслеживаемые `astra.md`, `not_astra.md` — рабочие заметки, в архитектуру не входят. |
 | Дата наблюдения | 2026-11-23 |
+| Частичное обновление | 2026-12-05: миграции и таблицы, озвучка (Higgs), пересказы, раздел 10. Остальное соответствует снимку выше. |
 | Граница доказательств | Прочитаны манифесты, `tauri.conf.json`, `lib.rs`, `main.rs`, заголовки и связующий код модулей `audio`, `automation`, `tasks`, `background_*`, `processing`, `summary`, `database`, `portable`, список миграций, структура `frontend/src`, workflow `release.yml`. Тела алгоритмов (VAD, STT, диаризация, нормализация TTS) и UI-компоненты построчно не проверялись. Приложение для этого документа не запускалось. |
 
 Метки утверждений: **OBSERVED** — видно в коде/конфигурации; **DOCUMENTED** — сказано в ADR/README, в коде не перепроверено; **INFERRED** — вывод из нескольких наблюдений; **UNKNOWN** — по репозиторию не установить.
@@ -119,7 +120,8 @@ graph TB
 | Приоритет записи | `Scheduler`: запись резервирует машину и прерывает фоновую работу без ожидания. | `background_work.rs`, `background_process.rs`, `background_worker.rs` |
 | Цепочка обработки | После записи последовательно: спикеры → саммари → озвучивание, по настройкам. | `processing.rs` |
 | Саммари | Шаблоны, разбиение по секциям, провайдеры LLM, встроенная модель и менеджер её файлов. | `summary/`, `summary/summary_engine/`, `templates/` |
-| TTS | Подготовка текста саммари и синтез Qwen3-TTS; кэш озвучки в папке встречи. | `audio/tts/` |
+| TTS | Подготовка текста (нормализация, ударения) и синтез: Qwen3-TTS через `llama-tts`, Higgs Audio через `audiocpp_server`; кэш озвучки в папке встречи. | `audio/tts/` (ADR 0010, 0012, 0013) |
+| Пересказы | Проекты пересказов лекций: источники, текст пересказа, озвучки, экспорт документов. | `recaps.rs`, `recap_documents.rs`, `recap_markup.rs`, `audio/tts/summary_audio.rs` (ADR 0014) |
 | Автоматизация | Автозапись по приложению звонка, держащему микрофон; остановка по тишине. | `automation/` (ADR 0004) |
 | База данных | Пул SQLite, миграции `sqlx::migrate!`, восстановление WAL, репозитории. | `crates/ru-meet-storage`, `database/` |
 | Прочее | Трей, уведомления, онбординг, i18n, журнал приложения, release notes. | `tray.rs`, `notifications/`, `onboarding.rs`, `i18n.rs`, `logging.rs` |
@@ -140,14 +142,14 @@ graph TB
 | Хранилище | Содержимое | Владелец |
 |---|---|---|
 | `<app data>/meeting_minutes.sqlite` (WAL) | Встречи, транскрипты, чанки, саммари, заметки, `diarization_turns`, профили спикеров, библиотека голосов, настройки. | `database/manager.rs` |
-| `crates/ru-meet-storage/migrations/` | 15 миграций, неизменяемые; последняя `20261123000000_add_meeting_favorite.sql`. | `sqlx::migrate!` |
+| `crates/ru-meet-storage/migrations/` | 21 миграция, неизменяемые; последняя `20261202000000_add_recap_voiceovers.sql`. | `sqlx::migrate!` |
 | Папка записей (по умолчанию `Music/ru-meet-recordings` на Windows, `<data root>/recordings` в portable) | Папка на встречу: `audio.mp4` с тремя потоками AAC; кэш озвучки саммари. | `audio/recording_preferences.rs:63`, ADR 0005 |
 | `<app data>/models/...` | Модели STT, диаризации (`speakrs`, `sortformer-v2`, ...), TTS (`tts/qwen/<variant>`), встроенной LLM. | `portable.rs`, движки |
 | Store-файлы Tauri | `automation.json`, `tts-settings`, настройки диаризации, записи и т.д. через `portable::store_path`. | `tauri-plugin-store` |
 | `<app data>/failed-tasks.json` | Сохранённые ошибки заданий для отложенного повтора. | `tasks/recovery.rs:210` |
 | Ресурсы бандла | `templates/`, `onnxruntime.dll` (Windows), Silero (`silero/`). | `tauri.windows.conf.json` |
 
-Таблицы (по `CREATE TABLE` в миграциях): `meetings`, `transcripts`, `transcript_chunks`, `summary_processes`, `meeting_notes`, `diarization_turns`, `meeting_speaker_profiles`, `voice_profiles`, `voice_samples`, `settings`, `transcript_settings`, `licensing`. OBSERVED.
+Таблицы (по `CREATE TABLE` в миграциях): `meetings`, `transcripts`, `transcript_chunks`, `summary_processes`, `meeting_notes`, `diarization_turns`, `meeting_speaker_profiles`, `voice_profiles`, `voice_samples`, `settings`, `transcript_settings`, `licensing`, `openai_compatible_connection`, `meeting_recap_titles`, `recap_projects`, `recap_sources`, `recap_texts`, `recap_voiceovers`. OBSERVED.
 
 `diarization_turns` пишется функцией `replace_speaker_turns` (`crates/ru-meet-storage/src/repositories/transcript.rs`) и читается таймлайном встречи независимо от пагинации транскрипта. OBSERVED/DOCUMENTED (`agents.md`).
 
@@ -248,8 +250,8 @@ graph LR
 
 Без оценки серьёзности.
 
-1. `docs/architecture.md` описывает только UI, Tauri Core, Audio/Transcription (Whisper, Parakeet), SQLite и Summary через Ollama. В коде также есть GigaAM, три движка диаризации, библиотека голосов, TTS, автозапись, очередь задач и headless worker.
-2. ADR 0003 выбирает `vosk-tts` первой реализацией TTS. В коде TTS — Qwen3-TTS через `llama-tts` (`audio/tts/mod.rs`, `qwen.rs`); упоминаний `vosk` в `src` нет.
+1. Устаревший `docs/architecture.md` из Meetily (UI, Whisper/Parakeet, Summary через Ollama) удалён 2026-12-05; ссылки ведут на этот документ.
+2. ADR 0003 выбирал `vosk-tts`; он помечен заменённым ADR 0010 и 0012. В коде TTS — Qwen3-TTS через `llama-tts` и Higgs Audio через audio.cpp.
 3. ADR 0003 описывает модули `summary::speech` и `TtsEngine`. В коде их нет; подготовка текста находится в `audio/tts/text.rs`.
 4. ADR 0005 предлагал раздельную транскрипцию; ADR 0008 её отменил. Код следует ADR 0008.
 5. В `src` лежат файлы, не входящие в дерево модулей: `lib_old_complex.rs`, `audio/core-old.rs`, `audio/recording_saver_old.rs`, `audio/recording_commands.rs.backup`, каталог `audio_v2/`. Они не компилируются.
