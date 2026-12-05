@@ -1,4 +1,4 @@
-use reqwest::blocking::Client;
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tauri::command;
 
@@ -38,12 +38,18 @@ struct OpenRouterResponse {
     data: Vec<OpenRouterApiModel>,
 }
 
+/// Async so the request runs off the main thread: a synchronous command
+/// would freeze the window until the network answered.
 #[command]
-pub fn get_openrouter_models() -> Result<Vec<OpenRouterModel>, String> {
-    let client = Client::new();
+pub async fn get_openrouter_models() -> Result<Vec<OpenRouterModel>, String> {
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
     let response = client
         .get("https://openrouter.ai/api/v1/models")
         .send()
+        .await
         .map_err(|e| format!("Failed to make HTTP request: {}", e))?;
 
     if !response.status().is_success() {
@@ -55,6 +61,7 @@ pub fn get_openrouter_models() -> Result<Vec<OpenRouterModel>, String> {
 
     let api_response: OpenRouterResponse = response
         .json()
+        .await
         .map_err(|e| format!("Failed to parse JSON response: {}", e))?;
 
     let models = api_response

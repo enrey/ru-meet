@@ -188,6 +188,10 @@ impl RecordingSession {
         manager.set_error_callback(move |error| {
             let _ = app_for_error.emit("recording-error", error.user_message());
         });
+        let app_for_save_error = app.clone();
+        manager.set_save_error_callback(move |message| {
+            let _ = app_for_save_error.emit("recording-save-error", message);
+        });
 
         let transcription_receiver = manager
             .start_recording(mic_device, system_device, auto_save, realtime_transcription)

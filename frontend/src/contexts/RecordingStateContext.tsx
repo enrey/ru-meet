@@ -219,6 +219,15 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         });
         unsubscribers.push(unlistenSilenceStop);
 
+        // The core keeps retrying; this only tells the user audio is at risk.
+        const unlistenSaveError = await listen<string>('recording-save-error', ({ payload }) => {
+          toast.error(translate('Recording audio could not be saved to disk'), {
+            description: payload,
+            duration: 15000,
+          });
+        });
+        unsubscribers.push(unlistenSaveError);
+
         const unlistenAutomaticError = await listen<string>('automatic-recording-error', async ({ payload }) => {
           try {
             const backend = await recordingService.getRecordingState();

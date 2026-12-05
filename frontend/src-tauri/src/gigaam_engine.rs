@@ -358,10 +358,13 @@ pub async fn gigaam_has_available_models() -> Result<bool, String> {
 
 #[command]
 pub async fn gigaam_load_model(model_name: String) -> Result<(), String> {
-    engine()?
-        .load_model(&model_name)
-        .await
-        .map_err(|e| e.to_string())
+    crate::audio::transcription::change_model_from_settings(async {
+        engine()?
+            .load_model(&model_name)
+            .await
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// Explicit unload, for the Settings "test which provider this actually
@@ -370,12 +373,10 @@ pub async fn gigaam_load_model(model_name: String) -> Result<(), String> {
 /// afterward, matching the unload after a recording stops. Returns whether a model was actually loaded to unload.
 #[command]
 pub async fn gigaam_unload_model() -> Result<bool, String> {
-    Ok(engine()?.unload_model().await)
-}
-
-#[command]
-pub async fn gigaam_is_model_loaded() -> Result<bool, String> {
-    Ok(engine()?.is_model_loaded().await)
+    crate::audio::transcription::change_model_from_settings(async {
+        Ok(engine()?.unload_model().await)
+    })
+    .await
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -422,24 +423,6 @@ pub async fn gigaam_get_active_provider() -> Result<ActiveProviderStatus, String
     })
 }
 
-#[command]
-pub async fn gigaam_get_current_model() -> Result<Option<String>, String> {
-    Ok(engine()?
-        .is_model_loaded()
-        .await
-        .then(|| MODEL_NAME.to_string()))
-}
-
-#[command]
-pub async fn gigaam_validate_model_ready() -> Result<String, String> {
-    let engine = engine()?;
-    engine
-        .load_model(MODEL_NAME)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(MODEL_NAME.to_string())
-}
-
 pub async fn gigaam_validate_model_ready_with_config<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<String, String> {
@@ -455,14 +438,6 @@ pub async fn gigaam_validate_model_ready_with_config<R: Runtime>(
         .await
         .map_err(|e| e.to_string())?;
     Ok(configured)
-}
-
-#[command]
-pub async fn gigaam_transcribe_audio(audio_data: Vec<f32>) -> Result<String, String> {
-    engine()?
-        .transcribe_audio(audio_data)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 #[command]
@@ -514,11 +489,6 @@ pub async fn gigaam_delete_model(model_name: String) -> Result<(), String> {
         .delete_model(&model_name)
         .await
         .map_err(|e| e.to_string())
-}
-
-#[command]
-pub async fn gigaam_get_models_directory() -> Result<String, String> {
-    Ok(engine()?.models_dir.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

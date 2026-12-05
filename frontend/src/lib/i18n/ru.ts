@@ -926,6 +926,7 @@ export const ru: Record<string, Translation> = {
   "Stopping recording...": "Остановка записи...",
   "Automatic meeting was shorter than 1 minute — the recording was not saved.": "Автоматическая встреча короче 1 минуты — запись не сохранена.",
   "Automatic recording failed": "Не удалось выполнить автоматическую запись",
+  "Recording audio could not be saved to disk": "Не удалось сохранить звук записи на диск",
   "Microphone switched to {device} for this meeting.": "Для этой встречи микрофон переключён на {device}.",
   "Microphone fallback failed for {device}: {error}": "Не удалось переключиться на резервный микрофон {device}: {error}",
   "No microphone available — recording system audio only.": "Микрофон недоступен — записывается только системный звук.",

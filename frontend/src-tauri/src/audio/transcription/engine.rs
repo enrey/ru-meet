@@ -7,6 +7,8 @@ use super::provider::{TranscriptResult, TranscriptionError, TranscriptionProvide
 use super::whisper_provider::WhisperProvider;
 use log::{info, warn};
 use once_cell::sync::Lazy;
+use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::Mutex as AsyncMutex;
@@ -46,6 +48,28 @@ impl ProviderId {
 pub struct TranscriptionEngine {
     provider_id: ProviderId,
     provider: Arc<dyn TranscriptionProvider>,
+    /// Set on the shared in-process engines while someone transcribes with
+    /// them; worker-owned engines have none.
+    _shared_use: Option<Arc<SharedEngineUse>>,
+}
+
+/// Number of live holders of the shared in-process engines (the recording's
+/// transcription task). Settings may not load or unload a model under them.
+static SHARED_ENGINE_USERS: AtomicUsize = AtomicUsize::new(0);
+
+struct SharedEngineUse;
+
+impl SharedEngineUse {
+    fn begin() -> Arc<Self> {
+        SHARED_ENGINE_USERS.fetch_add(1, Ordering::SeqCst);
+        Arc::new(Self)
+    }
+}
+
+impl Drop for SharedEngineUse {
+    fn drop(&mut self) {
+        SHARED_ENGINE_USERS.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl TranscriptionEngine {
@@ -53,6 +77,14 @@ impl TranscriptionEngine {
         Self {
             provider_id,
             provider,
+            _shared_use: None,
+        }
+    }
+
+    fn shared(provider_id: ProviderId, provider: Arc<dyn TranscriptionProvider>) -> Self {
+        Self {
+            _shared_use: Some(SharedEngineUse::begin()),
+            ..Self::new(provider_id, provider)
         }
     }
 
@@ -118,6 +150,23 @@ impl TranscriptionEngine {
 }
 
 static ENGINE_LIFECYCLE_LOCK: Lazy<AsyncMutex<()>> = Lazy::new(|| AsyncMutex::new(()));
+
+pub(crate) const SHARED_ENGINE_BUSY: &str =
+    "Speech recognition is in use by the recording. Try again after it stops.";
+
+/// Run a model load or unload requested from Settings. It takes the engine
+/// lifecycle lock (ADR 0002) and refuses while a recording transcribes with
+/// the shared engines, whose model would otherwise change under it.
+pub async fn change_model_from_settings<T, F>(change: F) -> Result<T, String>
+where
+    F: Future<Output = Result<T, String>>,
+{
+    let _guard = ENGINE_LIFECYCLE_LOCK.lock().await;
+    if SHARED_ENGINE_USERS.load(Ordering::SeqCst) > 0 {
+        return Err(SHARED_ENGINE_BUSY.to_string());
+    }
+    change.await
+}
 
 // ============================================================================
 // MODEL VALIDATION AND INITIALIZATION
@@ -255,7 +304,7 @@ pub async fn get_or_init_batch_engine<R: Runtime>(
                 .cloned()
                 .ok_or_else(|| "Whisper engine not initialized".to_string())?;
             ensure_whisper_model(&engine, &model).await?;
-            Ok(TranscriptionEngine::new(
+            Ok(TranscriptionEngine::shared(
                 provider_id,
                 Arc::new(WhisperProvider::new(engine)),
             ))
@@ -269,7 +318,7 @@ pub async fn get_or_init_batch_engine<R: Runtime>(
                 .cloned()
                 .ok_or_else(|| "Parakeet engine not initialized".to_string())?;
             ensure_parakeet_model(&engine, &model).await?;
-            Ok(TranscriptionEngine::new(
+            Ok(TranscriptionEngine::shared(
                 provider_id,
                 Arc::new(ParakeetProvider::new(engine)),
             ))
@@ -288,7 +337,7 @@ pub async fn get_or_init_batch_engine<R: Runtime>(
                     .await
                     .map_err(|error| error.to_string())?;
             }
-            Ok(TranscriptionEngine::new(provider_id, engine))
+            Ok(TranscriptionEngine::shared(provider_id, engine))
         }
     }
 }
@@ -464,6 +513,27 @@ mod tests {
         assert_eq!(engine.provider_id(), ProviderId::Whisper);
         assert_eq!(result.text, "1600 samples");
         assert_eq!(result.confidence, Some(0.75));
+    }
+
+    /// Settings cannot swap or unload the model a recording transcribes with
+    /// (ADR 0002); worker-owned engines do not block it.
+    #[tokio::test]
+    async fn settings_model_changes_wait_for_the_recording() {
+        let ok = || async { Ok::<_, String>(()) };
+        let worker_engine = TranscriptionEngine::new(ProviderId::GigaAm, Arc::new(FakeProvider));
+        assert!(change_model_from_settings(ok()).await.is_ok());
+
+        let recording = TranscriptionEngine::shared(ProviderId::GigaAm, Arc::new(FakeProvider));
+        let clone = recording.clone();
+        drop(recording);
+        assert_eq!(
+            change_model_from_settings(ok()).await,
+            Err(SHARED_ENGINE_BUSY.to_string())
+        );
+
+        drop(clone);
+        drop(worker_engine);
+        assert!(change_model_from_settings(ok()).await.is_ok());
     }
 }
 

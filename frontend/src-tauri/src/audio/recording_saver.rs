@@ -61,6 +61,7 @@ pub struct RecordingSaver {
     transcript_segments: Arc<Mutex<Vec<TranscriptSegment>>>,
     is_saving: Arc<Mutex<bool>>,
     accumulation_task: Option<tokio::task::JoinHandle<()>>,
+    save_error_callback: Option<Arc<dyn Fn(String) + Send + Sync>>,
 }
 
 #[derive(Clone)]
@@ -168,6 +169,7 @@ impl RecordingSaver {
             transcript_segments: Arc::new(Mutex::new(Vec::new())),
             is_saving: Arc::new(Mutex::new(false)),
             accumulation_task: None,
+            save_error_callback: None,
         }
     }
 
@@ -261,51 +263,46 @@ impl RecordingSaver {
         self.add_transcript_segment(segment);
     }
 
-    /// Start accumulation with optional incremental saving
-    ///
-    /// # Arguments
-    /// * `auto_save` - If true, creates checkpoints and enables saving. If false, audio chunks are discarded.
+    /// Create the meeting folder (and, with `auto_save`, the checkpoint
+    /// saver) before capture starts. With `auto_save` a failure is fatal: a
+    /// recording that cannot store its audio must not look like it is running.
+    pub fn prepare_folder(&mut self, auto_save: bool) -> Result<()> {
+        let Some(name) = self.meeting_name.clone() else {
+            return Ok(());
+        };
+        match self.initialize_meeting_folder(&name, auto_save) {
+            Ok(()) => {
+                info!("Initialized meeting folder (audio checkpoints: {auto_save})");
+                Ok(())
+            }
+            Err(e) if auto_save => Err(e.context("Could not create the recording folder")),
+            Err(e) => {
+                // Transcripts-only: the meeting is still saved to the database.
+                error!("Failed to initialize meeting folder: {}", e);
+                Ok(())
+            }
+        }
+    }
+
+    /// Called with a user-facing message when recorded audio cannot be
+    /// written to disk.
+    pub fn set_save_error_callback(&mut self, callback: Arc<dyn Fn(String) + Send + Sync>) {
+        self.save_error_callback = Some(callback);
+    }
+
+    /// Start accumulating mixed frames into the checkpoint saver prepared by
+    /// `prepare_folder`. Without `auto_save` frames are discarded.
     pub fn start_accumulation(
         &mut self,
         auto_save: bool,
         mut receiver: mpsc::UnboundedReceiver<RecordingFrame>,
     ) {
-        if auto_save {
-            info!("Initializing incremental audio saver for recording (auto-save ENABLED)");
-        } else {
-            info!(
-                "Starting recording without audio saving (auto-save DISABLED - transcripts only)"
-            );
-        }
-
-        // Initialize meeting folder and incremental saver ONLY if auto_save is enabled
-        if auto_save {
-            if let Some(name) = self.meeting_name.clone() {
-                match self.initialize_meeting_folder(&name, true) {
-                    Ok(()) => info!("Successfully initialized meeting folder with checkpoints"),
-                    Err(e) => {
-                        error!("Failed to initialize meeting folder: {}", e);
-                        // Continue anyway - will use fallback flat structure
-                    }
-                }
-            }
-        } else {
-            // When auto_save is false, still create meeting folder for transcripts/metadata
-            // but skip .checkpoints directory
-            if let Some(name) = self.meeting_name.clone() {
-                match self.initialize_meeting_folder(&name, false) {
-                    Ok(()) => info!("Successfully initialized meeting folder (transcripts only)"),
-                    Err(e) => {
-                        error!("Failed to initialize meeting folder: {}", e);
-                    }
-                }
-            }
-        }
-
         // Start accumulation task
         let is_saving_clone = self.is_saving.clone();
         let incremental_saver_arc = self.incremental_saver.clone();
         let save_audio = auto_save;
+        let save_error_callback = self.save_error_callback.clone();
+        let mut failing = false;
 
         self.accumulation_task = Some(tokio::spawn(async move {
             info!(
@@ -327,14 +324,22 @@ impl RecordingSaver {
 
                 // Only process audio chunks if auto_save is enabled
                 if save_audio {
-                    // Add chunk to incremental saver
                     if let Some(saver_arc) = &incremental_saver_arc {
-                        let mut saver_guard = saver_arc.lock().await;
-                        if let Err(e) = saver_guard.add_frame(frame) {
-                            error!("Failed to add chunk to incremental saver: {}", e);
+                        let result = saver_arc.lock().await.add_frame(frame);
+                        match result {
+                            Err(e) => {
+                                error!("Failed to save recording audio: {:#}", e);
+                                // One notice per failure streak; the saver
+                                // retries on its own.
+                                if !failing {
+                                    if let Some(callback) = &save_error_callback {
+                                        callback(format!("{e:#}"));
+                                    }
+                                }
+                                failing = true;
+                            }
+                            Ok(()) => failing = false,
                         }
-                    } else {
-                        error!("Incremental saver not available while accumulating");
                     }
                 } else {
                     // auto_save is false: discard audio chunk (no-op)

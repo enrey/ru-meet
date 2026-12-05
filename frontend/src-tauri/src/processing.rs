@@ -185,7 +185,7 @@ async fn run_speakers<R: Runtime>(
     meeting_id: &str,
     snapshot: &MeetingSnapshot,
 ) -> Finished {
-    use crate::audio::diarization::{meeting_job, start_for_folder, DIARIZATION_FAILED};
+    use crate::audio::diarization::{meeting_job, start_for_folder};
 
     if snapshot.stages.speakers.state != StageState::Running {
         let Some(folder) = snapshot.folder_path.as_deref() else {
@@ -203,12 +203,22 @@ async fn run_speakers<R: Runtime>(
     }
     loop {
         tokio::time::sleep(POLL).await;
-        match meeting_job(meeting_id) {
-            Some(job) if job.in_progress => continue,
-            Some(job) if job.message == DIARIZATION_FAILED => return Finished::Failed,
-            Some(job) if job.message == "Speaker diarization stopped" => return Finished::Stopped,
-            _ => return Finished::Done,
+        let job = meeting_job(meeting_id);
+        if job.as_ref().is_some_and(|job| job.in_progress) {
+            continue;
         }
+        return speakers_finished(job.and_then(|job| job.outcome));
+    }
+}
+
+/// A run that left no outcome counts as failed: the summary still runs, but
+/// the speakers stage is reported instead of passing as done.
+fn speakers_finished(outcome: Option<crate::audio::diarization::DiarizationOutcome>) -> Finished {
+    use crate::audio::diarization::DiarizationOutcome;
+    match outcome {
+        Some(DiarizationOutcome::Done) => Finished::Done,
+        Some(DiarizationOutcome::Stopped) => Finished::Stopped,
+        Some(DiarizationOutcome::Failed) | None => Finished::Failed,
     }
 }
 
@@ -344,4 +354,19 @@ async fn summary_language(
         let _ = write_detected_summary_language_to_metadata(folder, Some(language));
     }
     detected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::diarization::DiarizationOutcome;
+
+    #[test]
+    fn speakers_stage_follows_the_run_outcome_not_its_text() {
+        assert!(matches!(speakers_finished(Some(DiarizationOutcome::Done)), Finished::Done));
+        assert!(matches!(speakers_finished(Some(DiarizationOutcome::Stopped)), Finished::Stopped));
+        assert!(matches!(speakers_finished(Some(DiarizationOutcome::Failed)), Finished::Failed));
+        // A stopped run must never start the summary as if it had finished.
+        assert!(matches!(speakers_finished(None), Finished::Failed));
+    }
 }

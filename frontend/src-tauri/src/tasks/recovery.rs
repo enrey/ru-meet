@@ -31,7 +31,7 @@ struct Journal {
 impl Journal {
     fn open(path: PathBuf) -> Result<Self, String> {
         let failures = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string())?,
+            Ok(bytes) => Self::parse(&path, &bytes),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(error) => return Err(error.to_string()),
         };
@@ -39,6 +39,30 @@ impl Journal {
             path: Some(path),
             failures,
         })
+    }
+
+    /// Entries are read one by one: a task this version does not know (left
+    /// by another version) is skipped instead of disabling the journal. An
+    /// unreadable file is set aside as `.bad` and the journal starts empty.
+    fn parse(path: &std::path::Path, bytes: &[u8]) -> BTreeMap<String, Failure> {
+        let entries: BTreeMap<String, serde_json::Value> = match serde_json::from_slice(bytes) {
+            Ok(entries) => entries,
+            Err(error) => {
+                log::warn!("Failed tasks journal is unreadable, starting a new one: {error}");
+                let _ = std::fs::rename(path, path.with_extension("json.bad"));
+                return BTreeMap::new();
+            }
+        };
+        entries
+            .into_iter()
+            .filter_map(|(key, value)| match serde_json::from_value(value) {
+                Ok(failure) => Some((key, failure)),
+                Err(error) => {
+                    log::warn!("Skipping failed task {key} this version cannot read: {error}");
+                    None
+                }
+            })
+            .collect()
     }
 
     fn save(&self) -> Result<(), String> {
@@ -342,6 +366,35 @@ mod tests {
         journal.completed(action.clone(), Status::Failed, None);
         journal.completed(action, Status::Cancelled, None);
         assert!(Journal::open(path).unwrap().failures.is_empty());
+    }
+
+    #[test]
+    fn unreadable_entries_are_skipped_not_fatal() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("failed-tasks.json");
+        let known = failure();
+        let mut file = serde_json::Map::new();
+        file.insert(
+            known.action.key(),
+            serde_json::to_value(&known).unwrap(),
+        );
+        file.insert(
+            "removed-task".into(),
+            serde_json::json!({
+                "action": {"TaskFromAnotherVersion": {"meeting_id": "m"}},
+                "error": "e",
+                "failed_at": "2026-10-21T10:00:00Z"
+            }),
+        );
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+        let journal = Journal::open(path.clone()).unwrap();
+        assert_eq!(journal.failures.len(), 1);
+        assert!(journal.failures.contains_key(&known.action.key()));
+
+        std::fs::write(&path, b"{ not json").unwrap();
+        assert!(Journal::open(path.clone()).unwrap().failures.is_empty());
+        assert!(path.with_extension("json.bad").exists());
     }
 
     #[test]

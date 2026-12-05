@@ -96,6 +96,17 @@ pub struct DiarizationJobStatus {
     pub in_progress: bool,
     pub message: String,
     pub meeting_id: Option<String>,
+    /// How a finished meeting run ended; `None` while it runs. Callers read
+    /// this, never `message`, which is display text.
+    #[serde(skip)]
+    pub outcome: Option<DiarizationOutcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiarizationOutcome {
+    Done,
+    Failed,
+    Stopped,
 }
 
 impl Default for DiarizationSettings {
@@ -497,6 +508,7 @@ static JOB_STATUS: Lazy<Mutex<DiarizationJobStatus>> = Lazy::new(|| {
         in_progress: false,
         message: String::new(),
         meeting_id: None,
+        outcome: None,
     })
 });
 static CANCELLED_RERUNS: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
@@ -504,11 +516,13 @@ static MEETING_JOBS: Lazy<Mutex<HashMap<String, DiarizationJobStatus>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 static JOB_QUEUE: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
 
-fn set_meeting_job_status(meeting_id: &str, in_progress: bool, message: &str) {
+/// `outcome` is `None` while the run is in progress.
+fn set_meeting_job_status(meeting_id: &str, outcome: Option<DiarizationOutcome>, message: &str) {
     let next = DiarizationJobStatus {
-        in_progress,
+        in_progress: outcome.is_none(),
         message: message.into(),
         meeting_id: Some(meeting_id.into()),
+        outcome,
     };
     if let Ok(mut jobs) = MEETING_JOBS.lock() {
         jobs.insert(meeting_id.into(), next.clone());
@@ -601,7 +615,7 @@ pub fn meeting_job(meeting_id: &str) -> Option<DiarizationJobStatus> {
     MEETING_JOBS.lock().ok()?.get(meeting_id).cloned()
 }
 
-/// Message a failed run leaves in its status.
+/// Display message a failed run leaves in its status.
 pub const DIARIZATION_FAILED: &str = "Speaker diarization failed";
 
 #[tauri::command]
@@ -616,6 +630,7 @@ pub fn get_diarization_status(meeting_id: Option<String>) -> Result<DiarizationJ
                 in_progress: false,
                 message: String::new(),
                 meeting_id: Some(meeting_id),
+                outcome: None,
             }));
     }
     JOB_STATUS
@@ -845,6 +860,7 @@ pub(crate) fn start_meeting_diarization<R: Runtime>(
                 in_progress: true,
                 message: "Waiting for speaker diarization…".into(),
                 meeting_id: Some(meeting_id.clone()),
+                outcome: None,
             },
         );
     }
@@ -864,7 +880,7 @@ pub(crate) fn start_meeting_diarization<R: Runtime>(
             finish_cancelled_rerun(&app, &meeting_id);
             return;
         }
-        set_meeting_job_status(&meeting_id, true, "Identifying speakers…");
+        set_meeting_job_status(&meeting_id, None, "Identifying speakers…");
         let _ = app.emit("diarization-progress", serde_json::json!({"stage":"processing", "message":"Identifying speakers…", "meetingId": meeting_id}));
         let heartbeat = spawn_progress_heartbeat(app.clone(), Some(meeting_id.clone()), engine.clone(), 0.0);
         let system_track = match TranscriptsRepository::has_source_tracks(&pool, &meeting_id).await {
@@ -884,7 +900,7 @@ pub(crate) fn start_meeting_diarization<R: Runtime>(
         let result = crate::background_worker::speakers(&app, audio_path, engine, collapse, system_track, replies,
             || !CANCELLED_RERUNS.lock().unwrap_or_else(|e| e.into_inner()).contains(&meeting_id),
             |progress| {
-                set_meeting_job_status(&meeting_id, true, &progress.message);
+                set_meeting_job_status(&meeting_id, None, &progress.message);
                 let _ = app.emit("diarization-progress", serde_json::json!({"stage":progress.stage, "message":progress.message, "meetingId": meeting_id}));
             },
         ).await;
@@ -905,7 +921,11 @@ pub(crate) fn start_meeting_diarization<R: Runtime>(
                             &meeting_id,
                         )
                         .await;
-                        set_meeting_job_status(&meeting_id, false, "Speaker labels are ready");
+                        set_meeting_job_status(
+                            &meeting_id,
+                            Some(DiarizationOutcome::Done),
+                            "Speaker labels are ready",
+                        );
                         crate::audio::voiceprint::spawn_suggestions(app.clone(), pool.clone(), meeting_id.clone());
                         let _ = app.emit("diarization-complete", serde_json::json!({
                         "meetingId": meeting_id,
@@ -1064,7 +1084,11 @@ fn take_rerun_cancellation(meeting_id: &str) -> bool {
 
 fn finish_cancelled_rerun<R: Runtime>(app: &AppHandle<R>, meeting_id: &str) {
     crate::tasks::cancel_current();
-    set_meeting_job_status(meeting_id, false, "Speaker diarization stopped");
+    set_meeting_job_status(
+        meeting_id,
+        Some(DiarizationOutcome::Stopped),
+        "Speaker diarization stopped",
+    );
     let _ = app.emit(
         "diarization-cancelled",
         serde_json::json!({"meetingId": meeting_id}),
@@ -1074,7 +1098,7 @@ fn finish_cancelled_rerun<R: Runtime>(app: &AppHandle<R>, meeting_id: &str) {
 fn emit_rerun_error<R: Runtime>(app: &AppHandle<R>, meeting_id: &str, error: String) {
     crate::tasks::fail_current(&error);
     log::warn!("Diarization failed: {error}");
-    set_meeting_job_status(meeting_id, false, DIARIZATION_FAILED);
+    set_meeting_job_status(meeting_id, Some(DiarizationOutcome::Failed), DIARIZATION_FAILED);
     let _ = app.emit(
         "diarization-rerun-error",
         serde_json::json!({"meetingId": meeting_id}),
@@ -1263,6 +1287,7 @@ pub async fn run_diarization_task<R: Runtime>(
             in_progress: true,
             message: "Identifying speakers…".into(),
             meeting_id: None,
+            outcome: None,
         };
     }
 
@@ -1307,6 +1332,7 @@ pub async fn run_diarization_task<R: Runtime>(
                     in_progress: false,
                     message: "Speaker labels are ready".into(),
                     meeting_id: None,
+                    outcome: None,
                 };
             }
             Ok(turns)
@@ -1319,6 +1345,7 @@ pub async fn run_diarization_task<R: Runtime>(
                     in_progress: false,
                     message: DIARIZATION_FAILED.into(),
                     meeting_id: None,
+                    outcome: None,
                 };
             }
             Err(error.to_string())
@@ -1563,4 +1590,23 @@ pub(crate) fn compute_in_worker(
     }
     let turns = diarize_with_engine(engine, &samples, collapse)?;
     Ok((turns, samples))
+}
+
+#[cfg(test)]
+mod job_status_tests {
+    use super::{meeting_job, set_meeting_job_status, DiarizationOutcome};
+
+    #[test]
+    fn finished_runs_carry_their_outcome_whatever_the_message() {
+        let meeting = "job-status-test-meeting";
+        set_meeting_job_status(meeting, None, "Identifying speakers…");
+        let running = meeting_job(meeting).unwrap();
+        assert!(running.in_progress);
+        assert_eq!(running.outcome, None);
+
+        set_meeting_job_status(meeting, Some(DiarizationOutcome::Stopped), "Остановлено");
+        let stopped = meeting_job(meeting).unwrap();
+        assert!(!stopped.in_progress);
+        assert_eq!(stopped.outcome, Some(DiarizationOutcome::Stopped));
+    }
 }

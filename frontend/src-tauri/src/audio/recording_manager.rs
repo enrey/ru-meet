@@ -267,6 +267,13 @@ impl RecordingManager {
         // Start recording state first
         self.state.start_recording()?;
 
+        // The folder comes before capture: without it the audio would only
+        // be lost at stop time, after the user believed it was recorded.
+        if let Err(error) = self.recording_saver.prepare_folder(auto_save) {
+            self.state.stop_recording();
+            return Err(RecordingStartError::Other(error));
+        }
+
         // Get device information for adaptive mixing
         // The pipeline uses device kind (Bluetooth vs Wired) to apply adaptive buffering:
         // - Bluetooth: Larger buffers (80-200ms) to handle jitter
@@ -575,6 +582,16 @@ impl RecordingManager {
         F: Fn(&super::recording_state::AudioError) + Send + Sync + 'static,
     {
         self.state.set_error_callback(callback);
+    }
+
+    /// Called with a user-facing message when recorded audio cannot be
+    /// written to disk.
+    pub fn set_save_error_callback<F>(&mut self, callback: F)
+    where
+        F: Fn(String) + Send + Sync + 'static,
+    {
+        self.recording_saver
+            .set_save_error_callback(std::sync::Arc::new(callback));
     }
 
     /// Check if there's a fatal error

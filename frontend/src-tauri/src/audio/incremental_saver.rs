@@ -16,6 +16,16 @@ pub struct IncrementalAudioSaver {
     microphone: Vec<f32>,
     system: Vec<f32>,
     checkpoint_interval_samples: usize, // 30s at 48kHz = 1,440,000 samples
+    /// Buffer length at which the next checkpoint is attempted. After a
+    /// failed write it moves one interval further, so a full disk is retried
+    /// every 30 s of audio instead of on every frame.
+    next_attempt_samples: usize,
+    /// Most audio held in memory while checkpoints keep failing; past it the
+    /// buffer is dropped and remembered as `lost_samples`.
+    max_buffered_samples: usize,
+    /// Dropped audio, written as silence before the next checkpoint so later
+    /// audio stays at its real time and matches the transcript timestamps.
+    lost_samples: usize,
     checkpoint_count: u32,
     checkpoints_dir: PathBuf,
     meeting_folder: PathBuf,
@@ -39,11 +49,16 @@ impl IncrementalAudioSaver {
             ));
         }
 
+        let checkpoint_interval_samples = sample_rate as usize * 30; // 30 seconds
         Ok(Self {
             mix: Vec::new(),
             microphone: Vec::new(),
             system: Vec::new(),
-            checkpoint_interval_samples: sample_rate as usize * 30, // 30 seconds
+            checkpoint_interval_samples,
+            next_attempt_samples: checkpoint_interval_samples,
+            // 10 minutes: about 350 MB of f32 samples over the three streams.
+            max_buffered_samples: checkpoint_interval_samples * 20,
+            lost_samples: 0,
             checkpoint_count: 0,
             checkpoints_dir,
             meeting_folder,
@@ -71,49 +86,93 @@ impl IncrementalAudioSaver {
             buffer.resize(end, 0.0);
         }
 
-        // Save checkpoint when buffer reaches threshold (30 seconds)
-        if self.mix.len() >= self.checkpoint_interval_samples {
-            self.save_checkpoint()?;
+        if self.mix.len() < self.next_attempt_samples {
+            return Ok(());
         }
-
-        Ok(())
+        match self.save_checkpoint() {
+            Ok(()) => {
+                self.next_attempt_samples = self.checkpoint_interval_samples;
+                Ok(())
+            }
+            Err(error) if self.mix.len() >= self.max_buffered_samples => {
+                let dropped = self.mix.len();
+                self.lost_samples += dropped;
+                for buffer in [&mut self.mix, &mut self.microphone, &mut self.system] {
+                    buffer.clear();
+                }
+                self.next_attempt_samples = self.checkpoint_interval_samples;
+                Err(error.context(format!(
+                    "dropped {:.0} s of audio that could not be written; it will be silence in the recording",
+                    dropped as f64 / self.sample_rate as f64
+                )))
+            }
+            Err(error) => {
+                // The samples stay buffered and are retried with the next
+                // interval of audio.
+                self.next_attempt_samples = self.mix.len() + self.checkpoint_interval_samples;
+                Err(error)
+            }
+        }
     }
 
-    /// Save the current buffer as a checkpoint file and clear it
-    fn save_checkpoint(&mut self) -> Result<()> {
-        let audio_data = std::mem::take(&mut self.mix);
-        let microphone = std::mem::take(&mut self.microphone);
-        let system = std::mem::take(&mut self.system);
+    fn checkpoint_path(&self) -> PathBuf {
+        self.checkpoints_dir
+            .join(format!("audio_chunk_{:03}.mp4", self.checkpoint_count))
+    }
 
-        if audio_data.is_empty() {
-            warn!("Attempted to save empty checkpoint, skipping");
+    /// Write the buffered audio as the next checkpoint file and clear it.
+    /// On failure the buffers are left untouched, so nothing is lost and the
+    /// next attempt writes the same samples again.
+    fn save_checkpoint(&mut self) -> Result<()> {
+        self.write_lost_silence()?;
+        if self.mix.is_empty() {
             return Ok(());
         }
 
-        // Generate checkpoint filename
-        let checkpoint_path = self
-            .checkpoints_dir
-            .join(format!("audio_chunk_{:03}.mp4", self.checkpoint_count));
-
-        // Encode and save checkpoint
+        let checkpoint_path = self.checkpoint_path();
         encode_recording_streams(
-            &audio_data,
-            &microphone,
-            &system,
+            &self.mix,
+            &self.microphone,
+            &self.system,
             self.sample_rate,
             &checkpoint_path,
         )?;
 
-        let duration_seconds = audio_data.len() as f32 / self.sample_rate as f32;
+        let samples = self.mix.len();
+        for buffer in [&mut self.mix, &mut self.microphone, &mut self.system] {
+            buffer.clear();
+        }
         self.checkpoint_count += 1;
-
         info!(
             "Saved checkpoint {}: {:.2}s of audio ({} samples)",
             self.checkpoint_count,
-            duration_seconds,
-            audio_data.len()
+            samples as f32 / self.sample_rate as f32,
+            samples
         );
+        Ok(())
+    }
 
+    /// Fill the time of dropped audio with silent checkpoints, one interval
+    /// at a time.
+    fn write_lost_silence(&mut self) -> Result<()> {
+        while self.lost_samples > 0 {
+            let samples = self.lost_samples.min(self.checkpoint_interval_samples);
+            let silence = vec![0.0f32; samples];
+            encode_recording_streams(
+                &silence,
+                &silence,
+                &silence,
+                self.sample_rate,
+                &self.checkpoint_path(),
+            )?;
+            self.lost_samples -= samples;
+            self.checkpoint_count += 1;
+            warn!(
+                "Saved checkpoint {} as {:.2}s of silence for audio that could not be written",
+                self.checkpoint_count,
+                samples as f32 / self.sample_rate as f32
+            );
+        }
         Ok(())
     }
 
@@ -124,7 +183,7 @@ impl IncrementalAudioSaver {
         info!("Finalizing incremental recording...");
 
         // Save final buffer if not empty
-        if !self.mix.is_empty() {
+        if !self.mix.is_empty() || self.lost_samples > 0 {
             info!(
                 "Saving final checkpoint with remaining {} samples",
                 self.mix.len()
@@ -607,6 +666,88 @@ mod tests {
                 "{name} off the microphone by {offset} samples"
             );
         }
+    }
+
+    fn seconds_frame(rate: usize, seconds: usize) -> RecordingFrame {
+        RecordingFrame {
+            mix: vec![0.2; rate * seconds],
+            microphone: vec![0.1; rate * seconds],
+            system: vec![0.1; rate * seconds],
+        }
+    }
+
+    /// A directory in place of the next checkpoint file makes ffmpeg fail
+    /// to write it, as a full or locked disk would.
+    fn block_checkpoint(checkpoints: &std::path::Path, index: u32) -> PathBuf {
+        let blocker = checkpoints.join(format!("audio_chunk_{index:03}.mp4"));
+        std::fs::create_dir(&blocker).unwrap();
+        blocker
+    }
+
+    fn duration_seconds(path: &std::path::Path) -> f64 {
+        use crate::audio::decoder::{decode_recording_stream, RecordingStream};
+        let decoded = decode_recording_stream(path, RecordingStream::Mix)
+            .unwrap()
+            .expect("mix stream");
+        decoded.samples.len() as f64 / decoded.sample_rate as f64
+    }
+
+    /// A checkpoint that cannot be written keeps its audio and writes it
+    /// with the next interval once the disk is back.
+    #[tokio::test]
+    async fn failed_checkpoint_keeps_its_audio() {
+        let rate = 16000;
+        let temp_dir = tempdir().unwrap();
+        let meeting_folder = temp_dir.path().join("Retry");
+        let checkpoints = meeting_folder.join(".checkpoints");
+        std::fs::create_dir_all(&checkpoints).unwrap();
+        let mut saver = IncrementalAudioSaver::new(meeting_folder, rate as u32).unwrap();
+
+        saver.add_frame(seconds_frame(rate, 30)).unwrap();
+        assert_eq!(saver.checkpoint_count, 1);
+
+        let blocker = block_checkpoint(&checkpoints, 1);
+        assert!(saver.add_frame(seconds_frame(rate, 30)).is_err());
+        assert_eq!(saver.mix.len(), rate * 30, "failed audio stays buffered");
+        // No new attempt until another interval of audio has arrived.
+        saver.add_frame(seconds_frame(rate, 10)).unwrap();
+
+        std::fs::remove_dir(&blocker).unwrap();
+        saver.add_frame(seconds_frame(rate, 20)).unwrap();
+        assert_eq!(saver.checkpoint_count, 2);
+        assert!(saver.mix.is_empty());
+
+        let path = saver.finalize().await.unwrap();
+        let duration = duration_seconds(&path);
+        assert!((duration - 90.0).abs() < 0.5, "duration {duration}");
+    }
+
+    /// Past the memory cap the audio is dropped, but its time is filled with
+    /// silence so later audio stays where the transcript expects it.
+    #[tokio::test]
+    async fn dropped_audio_becomes_silence_of_the_same_length() {
+        let rate = 16000;
+        let temp_dir = tempdir().unwrap();
+        let meeting_folder = temp_dir.path().join("Dropped");
+        let checkpoints = meeting_folder.join(".checkpoints");
+        std::fs::create_dir_all(&checkpoints).unwrap();
+        let mut saver = IncrementalAudioSaver::new(meeting_folder, rate as u32).unwrap();
+        saver.max_buffered_samples = rate * 60;
+
+        saver.add_frame(seconds_frame(rate, 30)).unwrap();
+        let blocker = block_checkpoint(&checkpoints, 1);
+        assert!(saver.add_frame(seconds_frame(rate, 30)).is_err());
+        assert!(saver.add_frame(seconds_frame(rate, 30)).is_err());
+        assert!(saver.mix.is_empty(), "buffer dropped at the cap");
+        assert_eq!(saver.lost_samples, rate * 60);
+
+        std::fs::remove_dir(&blocker).unwrap();
+        saver.add_frame(seconds_frame(rate, 30)).unwrap();
+        assert_eq!(saver.lost_samples, 0);
+
+        let path = saver.finalize().await.unwrap();
+        let duration = duration_seconds(&path);
+        assert!((duration - 120.0).abs() < 0.5, "duration {duration}");
     }
 
     #[test]

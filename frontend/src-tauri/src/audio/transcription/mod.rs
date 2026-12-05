@@ -10,7 +10,7 @@ pub mod worker;
 
 // Re-export commonly used types
 pub use engine::{
-    ensure_transcription_model_available, get_or_init_batch_engine,
+    change_model_from_settings, ensure_transcription_model_available, get_or_init_batch_engine,
     get_or_init_transcription_engine, unload_configured_engine, ProviderId,
     TranscriptionEngine,
 };
