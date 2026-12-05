@@ -6,3 +6,4 @@
 # disagree. Keep the historical LF bytes: they are the bytes embedded in
 # migrations that have already been shipped and applied to user databases.
 crates/ru-meet-storage/migrations/*.sql text eol=lf
+frontend/src/bindings/*.ts text eol=lf
