@@ -1,0 +1,96 @@
+name: "CI"
+
+# Tests and type checks on every push and pull request. The repository is
+# public, so GitHub-hosted runners cost nothing; this only runs checks, it
+# builds no bundle.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast: the crates without Tauri or native audio, and the frontend types.
+  checks:
+    name: Storage, audio DSP, TypeScript
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same pinned toolchain as build.yml.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.0"
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          prefix-key: ci-checks-v1
+
+      - name: Test ru-meet-storage and ru-meet-audio
+        run: cargo test --locked -p ru-meet-storage -p ru-meet-audio
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9.15.9
+          run_install: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check frontend
+        working-directory: frontend
+        run: pnpm exec tsc --noEmit
+
+  # The whole workspace on the main platform: the app tests include the
+  # frozen storage formats, committed bindings and the command contract.
+  windows:
+    name: Workspace tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.0"
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          prefix-key: ci-windows-v1
+
+      - name: Cache FFmpeg binary
+        uses: actions/cache@v6
+        with:
+          path: frontend/src-tauri/binaries/ffmpeg-*
+          key: ${{ runner.os }}-ffmpeg-${{ hashFiles('frontend/src-tauri/build.rs', 'frontend/src-tauri/build/ffmpeg.rs') }}
+
+      - name: Cache Windows ONNX Runtime
+        uses: actions/cache@v6
+        with:
+          path: frontend/src-tauri/binaries/onnxruntime
+          key: ${{ runner.os }}-onnxruntime-x86_64-pc-windows-msvc-${{ hashFiles('frontend/src-tauri/build/onnxruntime.rs') }}
+
+      # Tests never start the llama-helper sidecar, but tauri-build requires
+      # every externalBin to exist; the frontend bundle is not built either.
+      - name: Placeholders for the sidecar and frontend bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force frontend/out | Out-Null
+          $sidecar = "frontend/src-tauri/binaries/llama-helper-x86_64-pc-windows-msvc.exe"
+          if (-not (Test-Path $sidecar)) { New-Item -ItemType File $sidecar | Out-Null }
+
+      - name: Test workspace
+        run: cargo test --locked --workspace

@@ -182,6 +182,18 @@ This document provides a quick overview of all available CI/CD workflows in this
 
 ---
 
+### 9. **ci.yml** - Tests on every push
+**Purpose:** Run the tests and type checks; builds no bundle
+
+**Key Features:**
+- Ubuntu: `ru-meet-storage` and `ru-meet-audio` tests, `tsc --noEmit`
+- Windows: `cargo test --workspace` (frozen storage formats, committed bindings, command contract)
+
+**Triggers:**
+- Push to `main`, pull requests, manual dispatch
+
+---
+
 ## How to Run Workflows
 
 1. **Go to Actions tab** in GitHub repository
