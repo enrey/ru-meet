@@ -3,7 +3,7 @@
     "productName": "ru_meet",
     "mainBinaryName": "ru_meet",
     "version": "0.10.1",
-    "identifier": "com.meetily.ai",
+    "identifier": "io.github.enrey.rumeet",
     "build": {
         "frontendDist": "../out",
         "devUrl": "http://localhost:3118",
@@ -83,6 +83,7 @@
     },
     "bundle": {
         "active": true,
+        "publisher": "meetily",
         "targets": [
             "deb",
             "appimage",

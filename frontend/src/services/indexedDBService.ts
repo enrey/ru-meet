@@ -31,9 +31,47 @@ export interface StoredTranscript {
   [key: string]: any;
 }
 
+const LEGACY_DB_NAME = 'MeetilyRecoveryDB';
+const STORES = ['meetings', 'transcripts'] as const;
+
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/**
+ * Drafts written under the Meetily name move into the current database once
+ * and the old database is deleted (ADR 0026).
+ */
+async function adoptLegacyDrafts(db: IDBDatabase): Promise<void> {
+  const known = (await indexedDB.databases?.()) ?? [];
+  if (!known.some((entry) => entry.name === LEGACY_DB_NAME)) return;
+
+  const legacy = await requestResult(indexedDB.open(LEGACY_DB_NAME));
+  try {
+    const present = STORES.filter((name) => legacy.objectStoreNames.contains(name));
+    if (present.length > 0) {
+      const read = legacy.transaction(present, 'readonly');
+      const rows = await Promise.all(present.map((name) => requestResult(read.objectStore(name).getAll())));
+      const write = db.transaction(present, 'readwrite');
+      present.forEach((name, index) => rows[index].forEach((row) => write.objectStore(name).put(row)));
+      await new Promise<void>((resolve, reject) => {
+        write.oncomplete = () => resolve();
+        write.onerror = () => reject(write.error);
+        write.onabort = () => reject(write.error ?? new Error('Legacy draft transfer aborted'));
+      });
+    }
+  } finally {
+    legacy.close();
+  }
+  await requestResult(indexedDB.deleteDatabase(LEGACY_DB_NAME));
+}
+
 class IndexedDBService {
   private db: IDBDatabase | null = null;
-  private readonly DB_NAME = 'MeetilyRecoveryDB';
+  private readonly DB_NAME = 'RuMeetRecoveryDB';
   private readonly DB_VERSION = 1;
   private initPromise: Promise<void> | null = null;
 
@@ -60,7 +98,9 @@ class IndexedDBService {
 
         request.onsuccess = () => {
           this.db = request.result;
-          resolve();
+          adoptLegacyDrafts(request.result)
+            .catch((error) => console.warn('Failed to move drafts from the Meetily database:', error))
+            .finally(resolve);
         };
 
         request.onupgradeneeded = (event) => {

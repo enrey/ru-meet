@@ -9,7 +9,7 @@ rustflags = [
 ]
 
 # MSVC's link.exe is the dominant cost on the last few build units (the
-# meetily binary itself, which statically links whisper.cpp + onnxruntime +
+# ru_meet binary itself, which statically links whisper.cpp + onnxruntime +
 # tauri) because it serializes and writes a full PDB. rust-lld ships with
 # every rustup toolchain and is a drop-in replacement that links this binary
 # several times faster with no loss of debug info.

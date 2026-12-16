@@ -1052,7 +1052,7 @@ mod tests {
 
     /// Similarity report on real meetings, to tune the thresholds:
     /// `VOICEPRINT_DB=<copy of meeting_minutes.sqlite> VOICEPRINT_MODELS=<models/diarization>
-    /// VOICEPRINT_MEETINGS=<id>,<id> cargo test -p meetily --lib voiceprint_report -- --ignored --nocapture`.
+    /// VOICEPRINT_MEETINGS=<id>,<id> cargo test -p ru-meet --lib voiceprint_report -- --ignored --nocapture`.
     /// Each meeting's speakers become profiles; every other meeting is
     /// matched against them.
     #[tokio::test]

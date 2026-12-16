@@ -1478,7 +1478,7 @@ mod collapse_tests {
 }
 
 /// Timing of speakrs on a real recording, to compare execution providers:
-/// `SPEAKRS_BENCH_AUDIO=<file> SPEAKRS_BENCH_MINUTES=5 cargo test -p meetily
+/// `SPEAKRS_BENCH_AUDIO=<file> SPEAKRS_BENCH_MINUTES=5 cargo test -p ru-meet
 /// --lib speakrs_benchmark -- --ignored --nocapture`. Uses the speakrs models
 /// already downloaded by the app.
 #[cfg(all(test, target_os = "windows"))]

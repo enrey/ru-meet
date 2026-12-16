@@ -60,7 +60,7 @@ graph LR
 | Единица | Что это | Доказательство |
 |---|---|---|
 | `frontend/` | Next.js (статический экспорт `output: 'export'`), React, BlockNote, Radix/shadcn. Dev-сервер на порту 3118. | `frontend/next.config.js`, `frontend/package.json` |
-| `frontend/src-tauri` (крейт `meetily`, lib `app_lib`) | Rust-ядро Tauri 2: захват звука, STT, VAD, диаризация, БД, саммари, TTS, автоматизация. | `frontend/src-tauri/Cargo.toml` |
+| `frontend/src-tauri` (крейт `ru-meet`, lib `app_lib`) | Rust-ядро Tauri 2: захват звука, STT, VAD, диаризация, БД, саммари, TTS, автоматизация. | `frontend/src-tauri/Cargo.toml` |
 | `llama-helper` | Отдельный бинарник на `llama-cpp-2` для встроенной LLM; поставляется как `externalBin`. | `llama-helper/Cargo.toml`, `tauri.conf.json` → `bundle.externalBin` |
 | `crates/ndarray-linalg-nalgebra` | Pure-Rust замена `ndarray-linalg` для `speakrs` через `[patch.crates-io]`. | корневой `Cargo.toml` |
 | ffmpeg | Sidecar-бинарник для кодирования и ремукса записи. | `bundle.externalBin`, `audio/ffmpeg.rs` |
@@ -107,7 +107,7 @@ graph TB
 | Компонент | Ответственность | Ключевые места |
 |---|---|---|
 | Композиция приложения | Плагины Tauri, managed state, `setup`, регистрация команд, закрытие окна в трей, очистка БД при выходе. | `lib.rs` `run()` (с `:366`) |
-| Хранилище путей | Каталог данных (Tauri `app_data_dir`, в dev можно переопределить `MEETILY_DEV_DATA_DIR`), store-файлы, legacy-папки `Meetily`/`meetily-recordings`. | `paths.rs` |
+| Хранилище путей | Каталог данных (Tauri `app_data_dir` под идентификатором `io.github.enrey.rumeet`, перенос из `com.meetily.ai` в `identifier_migration.rs` (ADR 0026), в dev можно переопределить `RU_MEET_DEV_DATA_DIR`), store-файлы, legacy-папки `Meetily`/`meetily-recordings`. | `paths.rs` |
 | Сессия записи | Единственный владелец жизненного цикла записи: фазы `Idle/Starting/Recording/Paused/Stopping`, поколения, финализация. | `audio/recording_session.rs` (ADR 0001) |
 | Захват и конвейер | Устройства, микрофон/системный звук (WASAPI, Core Audio), микширование, путь записи и VAD-путь транскрипции. | `audio/capture/`, `audio/pipeline.rs`, `audio/recording_manager.rs` |
 | Сохранение записи | Чекпоинты, склейка ffmpeg, трёхпоточный `audio.mp4` (mix, microphone, system). | `audio/incremental_saver.rs`, `audio/recording_saver.rs`, `audio/encode.rs` (ADR 0005) |
@@ -143,7 +143,7 @@ graph TB
 |---|---|---|
 | `<app data>/meeting_minutes.sqlite` (WAL) | Встречи, транскрипты, чанки, саммари, заметки, `diarization_turns`, профили спикеров, библиотека голосов, настройки. | `database/manager.rs` |
 | `crates/ru-meet-storage/migrations/` | 21 миграция, неизменяемые; последняя `20261202000000_add_recap_voiceovers.sql`. | `sqlx::migrate!` |
-| Папка записей (по умолчанию `Music/ru-meet-recordings` на Windows, `<data root>/recordings` при `MEETILY_DEV_DATA_DIR`) | Папка на встречу: `audio.mp4` с тремя потоками AAC; кэш озвучки саммари. | `audio/recording_preferences.rs:63`, ADR 0005 |
+| Папка записей (по умолчанию `Music/ru-meet-recordings` на Windows, `<data root>/recordings` при `RU_MEET_DEV_DATA_DIR`) | Папка на встречу: `audio.mp4` с тремя потоками AAC; кэш озвучки саммари. | `audio/recording_preferences.rs:63`, ADR 0005 |
 | `<app data>/models/...` | Модели STT, диаризации (`speakrs`, `sortformer-v2`, ...), TTS (`tts/qwen/<variant>`), встроенной LLM. | `paths.rs`, движки |
 | Store-файлы Tauri | `automation.json`, `tts-settings`, настройки диаризации, записи и т.д. через `paths::store_path`. | `tauri-plugin-store` |
 | `<app data>/failed-tasks.json` | Сохранённые ошибки заданий для отложенного повтора. | `tasks/recovery.rs:210` |
@@ -256,7 +256,6 @@ graph LR
 5. В `src` лежат файлы, не входящие в дерево модулей: `lib_old_complex.rs`, `audio/core-old.rs`, `audio/recording_saver_old.rs`, `audio/recording_commands.rs.backup`, каталог `audio_v2/`. Они не компилируются.
 6. `bundle.targets` включает `deb`/`appimage`, а `agents.md` и матрица `release.yml` нацелены только на Windows и macOS.
 7. Нумерация ADR пропускает 0007.
-8. `Cargo.toml` крейта `meetily` указывает `repository` и `authors` апстрима Meetily.
 
 ## 11. Что может устареть
 

@@ -6,7 +6,7 @@ use super::call_apps::{AudioClient, Identifier};
 use cidre::core_audio as ca;
 
 /// Tauri `identifier`; matches Ru-Meet when a helper of ours is not our pid.
-const OWN_BUNDLE_ID: &str = "com.meetily.ai";
+const OWN_BUNDLE_ID: &str = "io.github.enrey.rumeet";
 
 /// Processes other than Ru-Meet capturing from any input device. An error
 /// (older macOS, Core Audio refusing) means meeting detection is unavailable.

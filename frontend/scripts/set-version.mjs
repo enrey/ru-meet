@@ -13,8 +13,8 @@ const frontend = join(dirname(fileURLToPath(import.meta.url)), '..');
 const files = [
   [join(frontend, 'package.json'), /^(  "version": ")[^"]+(",)$/m],
   [join(frontend, 'src-tauri', 'tauri.conf.json'), /^(    "version": ")[^"]+(",)$/m],
-  [join(frontend, 'src-tauri', 'Cargo.toml'), /^(\[package\]\r?\nname = "meetily"\r?\nversion = ")[^"]+(")/m],
-  [join(frontend, '..', 'Cargo.lock'), /^(name = "meetily"\r?\nversion = ")[^"]+(")/m],
+  [join(frontend, 'src-tauri', 'Cargo.toml'), /^(\[package\]\r?\nname = "ru-meet"\r?\nversion = ")[^"]+(")/m],
+  [join(frontend, '..', 'Cargo.lock'), /^(name = "ru-meet"\r?\nversion = ")[^"]+(")/m],
 ];
 
 for (const [path, pattern] of files) {

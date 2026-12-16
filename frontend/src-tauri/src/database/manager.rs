@@ -20,6 +20,12 @@ fn data_dir(app_handle: &tauri::AppHandle) -> Result<PathBuf> {
 }
 
 pub async fn open(app_handle: &tauri::AppHandle) -> Result<Storage> {
+    let storage = open_storage(app_handle).await?;
+    crate::identifier_migration::finish_database(&data_dir(app_handle)?, storage.pool()).await;
+    Ok(storage)
+}
+
+async fn open_storage(app_handle: &tauri::AppHandle) -> Result<Storage> {
     let app_data_dir = data_dir(app_handle)?;
 
     let tauri_db_path = app_data_dir.join(DATABASE_FILE);

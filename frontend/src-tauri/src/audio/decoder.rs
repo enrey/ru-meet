@@ -157,7 +157,7 @@ fn convert_to_wav_with_ffmpeg(
 
     let parent_dir = input_path.parent().unwrap_or_else(|| Path::new("."));
     let temp_file = tempfile::Builder::new()
-        .prefix(".meetily_decode_")
+        .prefix(".ru_meet_decode_")
         .suffix(".wav")
         .tempfile_in(parent_dir)
         .map_err(|e| anyhow!("Failed to create temporary WAV file: {}", e))?;

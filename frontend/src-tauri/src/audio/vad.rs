@@ -119,13 +119,13 @@ impl FrameClassifier for SileroVad {
 }
 
 fn ensure_silero_model() -> Result<PathBuf> {
-    if let Ok(path) = std::env::var("MEETILY_SILERO_VAD_MODEL") {
+    if let Ok(path) = std::env::var("RU_MEET_SILERO_VAD_MODEL") {
         let path = PathBuf::from(path);
         if path.is_file() {
             return Ok(path);
         }
         return Err(anyhow!(
-            "MEETILY_SILERO_VAD_MODEL does not point to a file: {}",
+            "RU_MEET_SILERO_VAD_MODEL does not point to a file: {}",
             path.display()
         ));
     }
@@ -447,7 +447,7 @@ mod tests {
     /// failing on anything this module is responsible for.
     ///
     /// Run them from a shell that can supply the runtime:
-    /// `cargo test -p meetily audio::vad -- --ignored`.
+    /// `cargo test -p ru-meet audio::vad -- --ignored`.
     const _REQUIRES_ONNX_RUNTIME: () = ();
 
     /// Generate synthetic speech-like audio with alternating speech/silence

@@ -2,7 +2,7 @@
 //!
 //! `llama-tts` loads both GGUF models and encodes the reference voice on every
 //! run: about 5.6 s per sentence on an RTX 5060 Ti, against ~9 s of actual
-//! synthesis for a 7 s sentence. This process (`meetily --tts-server`) loads
+//! synthesis for a 7 s sentence. This process (`ru_meet --tts-server`) loads
 //! the llama.cpp libraries of the installed runtime once and repeats
 //! `llama-tts`'s pipeline for every request: same backend, sampler chain and
 //! model-metadata sampling parameters, fresh KV cache and sampler state.

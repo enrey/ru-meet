@@ -13,7 +13,7 @@ const child = spawn(
   ['run', 'tauri:dev:cpu'],
   {
     cwd: frontendDir,
-    env: { ...process.env, MEETILY_DEV_DATA_DIR: dataDir },
+    env: { ...process.env, RU_MEET_DEV_DATA_DIR: dataDir },
     stdio: 'inherit',
     shell: process.platform === 'win32',
   },

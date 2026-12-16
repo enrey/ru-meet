@@ -31,9 +31,9 @@
 //! # Custom Templates
 //!
 //! Users can add custom templates to:
-//! - macOS: `~/Library/Application Support/Meetily/templates/`
-//! - Windows: `%APPDATA%\Meetily\templates\`
-//! - Linux: `~/.config/Meetily/templates/`
+//! - macOS: `~/Library/Application Support/Ru-Meet/templates/`
+//! - Windows: `%APPDATA%\Ru-Meet\templates\`
+//! - Linux: `~/.config/Ru-Meet/templates/`
 //!
 //! Custom templates must follow the JSON schema defined in `types::Template`.
 

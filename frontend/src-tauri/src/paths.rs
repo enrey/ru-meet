@@ -2,14 +2,15 @@
 
 use once_cell::sync::Lazy;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use tauri::{AppHandle, Manager, Runtime};
 
-/// A separate data root for development profiles, set by `MEETILY_DEV_DATA_DIR`.
+/// A separate data root for development profiles, set by `RU_MEET_DEV_DATA_DIR`.
 static DATA_DIR: Lazy<Option<PathBuf>> = Lazy::new(|| {
     #[cfg(debug_assertions)]
-    if let Some(path) = std::env::var_os("MEETILY_DEV_DATA_DIR") {
+    if let Some(path) = std::env::var_os("RU_MEET_DEV_DATA_DIR") {
         let path = PathBuf::from(path);
-        assert!(path.is_absolute(), "MEETILY_DEV_DATA_DIR must be absolute");
+        assert!(path.is_absolute(), "RU_MEET_DEV_DATA_DIR must be absolute");
         std::fs::create_dir_all(&path)
             .unwrap_or_else(|error| panic!("Cannot create {}: {error}", path.display()));
         return Some(path);
@@ -45,8 +46,16 @@ fn prefer_existing(base: PathBuf, legacy: &str, current: &str) -> PathBuf {
     }
 }
 
+/// The data folder of the old identifier, used for a run whose move to the
+/// new one failed (ADR 0026).
+static LEGACY_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn use_legacy_root(path: PathBuf) {
+    let _ = LEGACY_ROOT.set(path);
+}
+
 pub fn data_root() -> Option<&'static PathBuf> {
-    DATA_DIR.as_ref()
+    DATA_DIR.as_ref().or_else(|| LEGACY_ROOT.get())
 }
 
 pub fn app_data_dir<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<PathBuf> {

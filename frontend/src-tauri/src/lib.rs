@@ -42,6 +42,7 @@ pub mod gigaam_engine;
 pub mod gigaam_onnx;
 pub mod groq;
 pub mod i18n;
+mod identifier_migration;
 pub mod logging;
 pub mod notifications;
 pub mod ollama;
@@ -326,6 +327,7 @@ pub fn run() {
     log::set_max_level(log::LevelFilter::Info);
 
     let context = tauri::generate_context!();
+    let migration = identifier_migration::run(&context.config().identifier);
 
     let mut builder = tauri::Builder::default();
 
@@ -358,6 +360,18 @@ pub fn run() {
         .manage(state::DatabaseStartupStatus::default())
         .setup(move |_app| {
             logging::attach(_app.handle());
+            for note in &migration.notes {
+                log::info!("Identifier migration: {note}");
+            }
+            if let Some(failure) = &migration.failure {
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                log::error!("Identifier migration: {failure}");
+                _app.dialog()
+                    .message(failure.clone())
+                    .title("Ru-Meet")
+                    .kind(MessageDialogKind::Error)
+                    .show(|_| {});
+            }
             #[cfg(debug_assertions)]
             match bindings::write_changed() {
                 Ok(changed) if !changed.is_empty() => {

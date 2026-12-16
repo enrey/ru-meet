@@ -45,7 +45,7 @@ pub fn show_console() -> Result<String, String> {
                 r#"
                 tell application "Terminal"
                     activate
-                    do script "log stream --process meetily --level info --style compact"
+                    do script "log stream --process ru_meet --level info --style compact"
                 end tell
             "#,
             )
@@ -83,7 +83,7 @@ pub fn hide_console() -> Result<String, String> {
                 tell application "Terminal"
                     set windowList to windows
                     repeat with aWindow in windowList
-                        if contents of selected tab of aWindow contains "log stream --process meetily" then
+                        if contents of selected tab of aWindow contains "log stream --process ru_meet" then
                             close aWindow
                         end if
                     end repeat
@@ -122,7 +122,7 @@ pub fn toggle_console() -> Result<String, String> {
                 tell application "Terminal"
                     set windowList to windows
                     repeat with aWindow in windowList
-                        if contents of selected tab of aWindow contains "log stream --process meetily" then
+                        if contents of selected tab of aWindow contains "log stream --process ru_meet" then
                             return "found"
                         end if
                     end repeat

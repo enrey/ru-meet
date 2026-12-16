@@ -83,5 +83,5 @@ opt-level = 3
 # orchestration. At opt-level 1 LLVM spent ~120s of a 150s rebuild
 # optimizing it on every edit (cargo --timings, 2026-11-28). Keep it
 # unoptimized; move new hot loops into `ru-meet-audio` instead of raising this.
-[profile.dev.package.meetily]
+[profile.dev.package.ru-meet]
 opt-level = 0

@@ -1,5 +1,5 @@
 {
-  "name": "meetily",
+  "name": "ru-meet",
   "version": "0.10.1",
   "private": true,
   "main": "electron/main.js",
