@@ -1,4 +1,3 @@
-// macOS audio permissions handling
 use anyhow::Result;
 use log::{error, info, warn};
 
@@ -20,13 +19,12 @@ pub fn check_screen_recording_permission() -> bool {
     info!("📍 Permission dialog will appear automatically when recording starts");
     info!("   If already granted: System Settings → Privacy & Security → Audio Capture");
 
-    // Always return true - the actual permission dialog is triggered by Core Audio API
     true
 }
 
 #[cfg(not(target_os = "macos"))]
 pub fn check_screen_recording_permission() -> bool {
-    true // Not required on other platforms
+    true
 }
 
 /// Request Audio Capture permission from the user
@@ -35,8 +33,6 @@ pub fn check_screen_recording_permission() -> bool {
 pub fn request_screen_recording_permission() -> Result<()> {
     info!("🔐 Opening System Settings for Audio Capture permission...");
 
-    // Open System Settings to Privacy & Security page
-    // Note: There's no direct URL for Audio Capture, so we open the main Privacy page
     let result = Command::new("open")
         .arg("x-apple.systempreferences:com.apple.preference.security")
         .spawn();
@@ -56,7 +52,7 @@ pub fn request_screen_recording_permission() -> Result<()> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn request_screen_recording_permission() -> Result<()> {
-    Ok(()) // Not required on other platforms
+    Ok(())
 }
 
 /// Check and request Audio Capture permission if not granted
@@ -73,7 +69,7 @@ pub fn ensure_screen_recording_permission() -> bool {
         return false;
     }
 
-    false // Permission will be granted after restart
+    false
 }
 
 /// Trigger system audio permission request and verify it was granted
@@ -82,18 +78,11 @@ pub fn ensure_screen_recording_permission() -> bool {
 pub fn trigger_system_audio_permission() -> Result<bool> {
     info!("🔐 Triggering Audio Capture permission request...");
 
-    // Try to create a Core Audio capture - this triggers the permission dialog
-    // if NSAudioCaptureUsageDescription is present in Info.plist
-    // NOTE: We only create the tap, don't start streaming - similar to mic permission approach
     match crate::audio::capture::CoreAudioCapture::new() {
         Ok(_capture) => {
             info!("✅ Core Audio tap created successfully");
-            // Sleep briefly to allow permission dialog to appear (if shown)
-            // Similar to microphone permission handling in discovery.rs
             std::thread::sleep(std::time::Duration::from_millis(500));
             info!("✅ Audio Capture permission appears to be granted");
-            // Note: On macOS, even with permission denied, tap creation may succeed
-            // but audio will be silence. For onboarding, we just check tap creation.
             Ok(true)
         }
         Err(e) => {
@@ -104,8 +93,6 @@ pub fn trigger_system_audio_permission() -> Result<bool> {
                 return Ok(false);
             }
             warn!("⚠️ Failed to create Core Audio tap: {}", e);
-            // If tap creation fails for other reasons, still return false
-            // as we can't verify permission status
             Ok(false)
         }
     }
@@ -113,7 +100,6 @@ pub fn trigger_system_audio_permission() -> Result<bool> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn trigger_system_audio_permission() -> Result<bool> {
-    // System audio permissions not required on other platforms
     info!("System audio permissions not required on this platform");
     Ok(true)
 }
@@ -122,7 +108,6 @@ pub fn trigger_system_audio_permission() -> Result<bool> {
 /// Returns true if permission was granted (stream created), false if denied
 #[tauri::command]
 pub async fn trigger_system_audio_permission_command() -> Result<bool, String> {
-    // Run in blocking task to avoid blocking the async runtime
     tokio::task::spawn_blocking(|| trigger_system_audio_permission())
         .await
         .map_err(|e| format!("Task join error: {}", e))?

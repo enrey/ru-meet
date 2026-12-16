@@ -269,13 +269,10 @@ pub fn chunk_text(text: &str, chunk_size_tokens: usize, overlap_tokens: usize) -
         return vec![];
     }
 
-    // Convert token-based sizes to character-based sizes
-    // Using ~2.85 chars per token (inverse of 0.35 tokens per char from rough_token_count)
     let chars_per_token = 1.0 / 0.35;
     let chunk_size_chars = (chunk_size_tokens as f64 * chars_per_token).ceil() as usize;
     let overlap_chars = (overlap_tokens as f64 * chars_per_token).ceil() as usize;
 
-    // Collect characters for indexing (needed for proper Unicode support)
     let chars: Vec<char> = text.chars().collect();
     let total_chars = chars.len();
 
@@ -291,11 +288,9 @@ pub fn chunk_text(text: &str, chunk_size_tokens: usize, overlap_tokens: usize) -
         let end_char = (start_char + chunk_size_chars).min(total_chars);
         let mut emitted_end_char = end_char;
 
-        // Convert character indices to byte indices for string slicing
         let start_byte: usize = chars[..start_char].iter().map(|c| c.len_utf8()).sum();
         let mut end_byte: usize = chars[..end_char].iter().map(|c| c.len_utf8()).sum();
 
-        // Try to break at sentence or word boundary for cleaner chunks
         if end_char < total_chars {
             let slice = &text[start_byte..end_byte];
             let sentence_boundary = slice.rfind(". ").map(|index| index + 2);
@@ -312,7 +307,6 @@ pub fn chunk_text(text: &str, chunk_size_tokens: usize, overlap_tokens: usize) -
             }
         }
 
-        // Extract chunk
         chunks.push(text[start_byte..end_byte].to_string());
 
         if emitted_end_char >= total_chars {
@@ -388,8 +382,6 @@ pub(crate) async fn generate_meeting_summary(
     info!("📝 Generating summary directly in {}", generation_language);
 
     let total_tokens = rough_token_count(text);
-    // `None` once pass 1 is skipped: the cached markdown is in some earlier
-    // run's language, which this layer cannot know.
     let mut base_markdown_language = Some(generation_language);
     let (base_markdown, successful_chunk_count, mut reasoning_stripped) = if let Some(cached) =
         resolve_cached_english(cached_english, summary_language)
@@ -771,15 +763,12 @@ mod tests {
         assert_eq!(resolve_generation_language(Some("fr"), Some("ru")), "French");
         assert_eq!(resolve_generation_language(None, Some("ru")), "Russian");
         assert_eq!(resolve_generation_language(None, None), "English");
-        // Unknown codes fall through instead of leaking an ISO tag into the prompt.
         assert_eq!(resolve_generation_language(Some("zz"), Some("ru")), "Russian");
         assert_eq!(resolve_generation_language(Some("zz"), Some("zz")), "English");
     }
 
     #[test]
     fn freshly_generated_target_language_needs_no_second_pass() {
-        // The regression this guards: summaries used to be written in English
-        // and then translated, costing a whole extra generation pass.
         assert_eq!(
             resolve_final_language_action(Some("Russian"), Some("ru")),
             FinalLanguageAction::ReturnAsIs
@@ -804,7 +793,6 @@ mod tests {
             resolve_final_language_action(None, Some("fr")),
             FinalLanguageAction::Translate("French")
         );
-        // Mismatch between what we hold and what was asked for also translates.
         assert_eq!(
             resolve_final_language_action(Some("English"), Some("fr")),
             FinalLanguageAction::Translate("French")
@@ -819,8 +807,6 @@ mod tests {
         cancellation_token.cancel();
         assert!(!should_retry_chunk_failure(1, Some(&cancellation_token)));
     }
-
-    // resolve_cached_english matrix -------------------------------------------
 
     #[test]
     fn no_cache_no_language_returns_none() {
@@ -849,7 +835,6 @@ mod tests {
 
     #[test]
     fn valid_cache_english_variant_returns_none() {
-        // "en-GB" normalises to English — cache should not be used (re-run pass 1)
         assert_eq!(resolve_cached_english(Some("body"), Some("en-GB")), None);
     }
 
@@ -863,7 +848,6 @@ mod tests {
 
     #[test]
     fn valid_cache_unknown_language_returns_none() {
-        // Unknown code -> language_name_from_code returns None -> not a translation
         assert_eq!(
             resolve_cached_english(Some("body"), Some("zz-unknown")),
             None
@@ -885,7 +869,6 @@ mod tests {
 
     #[test]
     fn underscore_locale_variant_returns_none() {
-        // OS locale APIs (notably macOS) may emit "en_GB" with underscore.
         assert_eq!(resolve_cached_english(Some("body"), Some("en_GB")), None);
     }
 

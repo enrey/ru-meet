@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 /// Registered commands that the frontend does not name on purpose.
 const NOT_CALLED_BY_THE_FRONTEND: &[&str] = &[
-    // Stress marks for TTS text, kept for the speech settings work.
     "tts_stress_texts",
 ];
 
@@ -65,8 +64,6 @@ fn frontend_commands_match_the_registered_handlers() {
         for capture in invoke.captures_iter(&text) {
             invoked.insert(capture[1].to_string());
         }
-        // Commands chosen at run time (`invoke(command)`) are still named
-        // somewhere as a string.
         for capture in literal.captures_iter(&text) {
             named.insert(capture[1].to_string());
         }

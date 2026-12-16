@@ -14,13 +14,13 @@ use tokio_util::sync::CancellationToken;
 /// Quantization type for Parakeet models
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum QuantizationType {
-    FP32, // Full precision
-    Int8, // 8-bit integer quantization (faster)
+    FP32,
+    Int8,
 }
 
 impl Default for QuantizationType {
     fn default() -> Self {
-        QuantizationType::Int8 // Default to int8 for best performance
+        QuantizationType::Int8
     }
 }
 
@@ -81,7 +81,7 @@ pub struct ModelInfo {
     pub path: PathBuf,
     pub size_mb: u32,
     pub quantization: QuantizationType,
-    pub speed: String, // Performance description
+    pub speed: String,
     pub status: ModelStatus,
     pub description: String,
 }
@@ -311,27 +311,24 @@ impl ParakeetEngine {
     /// Create a new Parakeet engine with optional custom models directory
     pub fn new_with_models_dir(models_dir: Option<PathBuf>) -> Result<Self> {
         let models_dir = if let Some(dir) = models_dir {
-            dir.join("parakeet") // Parakeet models in subdirectory
+            dir.join("parakeet")
         } else {
-            // Fallback to default location
             let current_dir = std::env::current_dir()
                 .map_err(|e| anyhow!("Failed to get current directory: {}", e))?;
 
             if cfg!(debug_assertions) {
-                // Development mode
                 current_dir.join("models").join("parakeet")
             } else {
-                // Production mode
                 ({
-                    let base = crate::portable::data_root()
+                    let base = crate::paths::data_root()
                         .cloned()
                         .or_else(dirs::data_dir)
                         .or_else(|| dirs::home_dir())
                         .ok_or_else(|| anyhow!("Could not find system data directory"))?;
-                    if crate::portable::data_root().is_some() {
+                    if crate::paths::data_root().is_some() {
                         base
                     } else {
-                        crate::portable::product_dir(base)
+                        crate::paths::product_dir(base)
                     }
                 })
                     .join("models")
@@ -344,7 +341,6 @@ impl ParakeetEngine {
             models_dir.display()
         );
 
-        // Create directory if it doesn't exist
         if !models_dir.exists() {
             std::fs::create_dir_all(&models_dir)?;
         }
@@ -597,14 +593,13 @@ impl ParakeetEngine {
             .as_mut()
             .ok_or_else(|| anyhow!("No Parakeet model loaded. Please load a model first."))?;
 
-        let duration_seconds = audio_data.len() as f64 / 16000.0; // Assuming 16kHz
+        let duration_seconds = audio_data.len() as f64 / 16000.0;
         log::debug!(
             "Parakeet transcribing {} samples ({:.1}s duration)",
             audio_data.len(),
             duration_seconds
         );
 
-        // Transcribe using Parakeet model
         let result = model
             .transcribe_samples(audio_data)
             .map_err(|e| anyhow!("Parakeet transcription failed: {}", e))?;
@@ -623,7 +618,6 @@ impl ParakeetEngine {
     pub async fn delete_model(&self, model_name: &str) -> Result<String> {
         log::info!("Attempting to delete Parakeet model: {}", model_name);
 
-        // Get model info to find the directory path
         let model_info = {
             let models = self.available_models.read().await;
             models.get(model_name).cloned()
@@ -638,10 +632,8 @@ impl ParakeetEngine {
             model_info.status
         );
 
-        // Allow deletion of corrupted or available models
         match &model_info.status {
             ModelStatus::Corrupted { .. } | ModelStatus::Available => {
-                // Delete the entire model directory
                 if model_info.path.exists() {
                     fs::remove_dir_all(&model_info.path).await
                         .map_err(|e| anyhow!("Failed to delete directory '{}': {}", model_info.path.display(), e))?;
@@ -650,7 +642,6 @@ impl ParakeetEngine {
                     log::warn!("Directory '{}' does not exist, nothing to delete", model_info.path.display());
                 }
 
-                // Update model status to Missing
                 {
                     let mut models = self.available_models.write().await;
                     if let Some(model) = models.get_mut(model_name) {
@@ -1525,13 +1516,6 @@ mod tests {
         );
     }
 
-    // The load this drives fails by design (empty model directory), but it
-    // still goes through ONNX Runtime to get there. On Windows `ort` is built
-    // with `load-dynamic`, and only the app's `setup()` calls
-    // `ort::init_from(...)` with the bundled `onnxruntime.dll`, so under a bare
-    // `cargo test` the runtime never initialises and the load blocks past this
-    // test's one-second timeouts instead of returning its expected error.
-    // Run with a runtime available: `cargo test -p meetily parakeet -- --ignored`.
     #[tokio::test]
     #[ignore = "needs a live ONNX Runtime initialised by the app's setup()"]
     async fn loading_releases_available_models_and_serializes_unload() {

@@ -61,18 +61,16 @@ fn default_post_recording_transcription() -> bool {
 
 /// Get the default recordings folder based on platform
 pub fn get_default_recordings_folder() -> PathBuf {
-    if let Some(root) = crate::portable::data_root() {
+    if let Some(root) = crate::paths::data_root() {
         return root.join("recordings");
     }
 
     #[cfg(target_os = "windows")]
     {
-        // Windows: %USERPROFILE%\Music\ru-meet-recordings (or the pre-rename meetily-recordings)
         if let Some(music_dir) = dirs::audio_dir() {
-            crate::portable::recordings_dir(music_dir)
+            crate::paths::recordings_dir(music_dir)
         } else {
-            // Fallback to Documents if Music folder is not available
-            crate::portable::recordings_dir(
+            crate::paths::recordings_dir(
                 dirs::document_dir().unwrap_or_else(|| PathBuf::from(".")),
             )
         }
@@ -80,12 +78,10 @@ pub fn get_default_recordings_folder() -> PathBuf {
 
     #[cfg(target_os = "macos")]
     {
-        // macOS: ~/Movies/ru-meet-recordings (or the pre-rename meetily-recordings)
         if let Some(movies_dir) = dirs::video_dir() {
-            crate::portable::recordings_dir(movies_dir)
+            crate::paths::recordings_dir(movies_dir)
         } else {
-            // Fallback to Documents if Movies folder is not available
-            crate::portable::recordings_dir(
+            crate::paths::recordings_dir(
                 dirs::document_dir().unwrap_or_else(|| PathBuf::from(".")),
             )
         }
@@ -93,8 +89,7 @@ pub fn get_default_recordings_folder() -> PathBuf {
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        // Linux/Others: ~/Documents/meetily-recordings
-        crate::portable::recordings_dir(dirs::document_dir().unwrap_or_else(|| PathBuf::from(".")))
+        crate::paths::recordings_dir(dirs::document_dir().unwrap_or_else(|| PathBuf::from(".")))
     }
 }
 
@@ -118,8 +113,7 @@ pub fn generate_recording_filename(format: &str) -> String {
 pub async fn load_recording_preferences<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<RecordingPreferences> {
-    // Try to load from Tauri store
-    let store = match app.store(crate::portable::store_path("recording_preferences.json")) {
+    let store = match app.store(crate::paths::store_path("recording_preferences.json")) {
         Ok(store) => store,
         Err(e) => {
             warn!("Failed to access store: {}, using defaults", e);
@@ -127,12 +121,10 @@ pub async fn load_recording_preferences<R: Runtime>(
         }
     };
 
-    // Try to get the preferences from store
     let prefs = if let Some(value) = store.get("preferences") {
         match serde_json::from_value::<RecordingPreferences>(value.clone()) {
             Ok(p) => {
                 info!("Loaded recording preferences from store");
-                // Update macOS backend to current value if needed
                 #[cfg(target_os = "macos")]
                 let p = {
                     let mut p = p;
@@ -185,26 +177,21 @@ pub async fn save_recording_preferences<R: Runtime>(
           preferences.save_folder, preferences.auto_save, preferences.file_format,
           preferences.preferred_mic_device, preferences.preferred_system_device);
 
-    // Get or create store
     let store = app
-        .store(crate::portable::store_path("recording_preferences.json"))
+        .store(crate::paths::store_path("recording_preferences.json"))
         .map_err(|e| anyhow::anyhow!("Failed to access store: {}", e))?;
 
-    // Serialize preferences to JSON value
     let prefs_value = serde_json::to_value(preferences)
         .map_err(|e| anyhow::anyhow!("Failed to serialize preferences: {}", e))?;
 
-    // Save to store
     store.set("preferences", prefs_value);
 
-    // Persist to disk
     store
         .save()
         .map_err(|e| anyhow::anyhow!("Failed to save store to disk: {}", e))?;
 
     info!("Successfully persisted recording preferences to disk");
 
-    // Save backend preference to global config
     #[cfg(target_os = "macos")]
     if let Some(backend_str) = &preferences.system_audio_backend {
         if let Some(backend) = AudioCaptureBackend::from_string(backend_str) {
@@ -213,10 +200,7 @@ pub async fn save_recording_preferences<R: Runtime>(
         }
     }
 
-    // Ensure the directory exists
     ensure_recordings_directory(&preferences.save_folder)?;
-    // The folder may have just moved; open the new one to the webview so
-    // playback keeps working without a restart.
     allow_recordings_folder(app, &preferences.save_folder);
 
     Ok(())
@@ -254,7 +238,6 @@ pub async fn open_recordings_folder<R: Runtime>(app: AppHandle<R>) -> Result<(),
         .await
         .map_err(|e| format!("Failed to load preferences: {}", e))?;
 
-    // Ensure directory exists before trying to open it
     ensure_recordings_directory(&preferences.save_folder)
         .map_err(|e| format!("Failed to create directory: {}", e))?;
 
@@ -288,8 +271,6 @@ pub async fn open_recordings_folder<R: Runtime>(app: AppHandle<R>) -> Result<(),
     Ok(())
 }
 
-// Backend selection commands
-
 /// Get current audio capture backend
 #[tauri::command]
 pub async fn get_current_audio_backend() -> Result<String, String> {
@@ -318,16 +299,13 @@ pub async fn set_audio_backend(backend: String) -> Result<(), String> {
         let backend_enum = AudioCaptureBackend::from_string(&backend)
             .ok_or_else(|| format!("Invalid backend: {}", backend))?;
 
-        // If switching to Core Audio, log information about Audio Capture permission
         if backend_enum == AudioCaptureBackend::CoreAudio {
             info!("🔐 Core Audio backend requires Audio Capture permission (macOS 14.4+)");
             info!("📍 Permission dialog will appear automatically when recording starts");
 
-            // Check if permission is already granted (this is informational only)
             if !check_screen_recording_permission() {
                 warn!("⚠️  Audio Capture permission may not be granted");
 
-                // Attempt to open System Settings (opens System Settings)
                 if let Err(e) = request_screen_recording_permission() {
                     error!("Failed to open System Settings: {}", e);
                 }

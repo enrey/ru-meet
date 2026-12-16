@@ -27,7 +27,6 @@ impl PreviewKeeper {
 
         if let Some((generation, _)) = &self.owned {
             if !level_monitor::is_current_generation(*generation) {
-                // The panel took over (or stopped) the preview; it is not ours anymore.
                 self.owned = None;
             }
         }
@@ -43,7 +42,6 @@ impl PreviewKeeper {
 
         let now = Instant::now();
         if level_monitor::is_monitoring() {
-            // Someone keeps the preview alive. Only our own one needs refreshing.
             let due = self
                 .checked_at
                 .map_or(true, |at| now.duration_since(at) >= DEVICE_RECHECK);
@@ -115,14 +113,11 @@ async fn preview_devices<R: Runtime>(app: &AppHandle<R>) -> Vec<String> {
     let system = preferred(|p| p.preferred_system_device.as_ref())
         .or_else(|| default_output_device().ok().map(|device| device.name));
 
-    // macOS captures system audio through a process tap, not through CPAL,
-    // so the in-person preview listens to the microphone only.
     #[cfg(target_os = "macos")]
     let system: Option<String> = {
         let _ = system;
         None
     };
-    // A source switched off in the capture panel is not opened at all.
     let mutes = crate::audio::recording_sources::current();
     microphone
         .filter(|_| !mutes.microphone)

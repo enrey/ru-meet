@@ -1,13 +1,6 @@
-// Model definitions and prompt templates for built-in AI summary generation
-// Designed for easy extension - just add new entries to get_available_models()
-
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-
-// ============================================================================
-// Model Definitions
-// ============================================================================
 
 /// Sampling parameters supported by the built-in AI -> llama-helper pipeline.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -184,7 +177,6 @@ impl ModelDef {
 /// Add new models here - the system will automatically detect and manage them
 pub fn get_available_models() -> Vec<ModelDef> {
     vec![
-        // Qwen 3.5 2B - Balanced tier
         ModelDef {
             name: "qwen3.5:2b".to_string(),
             display_name: "Qwen 3.5 2B (Balanced)".to_string(),
@@ -192,13 +184,11 @@ pub fn get_available_models() -> Vec<ModelDef> {
             template: "qwen3.5_nonthinking".to_string(),
             download_url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf".to_string(),
             size_mb: 1221,
-            // Qwen3.5-2B: 262144 native context (hybrid Gated DeltaNet + attention).
             max_context_size: 262_144,
             layer_count: 24,
             sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
             description: "Balanced Qwen 3.5 model for built-in summaries. Higher quality with modest local requirements.".to_string(),
         },
-        // Qwen 3.5 4B - High quality tier
         ModelDef {
             name: "qwen3.5:4b".to_string(),
             display_name: "Qwen 3.5 4B (High Quality)".to_string(),
@@ -206,14 +196,11 @@ pub fn get_available_models() -> Vec<ModelDef> {
             template: "qwen3.5_nonthinking".to_string(),
             download_url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf".to_string(),
             size_mb: 2614,
-            // Qwen3.5-4B: 262144, confirmed from the GGUF's own metadata
-            // (`qwen35.context_length = 262144` / `n_ctx_train`).
             max_context_size: 262_144,
             layer_count: 32,
             sampling: SamplingParams::qwen35_summary(vec!["<|im_end|>".to_string()]),
             description: "High-quality Qwen 3.5 model for built-in summaries. Best local Qwen option in the current lineup.".to_string(),
         },
-        // Gemma 3 4B - Legacy alternative retained for users who prefer Gemma output.
         ModelDef {
             name: "gemma3:4b".to_string(),
             display_name: "Gemma 3 4B (Balanced)".to_string(),
@@ -221,14 +208,11 @@ pub fn get_available_models() -> Vec<ModelDef> {
             template: "gemma3".to_string(),
             download_url: "https://huggingface.co/bartowski/google_gemma-3-4b-it-GGUF/resolve/main/google_gemma-3-4b-it-Q4_K_M.gguf".to_string(),
             size_mb: 2374,
-            // Gemma 3 4B: 128K per Google's model card (1B/270M are 32K,
-            // 4B/12B/27B were extended to 128K at the end of pre-training).
             max_context_size: 131_072,
             layer_count: 35,
             sampling: SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]),
             description: "Balanced model. Great quality/speed trade-off. Requires ~3.5GB RAM.".to_string(),
         },
-        // Gemma 3 1B - Visible legacy tier retained for already-shipped users.
         ModelDef {
             name: "gemma3:1b".to_string(),
             display_name: "Gemma 3 1B (Fast)".to_string(),
@@ -236,8 +220,6 @@ pub fn get_available_models() -> Vec<ModelDef> {
             template: "gemma3".to_string(),
             download_url: "https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q8_0.gguf".to_string(),
             size_mb: 1019,
-            // Gemma 3 1B: 32K per Google's model card - this tier really is
-            // 32768, unlike the others that were capped here by hand.
             max_context_size: 32_768,
             layer_count: 26,
             sampling: SamplingParams::gemma3_instruct(vec!["<end_of_turn>".to_string()]),
@@ -274,10 +256,6 @@ pub fn get_model_path(app_data_dir: &PathBuf, model_name: &str) -> Result<PathBu
 pub fn get_models_directory(app_data_dir: &PathBuf) -> PathBuf {
     app_data_dir.join("models").join("summary")
 }
-
-// ============================================================================
-// Prompt Templates (Model-Specific Formatting)
-// ============================================================================
 
 /// Gemma 3 chat template format
 pub const GEMMA3_TEMPLATE: &str = "\
@@ -341,10 +319,6 @@ pub fn format_prompt(
 
     Ok(formatted)
 }
-
-// ============================================================================
-// Configuration Constants
-// ============================================================================
 
 /// Default max tokens for generation (increased for better summary quality)
 pub const DEFAULT_MAX_TOKENS: i32 = 4096;
@@ -417,7 +391,6 @@ mod tests {
     fn download_readiness_requires_a_complete_file_and_never_installs_anything() {
         let directory = tempfile::tempdir().unwrap();
         let mut model = get_model_by_name("qwen3.5:4b").unwrap();
-        // Scale the fixture, preserving the same size validation as the model manager.
         model.size_mb = 10;
         assert!(!model.is_downloaded_in(directory.path()));
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
@@ -475,22 +448,15 @@ mod tests {
 
     #[test]
     fn plan_context_size_sizes_to_the_request_not_the_model_ceiling() {
-        // A short prompt must not reserve the model's full 262144-token cache.
         assert_eq!(plan_context_size(1_000, 4096, 262_144), MIN_CONTEXT_SIZE);
 
-        // A ~20k-token transcript: padded to 23k, plus output and headroom,
-        // fits the 32k bucket. Staying in the smallest bucket that fits is
-        // what keeps the weights and KV cache on the GPU.
         assert_eq!(plan_context_size(20_000, 4096, 262_144), 32_768);
 
-        // Buckets are powers of two so repeated similar runs reuse the same
-        // loaded context instead of forcing a model reload each time.
         assert_eq!(
             plan_context_size(20_000, 4096, 262_144),
             plan_context_size(21_000, 4096, 262_144)
         );
 
-        // Never exceeds what the model actually supports.
         assert_eq!(plan_context_size(500_000, 4096, 32_768), 32_768);
         assert_eq!(plan_context_size(500_000, 4096, 262_144), 262_144);
     }

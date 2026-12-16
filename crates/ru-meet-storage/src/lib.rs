@@ -1,7 +1,7 @@
 //! SQLite storage of Ru-Meet: the migrations, table rows and repositories.
 //!
 //! The crate knows nothing of Tauri, OS paths, recordings or the network: the
-//! app resolves the database path (`portable.rs`) and passes it in, and it
+//! app resolves the database path (`paths.rs`) and passes it in, and it
 //! performs the side effects of a write itself (ADR 0011).
 
 mod migrate;
@@ -19,6 +19,7 @@ use std::path::Path;
 use std::time::Duration;
 
 pub use migrate::MIGRATOR;
+pub use sqlx::migrate::MigrateError;
 /// The pool the app passes to repositories. The app has no `sqlx` of its own,
 /// so it cannot run a query except through a repository method (ADR 0011).
 pub use sqlx::{Error, SqlitePool};
@@ -56,7 +57,9 @@ impl Storage {
         }
 
         let url = db_path.to_string_lossy();
-        if !db_path.exists() {
+        if db_path.try_exists()? {
+            migrate::check_compatibility(db_path).await?;
+        } else {
             match legacy.filter(|legacy| legacy.exists()) {
                 Some(legacy) => {
                     log::info!(
@@ -127,8 +130,6 @@ impl Storage {
     pub async fn cleanup(&self) -> Result<()> {
         log::info!("Starting database cleanup...");
 
-        // Force checkpoint of WAL to main database file and remove WAL file
-        // TRUNCATE mode: checkpoints all pages AND deletes the WAL file
         match sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .execute(&self.pool)
             .await
@@ -137,7 +138,6 @@ impl Storage {
             Err(e) => log::warn!("WAL checkpoint failed (non-fatal): {}", e),
         }
 
-        // Close the connection pool gracefully
         self.pool.close().await;
         log::info!("Database connection pool closed");
 
@@ -147,7 +147,35 @@ impl Storage {
 
 #[cfg(test)]
 mod connection_tests {
-    use super::{Storage, WRITE_TRANSACTION};
+    use super::{Error, MigrateError, Storage, MIGRATOR, WRITE_TRANSACTION};
+
+    #[tokio::test]
+    async fn an_unknown_migration_in_wal_blocks_an_older_build_without_writing() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("db.sqlite");
+        let wal_path = directory.path().join("db.sqlite-wal");
+        let storage = Storage::create_empty(&path).await.unwrap();
+        let newer = MIGRATOR.iter().map(|migration| migration.version).max().unwrap() + 1;
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+             VALUES (?, 'newer build', TRUE, x'0011', 0)",
+        )
+        .bind(newer)
+        .execute(storage.pool())
+        .await
+        .unwrap();
+        let original_db = std::fs::read(&path).unwrap();
+        let original_wal = std::fs::read(&wal_path).unwrap();
+
+        let result = Storage::open(&path, None).await;
+
+        assert!(matches!(
+            result,
+            Err(Error::Migrate(error)) if matches!(*error, MigrateError::VersionMissing(version) if version == newer)
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), original_db);
+        assert_eq!(std::fs::read(&wal_path).unwrap(), original_wal);
+    }
 
     #[tokio::test]
     async fn the_database_runs_in_wal_mode() {

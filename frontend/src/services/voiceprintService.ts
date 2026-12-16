@@ -91,7 +91,6 @@ export function useClipPlayer(onStart?: () => void) {
     const element = audio.current;
     let source = sources.current.get(meetingId);
     if (!source) {
-      // The command also grants the webview read access to the file.
       const path = await invoke<string | null>('get_meeting_audio_path', { meetingId });
       if (!path) throw new Error('This meeting has no saved recording');
       source = convertFileSrc(path);

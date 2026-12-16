@@ -18,6 +18,7 @@ const NEGATIVE_SPEECH_THRESHOLD: f32 = 0.35;
 const PRE_SPEECH_PAD_MS: usize = 300;
 const POST_SPEECH_PAD_MS: usize = 400;
 const MIN_SPEECH_MS: usize = 250;
+const FORCED_END_CONFIDENCE: f32 = 0.8;
 
 /// Speech probability of one [`FRAME_SIZE`]-sample frame at [`SAMPLE_RATE`].
 ///
@@ -140,7 +141,6 @@ impl<C: FrameClassifier> SpeechSegmenter<C> {
             self.speech_segments.len()
         );
 
-        // Preserve the real post-resampling endpoint before padding the final frame.
         let real_end_sample = self.processed_samples + self.buffer.len();
 
         if !self.buffer.is_empty() {
@@ -184,7 +184,7 @@ impl<C: FrameClassifier> SpeechSegmenter<C> {
                 samples,
                 start_timestamp_ms: start_ms,
                 end_timestamp_ms: end_ms,
-                confidence: 0.8, // Estimated confidence for a forced end
+                confidence: FORCED_END_CONFIDENCE,
             });
             self.current_speech.clear();
             self.in_speech = false;
@@ -195,7 +195,6 @@ impl<C: FrameClassifier> SpeechSegmenter<C> {
 
     fn process_frame(&mut self, frame: &[f32], valid_samples: usize) -> Result<()> {
         if self.current_speech.len() > 1_000_000 {
-            // More than ~62 seconds of accumulated speech at 16 kHz.
             warn!(
                 "VAD: Accumulated speech buffer is large: {} samples ({:.1}s) - possible memory issue",
                 self.current_speech.len(),
@@ -289,17 +288,14 @@ mod tests {
             .unwrap();
         assert_eq!(segments.len(), 1);
         let segment = &segments[0];
-        // Speech starts at frame 32 (1024 ms); 300 ms of pre-padding.
-        assert_eq!(segment.start_timestamp_ms, 724.0);
-        // 300 ms pre-pad + 1024 ms speech + 400 ms post-pad.
-        assert_eq!(segment.samples.len(), ms_to_samples(300 + 1024 + 400));
+        assert_eq!(segment.start_timestamp_ms, (1024 - PRE_SPEECH_PAD_MS) as f64);
+        assert_eq!(segment.samples.len(), ms_to_samples(PRE_SPEECH_PAD_MS + 1024 + POST_SPEECH_PAD_MS));
         assert!(!segmenter.in_speech());
     }
 
     #[test]
     fn flush_ends_open_speech_at_the_real_end_of_the_audio() {
         let mut segmenter = SpeechSegmenter::new(LevelClassifier, 16000, 2000);
-        // 1000 ms of speech: not a multiple of the 32 ms frame.
         let input = audio(&[(0.5, 1000)]);
         assert!(segmenter.process_audio(&input).unwrap().is_empty());
         assert!(segmenter.in_speech());

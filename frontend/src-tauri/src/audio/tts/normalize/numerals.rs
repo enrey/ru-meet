@@ -185,7 +185,6 @@ fn cardinal_words(n: u64, case: Case, gender: Gender, animate: bool) -> String {
             None => words.extend(triad(value, case, gender, animate)),
             Some(index) => {
                 let scale = &SCALES[index];
-                // «тысяча», not «одна тысяча»; a million keeps its «один».
                 if !(value == 1 && index == 0) {
                     words.extend(triad(value, case, scale.gender, false));
                 }
@@ -319,7 +318,6 @@ pub fn ordinal(n: &BigInt, case: Case, gender: Gender, plural: bool) -> String {
             continue;
         }
         match scale {
-            // A whole number of thousands or millions: «двухтысячный».
             Some(scale) => {
                 let stem = SCALES[*scale].ordinal;
                 words.push(format!("{}{stem}{}", fused_count(*part), ordinal_ending(false, case, gender, plural)));

@@ -1,4 +1,3 @@
-// Audio playback device monitoring for Bluetooth detection
 use anyhow::Result;
 use serde::Serialize;
 
@@ -35,7 +34,6 @@ pub async fn get_active_audio_output() -> Result<AudioOutputInfo> {
 async fn get_macos_output() -> Result<AudioOutputInfo> {
     use cpal::traits::{DeviceTrait, HostTrait};
 
-    // Get default output device using cpal
     let host = cpal::default_host();
     let device = host
         .default_output_device()
@@ -43,18 +41,16 @@ async fn get_macos_output() -> Result<AudioOutputInfo> {
 
     let device_name = device.name().unwrap_or_else(|_| "Unknown".to_string());
 
-    // Get sample rate
     let sample_rate = device
         .default_output_config()
         .ok()
         .map(|config| config.sample_rate().0);
 
-    // Heuristic: Check if device name contains bluetooth-related keywords
     let name_lower = device_name.to_lowercase();
     let is_bluetooth = name_lower.contains("airpods")
         || name_lower.contains("bluetooth")
         || name_lower.contains("wireless")
-        || name_lower.contains("wh-")  // Sony WH-* series
+        || name_lower.contains("wh-")
         || name_lower.contains("beats")
         || name_lower.contains("bose")
         || name_lower.contains("jabra")
@@ -101,7 +97,6 @@ async fn get_windows_output() -> Result<AudioOutputInfo> {
         .ok()
         .map(|config| config.sample_rate().0);
 
-    // Windows Bluetooth detection
     let name_lower = device_name.to_lowercase();
     let is_bluetooth = name_lower.contains("bluetooth")
         || name_lower.contains("wireless")
@@ -142,7 +137,6 @@ async fn get_linux_output() -> Result<AudioOutputInfo> {
         .ok()
         .map(|config| config.sample_rate().0);
 
-    // Linux Bluetooth detection (PulseAudio/PipeWire naming)
     let name_lower = device_name.to_lowercase();
     let is_bluetooth = name_lower.contains("bluez")
         || name_lower.contains("bluetooth")

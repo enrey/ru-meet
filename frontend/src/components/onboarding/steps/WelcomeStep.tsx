@@ -32,7 +32,6 @@ export function WelcomeStep() {
       hideProgress={true}
     >
       <div className="flex flex-col items-center space-y-10">
-        {/* Interface language: a clean install starts in Russian */}
         <div role="radiogroup" aria-label={t('Interface language')} className="flex gap-1 rounded-full border border-slate-200 bg-white p-1 text-sm">
           {UI_LOCALES.map(option => (
             <button
@@ -48,10 +47,8 @@ export function WelcomeStep() {
           ))}
         </div>
 
-        {/* Divider */}
         <div className="w-16 h-px bg-slate-300" />
 
-        {/* Features Card */}
         <div className="w-full max-w-md bg-white rounded-lg border border-slate-200 shadow-sm p-6 space-y-4">
           {features.map((feature, index) => {
             const Icon = feature.icon;
@@ -68,7 +65,6 @@ export function WelcomeStep() {
           })}
         </div>
 
-        {/* CTA Section */}
         <div className="w-full max-w-xs space-y-3">
           <Button
             onClick={goNext}

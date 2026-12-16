@@ -75,8 +75,6 @@ impl DiarizationSource {
         let (mut byte, mut start, mut speaker) = (0, self.start, None);
         let mut spoken_end = start;
         for word in &self.words {
-            // Zero-length token ranges can still locate a word. Treat the end
-            // of a turn as exclusive at such a boundary.
             let score = |turn: &SpeakerTurn| {
                 if word.start == word.end {
                     f64::from(turn.start <= word.start && word.start < turn.end)
@@ -86,10 +84,6 @@ impl DiarizationSource {
             };
             let best = turns.iter().map(score).fold(0.0, f64::max);
             let next = if best > 0.0 {
-                // On near ties a short interjection nested in a much longer
-                // turn wins ("да" over the overlapped monologue); otherwise
-                // keep the current speaker. For an initial tie use the
-                // midpoint, then a deterministic speaker order.
                 let midpoint = (word.start + word.end) / 2.0;
                 let tied: Vec<&SpeakerTurn> = turns
                     .iter()
@@ -237,7 +231,6 @@ async fn replace_speaker_turns(
             ..turn
         });
     }
-    // The names now live in the timeline; rows follow it from here on.
     sqlx::query("UPDATE transcripts SET speaker_edited = 0 WHERE meeting_id = ? AND speaker_edited = 1")
         .bind(meeting_id)
         .execute(&mut **transaction)
@@ -296,7 +289,6 @@ impl TranscriptsRepository {
 
         let mut starts = std::collections::HashMap::new();
         for group in rows.chunk_by(|a, b| a.2 == b.2) {
-            // The utterance's own row sorts first: its id prefixes its parts'.
             let Some(source) = group
                 .first()
                 .filter(|row| row.0 == row.2)
@@ -385,7 +377,6 @@ impl TranscriptsRepository {
 
         let now = Utc::now();
 
-        // 1. Create the new meeting
         let result = sqlx::query(
             "INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES (?, ?, ?, ?, ?)",
         )
@@ -405,7 +396,6 @@ impl TranscriptsRepository {
 
         info!("Successfully created meeting with id: {}", meeting_id);
 
-        // 2. Save each transcript segment with audio timing fields
         for segment in transcripts {
             let transcript_id = format!("transcript-{}", Uuid::new_v4());
             let result =
@@ -427,7 +417,6 @@ impl TranscriptsRepository {
             meeting_id
         );
 
-        // Commit the transaction
         transaction.commit().await?;
 
         Ok(meeting_id)
@@ -586,7 +575,6 @@ impl TranscriptsRepository {
                 .chain(siblings.iter().copied())
                 .flat_map(|part| part.transcript.bytes()))
             {
-                // Keep edited text as stored.
                 continue;
             }
 
@@ -757,8 +745,6 @@ impl TranscriptsRepository {
                 .collect());
         }
 
-        // Meetings diarized before this migration only have labels on their
-        // transcript segments. Use those intervals until diarization is rerun.
         let legacy = sqlx::query_as::<_, (f64, f64, String)>(
             "SELECT audio_start_time, audio_end_time, speaker FROM transcripts \
              WHERE meeting_id = ? AND speaker IS NOT NULL AND TRIM(speaker) != '' \
@@ -808,8 +794,6 @@ impl TranscriptsRepository {
         )
         .bind(meeting_id).bind(new_name).bind(meeting_id).bind(new_name)
         .fetch_one(&mut *transaction).await.map_err(|error| error.to_string())?;
-        // Not an error: the two speakers simply become one. Both statements
-        // below are plain relabels, so no constraint stands in the way.
         let merged = existing_count > 0;
         sqlx::query(
             "UPDATE diarization_turns SET speaker = ?, original_speaker = COALESCE(original_speaker, speaker) WHERE meeting_id = ? AND speaker = ?",
@@ -820,8 +804,6 @@ impl TranscriptsRepository {
         .execute(&mut *transaction)
         .await
         .map_err(|error| error.to_string())?;
-        // A rename relabels: the name lives in the timeline, which carries it
-        // over to later diarizations, so the rows stay open to re-processing.
         sqlx::query("UPDATE transcripts SET speaker = ? WHERE meeting_id = ? AND speaker = ?")
             .bind(new_name)
             .bind(meeting_id)
@@ -1348,7 +1330,6 @@ mod word_timing_tests {
         )
         .await
         .unwrap();
-        // As an older version left it: names only in frozen rows.
         for (start, name) in [(0.0, "Максим"), (10.0, "Андрей")] {
             sqlx::query("UPDATE transcripts SET speaker = ?, speaker_edited = 1 WHERE meeting_id = ? AND audio_start_time = ?")
                 .bind(name)
@@ -1386,7 +1367,6 @@ mod word_timing_tests {
             .unwrap();
         assert_eq!(flagged, 0, "the names moved into the timeline");
 
-        // A later diarization with other intervals keeps the names.
         let shifted = [turn(0.0, 4.1, "Speaker 2"), turn(4.1, 5.0, "Speaker 1"), turn(5.0, 10.0, "Speaker 2"), turn(10.0, 20.0, "Speaker 1")];
         TranscriptsRepository::apply_speaker_turns(&pool, &meeting, &shifted).await.unwrap();
         let speakers = TranscriptsRepository::get_speaker_turns(&pool, &meeting)
@@ -1405,7 +1385,6 @@ mod token_start_tests {
 
     #[test]
     fn tokens_take_the_start_of_their_first_timed_word() {
-        // "Видно, да? " was the utterance's first row; this one follows it.
         let utterance = "Видно, да? — Угу, да, вижу. ";
         let row = "— Угу, да, вижу. ";
         let offset = utterance.find(row).unwrap();
@@ -1419,7 +1398,6 @@ mod token_start_tests {
             })
             .collect();
         assert_eq!(token_starts(row, offset, &words), [Some(1.4), Some(1.8), Some(2.6)]);
-        // A word the timings do not cover stays unknown.
         assert_eq!(token_starts("вижу ещё", offset + row.find("вижу").unwrap(), &words), [Some(2.6), None]);
     }
 }
@@ -1504,7 +1482,6 @@ mod replace_tests {
         let rows = TranscriptsRepository::playback_snapshot(&pool, &meeting).await.unwrap();
         assert_eq!(rows.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(), ["b", "c"]);
 
-        // Someone edited the transcript after the snapshot: nothing is replaced.
         let stale = rows.clone();
         sqlx::query("UPDATE transcripts SET transcript = 'edited' WHERE id = 'b'")
             .execute(&pool)

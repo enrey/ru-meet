@@ -16,7 +16,6 @@ const Logo = React.forwardRef<HTMLButtonElement, LogoProps>(
     const { t } = useI18n();
     const appVersion = useAppVersion();
     const { showUpdatePreview } = useUpdateCheckContext();
-    // Shift+click previews the update dialog with real release notes instead of opening About.
     const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
       if (!event.shiftKey) return;
       event.preventDefault();

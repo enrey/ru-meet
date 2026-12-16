@@ -65,7 +65,7 @@ fn model_available(dir: &Path) -> bool {
 pub(crate) fn term_correction_model_available<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<bool, String> {
-    let data = crate::portable::app_data_dir(&app).map_err(|err| err.to_string())?;
+    let data = crate::paths::app_data_dir(&app).map_err(|err| err.to_string())?;
     Ok(model_available(&model_dir(&data.join("models"))))
 }
 
@@ -73,7 +73,7 @@ pub(crate) fn term_correction_model_available<R: Runtime>(
 pub(crate) async fn install_term_correction_model<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<(), String> {
-    let data = crate::portable::app_data_dir(&app).map_err(|err| err.to_string())?;
+    let data = crate::paths::app_data_dir(&app).map_err(|err| err.to_string())?;
     install_model(&model_dir(&data.join("models")))
         .await
         .map_err(|err| err.to_string())
@@ -116,7 +116,6 @@ async fn install_model(dir: &Path) -> Result<()> {
         }
     }
     tokio::fs::create_dir_all(dir).await?;
-    // Publish the large file last.
     for (_, name, _, _) in FILES.into_iter().rev() {
         let dst = dir.join(name);
         if dst.exists() {
@@ -291,7 +290,6 @@ fn correct(
         .map(|m| m.range())
         .collect();
     let mut edits = Vec::new();
-    // Offsets to the left of a replacement are still valid.
     let mut protected = utterance.0.len();
     for chunk in chunks.into_iter().rev() {
         if chunk.end > protected {
@@ -310,8 +308,6 @@ fn correct(
         };
         let a = ((start - 2.0).max(utterance.1 / 1000.0) * 16000.0) as usize;
         let b = ((end + 2.0).min(utterance.2 / 1000.0) * 16000.0) as usize;
-        // The track carrying this voice first, then the other one, then the
-        // mix; the first reading that fits the surrounding words wins.
         let word_range = (start * 16000.0) as usize..(end * 16000.0) as usize;
         let mut sources: Vec<&[f32]> = Vec::with_capacity(tracks.len() + 1);
         let mut ordered: Vec<&Track> = tracks.iter().collect();
@@ -377,8 +373,6 @@ fn aligned_replacement<'a>(
     let hit = base
         .iter()
         .position(|m| m.start() <= trigger.start && m.end() >= trigger.end)?;
-    // A hyphenated compound ("IT-tкоде") is one unit: anchors are taken
-    // outside it and it is replaced whole, never by halves.
     let joined = |a: usize, b: usize| &text[base[a].end()..base[b].start()] == "-";
     let mut first = hit;
     while first > 0 && joined(first - 1, first) {
@@ -398,8 +392,6 @@ fn aligned_replacement<'a>(
         if is_mixed(right.as_str()) {
             continue;
         }
-        // A missing right anchor is not permission to eat readable Cyrillic
-        // words. Expansion is reserved for split foreign-name fragments.
         if base[last + 1..stop]
             .iter()
             .any(|m| !LATIN.is_match(m.as_str()) || CYRILLIC.is_match(m.as_str()))
@@ -508,8 +500,6 @@ mod tests {
 
     #[test]
     fn track_carrying_the_voice_is_tried_first_then_the_rest() {
-        // Microphone is quiet overall but loud at the word: relative level
-        // wins even though the system track is louder in absolute terms.
         let mut microphone = vec![0.01; 48000];
         microphone[8000..11200].fill(0.05);
         let microphone = Track::new(microphone);
@@ -519,7 +509,6 @@ mod tests {
         let mut part = suspicious_row();
         let changes = correct(&mut part, &mix, &[system, microphone], &[], |audio| {
             calls.push(audio[0]);
-            // Only the second source gives a reading that fits the row.
             (calls.len() == 2).then(|| "про конфлюенс завтра".into())
         });
         assert_eq!(calls, vec![0.01, 0.2]);

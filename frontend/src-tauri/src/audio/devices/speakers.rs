@@ -8,8 +8,6 @@ use super::configuration::{AudioDevice, DeviceType};
 pub fn default_output_device() -> Result<AudioDevice> {
     #[cfg(target_os = "macos")]
     {
-        // Use default host for all macOS devices
-        // Core Audio backend uses direct cidre API for system capture, not cpal
         let host = cpal::default_host();
         let device = host
             .default_output_device()
@@ -19,7 +17,6 @@ pub fn default_output_device() -> Result<AudioDevice> {
 
     #[cfg(target_os = "windows")]
     {
-        // Try WASAPI host first for Windows
         if let Ok(wasapi_host) = cpal::host_from_id(cpal::HostId::Wasapi) {
             if let Some(device) = wasapi_host.default_output_device() {
                 if let Ok(name) = device.name() {
@@ -27,7 +24,6 @@ pub fn default_output_device() -> Result<AudioDevice> {
                 }
             }
         }
-        // Fallback to default host if WASAPI fails
         let host = cpal::default_host();
         let device = host
             .default_output_device()
@@ -61,48 +57,39 @@ pub fn default_output_device() -> Result<AudioDevice> {
 pub fn find_builtin_output_device() -> Result<Option<AudioDevice>> {
     let host = cpal::default_host();
 
-    // Built-in speaker name patterns (platform-specific)
     let builtin_patterns = [
-        // macOS patterns
         "macbook",
         "built-in speakers",
         "built-in output",
         "internal speakers",
-        // Windows patterns
         "speakers",
         "realtek",
         "conexant",
         "high definition audio",
-        // Linux patterns
         "hda intel",
         "built-in audio",
         "analog output",
     ];
 
-    // Search all output devices for built-in pattern matches
     for device in host.output_devices()? {
         if let Ok(name) = device.name() {
             let name_lower = name.to_lowercase();
 
-            // Check if this is a built-in device
             for pattern in &builtin_patterns {
                 if name_lower.contains(pattern) {
-                    // Additional filter: exclude Bluetooth/wireless devices
                     if name_lower.contains("bluetooth")
                         || name_lower.contains("airpods")
                         || name_lower.contains("wireless")
                     {
-                        continue; // Skip Bluetooth devices
+                        continue;
                     }
 
-                    // Additional filter: exclude virtual audio devices
-                    // (we want real hardware speakers for ScreenCaptureKit)
                     if name_lower.contains("blackhole")
                         || name_lower.contains("vb-audio")
                         || name_lower.contains("virtual")
                         || name_lower.contains("loopback")
                     {
-                        continue; // Skip virtual devices
+                        continue;
                     }
 
                     info!("🔊 Found built-in speaker: '{}'", name);

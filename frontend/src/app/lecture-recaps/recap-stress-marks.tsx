@@ -74,7 +74,6 @@ export function RecapStressMarks({ targetId, spoken, shown }: {
         const range = written[at].range();
         const node = range.startContainer;
         if (!(node instanceof Text)) return;
-        // Offsets of the word's letters in its text node.
         const letters: number[] = [];
         for (let offset = range.startOffset; offset < range.endOffset; offset += 1) {
           if (LETTER.test(node.data[offset])) letters.push(offset);
@@ -90,7 +89,6 @@ export function RecapStressMarks({ targetId, spoken, shown }: {
           next.push({ left: rect.left + rect.width / 2 - origin.left, top: rect.top - origin.top, glyph });
         };
         if (stress !== null) mark(stress, 'ˊ');
-        // «ё» the reading restores where the text has «е».
         for (const letter of yo) {
           const offset = letters[letter];
           if (offset !== undefined && /[еЕ]/.test(node.data[offset])) mark(letter, '¨');
@@ -110,7 +108,6 @@ export function RecapStressMarks({ targetId, spoken, shown }: {
         <span
           key={index}
           className="absolute -translate-x-1/2 text-[0.8rem] font-normal leading-none text-slate-400/70"
-          // The range's top is the line's ascent: the mark sits lower, just over the lowercase letters.
           style={{ left: mark.left, top: mark.top + (mark.glyph === '¨' ? 1 : 3) }}
         >
           {mark.glyph}

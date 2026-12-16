@@ -48,7 +48,6 @@ impl MeetingsRepository {
         ).fetch_all(pool).await?;
         Ok(candidates.iter().filter_map(|candidate| {
             let folder = candidate.folder_path.as_deref().and_then(recording_folder_key);
-            // Prefer exact identity if a future client already knows SQLite IDs.
             let found = saved.iter().find(|(id, _)| id == &candidate.draft_id)
                 .or_else(|| saved.iter().find(|(_, saved_folder)| {
                     folder.is_some() && folder == saved_folder.as_deref().and_then(recording_folder_key)
@@ -169,7 +168,6 @@ impl MeetingsRepository {
         let mut conn = pool.acquire().await?;
         let mut transaction = conn.begin_with(crate::WRITE_TRANSACTION).await?;
 
-        // Get meeting details
         let meeting: Option<MeetingModel> = sqlx::query_as(
             "SELECT id, title, created_at, updated_at, folder_path FROM meetings WHERE id = ?",
         )
@@ -183,7 +181,6 @@ impl MeetingsRepository {
         }
 
         if let Some(meeting) = meeting {
-            // Get all transcripts for this meeting
             let transcripts =
                 sqlx::query_as::<_, Transcript>("SELECT * FROM transcripts WHERE meeting_id = ?")
                     .bind(meeting_id)
@@ -192,7 +189,6 @@ impl MeetingsRepository {
 
             transaction.commit().await?;
 
-            // Convert Transcript to MeetingTranscript
             let meeting_transcripts = transcripts
                 .into_iter()
                 .map(|t| MeetingTranscript {
@@ -254,13 +250,11 @@ impl MeetingsRepository {
             ));
         }
 
-        // Get total count of transcripts for this meeting
         let total: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM transcripts WHERE meeting_id = ?")
             .bind(meeting_id)
             .fetch_one(pool)
             .await?;
 
-        // Get paginated transcripts ordered by audio_start_time
         let transcripts = sqlx::query_as::<_, Transcript>(
             "SELECT * FROM transcripts
              WHERE meeting_id = ?
@@ -329,7 +323,6 @@ impl MeetingsRepository {
         let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
         let now = Utc::now();
 
-        // Update meetings table
         let meeting_update =
             sqlx::query("UPDATE meetings SET title = ?, updated_at = ? WHERE id = ?")
                 .bind(new_title)
@@ -340,10 +333,9 @@ impl MeetingsRepository {
 
         if meeting_update.rows_affected() == 0 {
             transaction.rollback().await?;
-            return Ok(false); // Meeting not found
+            return Ok(false);
         }
 
-        // Update transcript_chunks table
         sqlx::query("UPDATE transcript_chunks SET meeting_name = ? WHERE meeting_id = ?")
             .bind(new_title)
             .bind(meeting_id)
@@ -359,7 +351,6 @@ async fn delete_meeting_with_transaction(
     transaction: &mut SqliteConnection,
     meeting_id: &str,
 ) -> Result<bool, SqlxError> {
-    // Check if meeting exists
     let meeting_exists: Option<(i64,)> = sqlx::query_as("SELECT 1 FROM meetings WHERE id = ?")
         .bind(meeting_id)
         .fetch_optional(&mut *transaction)
@@ -370,26 +361,21 @@ async fn delete_meeting_with_transaction(
         return Ok(false);
     }
 
-    // Delete from related tables in proper order
-    // 1. Delete from transcript_chunks
     sqlx::query("DELETE FROM transcript_chunks WHERE meeting_id = ?")
         .bind(meeting_id)
         .execute(&mut *transaction)
         .await?;
 
-    // 2. Delete from summary_processes
     sqlx::query("DELETE FROM summary_processes WHERE meeting_id = ?")
         .bind(meeting_id)
         .execute(&mut *transaction)
         .await?;
 
-    // 3. Delete from transcripts
     sqlx::query("DELETE FROM transcripts WHERE meeting_id = ?")
         .bind(meeting_id)
         .execute(&mut *transaction)
         .await?;
 
-    // 4. Finally, delete the meeting
     let result = sqlx::query("DELETE FROM meetings WHERE id = ?")
         .bind(meeting_id)
         .execute(&mut *transaction)

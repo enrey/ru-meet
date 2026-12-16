@@ -148,7 +148,6 @@ pub(super) async fn action_available<R: Runtime>(app: &AppHandle<R>, action: &Ac
 impl Queue {
     fn restore_failure(&mut self, failure: Failure, due: &str) {
         let key = failure.action.key();
-        // A task requested in this session always supersedes saved history.
         if self.entries.iter().any(|entry| entry.key == key) {
             return;
         }
@@ -215,17 +214,14 @@ pub(crate) fn initialize<R: Runtime>(app: AppHandle<R>) {
     let deadline = tokio::time::Instant::now() + STARTUP_GRACE;
     let due = (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
     tauri::async_runtime::spawn(async move {
-        // Leave initial window/device setup alone. Only a small journal and a
-        // bounded metadata query are needed; models load after the deadline.
         tokio::time::sleep(Duration::from_secs(3)).await;
         let pool = loop {
             if let Some(state) = app.try_state::<crate::state::AppState>() {
                 break state.db_manager.pool().clone();
             }
-            // The first-launch/database recovery screen may create it later.
             tokio::time::sleep(Duration::from_secs(5)).await;
         };
-        let path = match crate::portable::app_data_dir(&app) {
+        let path = match crate::paths::app_data_dir(&app) {
             Ok(path) => path.join("failed-tasks.json"),
             Err(error) => {
                 log::warn!("Could not resolve failed tasks: {error}");
@@ -260,7 +256,6 @@ pub(crate) fn initialize<R: Runtime>(app: AppHandle<R>) {
         let failures = {
             let mut journal = JOURNAL.lock().unwrap_or_else(|error| error.into_inner());
             journal.path = disk.path;
-            // Preserve any failure that occurred while metadata was loading.
             for (key, failure) in disk.failures {
                 if !session_keys.contains(&key) {
                     journal.failures.entry(key).or_insert(failure);

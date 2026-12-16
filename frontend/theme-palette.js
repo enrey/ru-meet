@@ -33,7 +33,6 @@ function mix(a, b, weight) {
 
 const channels = (hex) => rgb(hex).join(' ');
 
-// Dark value of each neutral shade per role, as a shade of the same family.
 const NEUTRAL_DARK = {
   bg: { white: '900', 50: ['900', '800', 0.5], 100: '800', 200: '700', 300: '600', 400: '500', 500: '500', 600: '400', 700: '600', 800: '700', 900: '700', 950: '800' },
   text: { 50: '950', 100: '900', 200: '800', 300: '700', 400: '500', 500: '400', 600: '300', 700: '200', 800: '100', 900: '100', 950: '50' },
@@ -46,8 +45,6 @@ function neutralDark(family, spec) {
   return channels(f[spec]);
 }
 
-// Hues: pale fills and borders become tints over the dark surface; dark text
-// shades become their light counterparts. Saturated shades stay as they are.
 const SURFACE = colors.slate['900'];
 const HUE_DARK = {
   bg: { 50: 0.12, 100: 0.2, 200: 0.3 },
@@ -84,7 +81,6 @@ function build() {
     }
   }
 
-  // `white` is a surface for fills and borders; `text-white` stays white.
   for (const role of ['bg', 'border']) {
     const name = `--p-${role}-white`;
     light[name] = '255 255 255';

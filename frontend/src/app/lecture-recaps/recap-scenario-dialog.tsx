@@ -140,7 +140,6 @@ export function RecapScenarioDialog({
     try {
       window.localStorage.setItem(PARAMS_KEY, JSON.stringify(next));
     } catch {
-      // Storage unavailable: the choice lasts for this session.
     }
   }
 

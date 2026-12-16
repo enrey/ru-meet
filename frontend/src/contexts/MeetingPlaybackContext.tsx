@@ -210,7 +210,6 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     const stream = streamRef.current;
     const source = element.src;
     void element.play().catch((error) => {
-      // A later seek or track switch intentionally aborts the previous play().
       if (error.name === 'AbortError') return;
       if (stream && streamRef.current === stream && element.src === source) {
         stream.wantsPlayback = false;
@@ -254,9 +253,6 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
         setIsPlaying(false);
       }
     };
-    // play() only rejects with a generic NotSupportedError; the media error
-    // says whether the file failed to load (403/404 from the asset protocol)
-    // or to decode.
     const onError = () => console.warn('Meeting audio failed to load:', {
       code: element.error?.code,
       message: element.error?.message,
@@ -283,7 +279,6 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     };
   }, [advanceStream, audio, getTime]);
 
-  // Our own playback is speech too; keep it from starting an automatic recording.
   useEffect(() => {
     void invoke('set_meeting_playback_active', { active: isPlaying })
       .catch((error) => console.warn('Could not report meeting playback:', error));
@@ -417,10 +412,8 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
   ) => {
     if (startAt < 0 || startAt >= blocks.length) return;
     setRecapAudioError(null);
-    // A new queue id stops the blocks the last queue was voicing ahead.
     const queue = nextQueueId();
     queueRef.current = queue;
-    // The blocks voiced in full are kept; the rest are voiced anew, from their saved sentences.
     const feeds: (BlockFeed | undefined)[] = voiced.map((feed) => (
       feed?.done && !feed.failed ? { ...feed, listener: null } : undefined
     ));
@@ -533,7 +526,6 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
           finish();
           return;
         }
-        // The packed block replaces nothing already streamed sentence by sentence.
         if (event.kind === 'chunk' || !stream.clips.length) {
           append({ source: event.audio.path, duration: event.audio.duration }, event.audio.words);
         }
@@ -543,7 +535,6 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
       voiceAhead();
       const feed = feeds[position];
       if (!feed) return;
-      // A block voiced before plays from its packed file alone.
       const ready = feed.done && feed.events.find((event) => event.kind === 'ready');
       for (const event of ready ? [ready] : feed.events) receive(event);
       feed.listener = receive;
@@ -656,7 +647,6 @@ export function useTrackPlayback({
   const player = useMeetingPlayer();
   const owns = Boolean(player?.session && player.session.meetingId === meetingId && player.session.track === track);
 
-  // A new file under a loaded track (a summary read again): load it.
   const openPlayer = player?.open;
   const loadedSource = owns ? player?.session?.source : undefined;
   useEffect(() => {
@@ -668,7 +658,6 @@ export function useTrackPlayback({
   return useMemo<PlaybackControls | null>(() => {
     if (!player) return null;
     if (owns) return player;
-    // Something else is loaded: act on this track only once asked to.
     const take = () => {
       if (source) player.open({ meetingId, track, title, source, fallbackDuration });
     };
@@ -727,8 +716,6 @@ export function MeetingPlaybackProvider({
   const player = useMeetingPlayer();
   const [source, setSource] = useState<string | null>(null);
 
-  // The command also grants the webview read access to the recording, so it
-  // must resolve before anything plays.
   useEffect(() => {
     let cancelled = false;
     setSource(null);
@@ -737,7 +724,6 @@ export function MeetingPlaybackProvider({
         if (!cancelled && path) setSource(convertFileSrc(path));
       })
       .catch((error) => {
-        // Not fatal: the transcript is still readable, just not playable.
         console.warn('No playable recording for this meeting:', error);
       });
     return () => {

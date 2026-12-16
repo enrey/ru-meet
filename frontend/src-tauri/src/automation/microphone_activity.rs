@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 const SIGNAL_THRESHOLD: f32 = 0.005;
 const SPEECH_PROBABILITY: f32 = 0.6;
-const MIN_SPEECH_FRAMES: u32 = 7; // Seven 32ms frames, approximately 224ms.
+const MIN_SPEECH_FRAMES: u32 = 7;
 const MAX_FRAME_GAP: u32 = 3;
 const ACTIVITY_HOLD: Duration = Duration::from_secs(6);
 

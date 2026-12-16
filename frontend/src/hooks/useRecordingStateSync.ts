@@ -45,14 +45,12 @@ export function useRecordingStateSync(
       }
     };
 
-    // Test if Tauri is available
     console.log('Testing Tauri availability...');
     if (typeof window !== 'undefined' && (window as any).__TAURI__) {
       console.log('Tauri is available, starting state check');
       checkRecordingState();
 
-      // Set up a polling interval to periodically check recording state
-      const interval = setInterval(checkRecordingState, 1000); // Check every 1 second
+      const interval = setInterval(checkRecordingState, 1000);
 
       return () => {
         console.log('Cleaning up recording state check interval');

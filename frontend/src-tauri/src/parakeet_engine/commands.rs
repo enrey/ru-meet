@@ -4,20 +4,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::{command, AppHandle, Emitter, Manager, Runtime};
 
-// Global parakeet engine
 pub static PARAKEET_ENGINE: Mutex<Option<Arc<ParakeetEngine>>> = Mutex::new(None);
 
-// Global models directory path (set during app initialization)
 static MODELS_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 /// Initialize the models directory path using app_data_dir
 /// This should be called during app setup before parakeet_init
 pub fn set_models_directory<R: Runtime>(app: &AppHandle<R>) {
-    let app_data_dir = crate::portable::app_data_dir(&app).expect("Failed to get app data dir");
+    let app_data_dir = crate::paths::app_data_dir(&app).expect("Failed to get app data dir");
 
     let models_dir = app_data_dir.join("models");
 
-    // Create directory if it doesn't exist
     if !models_dir.exists() {
         if let Err(e) = std::fs::create_dir_all(&models_dir) {
             log::error!("Failed to create models directory: {}", e);
@@ -80,7 +77,6 @@ pub async fn parakeet_has_available_models() -> Result<bool, String> {
             .await
             .map_err(|e| format!("Failed to discover Parakeet models: {}", e))?;
 
-        // Check if at least one model is available
         let available_models: Vec<_> = models
             .iter()
             .filter(|model| matches!(model.status, crate::parakeet_engine::ModelStatus::Available))
@@ -103,7 +99,6 @@ pub async fn parakeet_validate_model_ready_with_config<R: tauri::Runtime>(
     };
 
     if let Some(engine) = engine {
-        // Check if a model is currently loaded
         if engine.is_model_loaded().await {
             if let Some(current_model) = engine.get_current_model().await {
                 log::info!("Parakeet model already loaded: {}", current_model);
@@ -111,7 +106,6 @@ pub async fn parakeet_validate_model_ready_with_config<R: tauri::Runtime>(
             }
         }
 
-        // No model loaded - try to load user's configured model from transcript config
         let model_to_load = match crate::api::api::api_get_transcript_config(
             app.clone(),
             app.state(),
@@ -149,7 +143,6 @@ pub async fn parakeet_validate_model_ready_with_config<R: tauri::Runtime>(
             }
         };
 
-        // Check available models
         let models = engine
             .discover_models()
             .await
@@ -167,9 +160,7 @@ pub async fn parakeet_validate_model_ready_with_config<R: tauri::Runtime>(
             );
         }
 
-        // Try to load user's configured model if specified
         let model_name = if let Some(configured_model) = model_to_load {
-            // Check if configured model is available
             if available_models.iter().any(|m| m.name == configured_model) {
                 log::info!(
                     "Loading user's configured Parakeet model: {}",
@@ -181,7 +172,6 @@ pub async fn parakeet_validate_model_ready_with_config<R: tauri::Runtime>(
                     "Configured Parakeet model '{}' not found, falling back to first available int8 model",
                     configured_model
                 );
-                // Prefer int8 quantization for best speed/quality tradeoff
                 available_models
                     .iter()
                     .find(|m| m.quantization == crate::parakeet_engine::QuantizationType::Int8)
@@ -191,7 +181,6 @@ pub async fn parakeet_validate_model_ready_with_config<R: tauri::Runtime>(
                     .clone()
             }
         } else {
-            // No configured model, prefer int8 for best speed/quality balance
             log::info!("No configured model, loading first available int8 Parakeet model");
             available_models
                 .iter()
@@ -224,12 +213,8 @@ pub async fn parakeet_download_model<R: Runtime>(
     };
 
     if let Some(engine) = engine {
-        // Create progress callback that emits detailed events
-        // Each attempt gets its own callback; a failed transfer keeps the partial file.
-        // The next attempt requests the remaining bytes with HTTP Range.
         let mut result = Err(anyhow::anyhow!("Download was not started"));
 
-        // Ensure models are discovered before downloading.
         if let Err(e) = engine.discover_models().await {
             log::warn!("Failed to discover models before download: {}", e);
         }
@@ -247,7 +232,6 @@ pub async fn parakeet_download_model<R: Runtime>(
                     progress.percent
                 );
 
-                // Emit download progress event with detailed info
                 if let Err(e) = app_handle_clone.emit(
                     "parakeet-model-download-progress",
                     serde_json::json!({
@@ -284,7 +268,6 @@ pub async fn parakeet_download_model<R: Runtime>(
 
         match result {
             Ok(()) => {
-                // Emit completion event
                 if let Err(e) = app_handle.emit(
                     "parakeet-model-download-complete",
                     serde_json::json!({
@@ -294,7 +277,6 @@ pub async fn parakeet_download_model<R: Runtime>(
                     log::error!("Failed to emit parakeet download complete event: {}", e);
                 }
 
-                // Update tray menu to reflect model is now available
                 log::info!("Parakeet model download complete - updating tray menu");
                 crate::tray::update_tray_menu(&app_handle);
 
@@ -362,8 +344,6 @@ pub async fn parakeet_retry_download<R: Runtime>(
     };
 
     if engine.is_some() {
-        // Retry uses the normal download entrypoint, whose owner reservation rejects
-        // a second writer until cancellation cleanup has completed.
         parakeet_download_model(app_handle, model_name).await
     } else {
         Err("Parakeet engine not initialized".to_string())

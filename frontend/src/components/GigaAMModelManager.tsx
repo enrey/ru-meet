@@ -27,13 +27,6 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
   const [model, setModel] = useState<RawModelInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState<number | null>(null);
-  // Reflects which execution provider GigaAM actually ran on - not just
-  // which model is downloaded/selected. `label` stays null until something
-  // has loaded the model at least once this session (transcription, import);
-  // a still-empty status right after picking GigaAM isn't a sign anything is
-  // wrong. It also stays populated (with `is_live: false`) after the model
-  // unloads - which happens right after every batch import finishes - so
-  // this doesn't go blank the moment you check.
   const [providerStatus, setProviderStatus] = useState<ActiveProviderStatus | null>(null);
   const [testing, setTesting] = useState(false);
 
@@ -42,7 +35,6 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
       const status = await invoke<ActiveProviderStatus>('gigaam_get_active_provider');
       setProviderStatus(status);
     } catch {
-      // Engine not initialized yet - leave status as-is, the poll below will retry.
     }
   };
 
@@ -84,10 +76,6 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
     };
   }, []);
 
-  // Poll the active execution provider while this panel is open. There's no
-  // "model loaded" event to listen for instead - loading happens as a side
-  // effect of transcription/import, which can be triggered from elsewhere in
-  // the app while this panel isn't even mounted.
   useEffect(() => {
     fetchProviderStatus();
     const interval = setInterval(fetchProviderStatus, 3000);
@@ -100,12 +88,6 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
     .join('\n');
   const isAccelerated = providerStatus?.label?.startsWith('GPU') || providerStatus?.label?.startsWith('CoreML');
 
-  // "Test" button: loads the model (triggering the real DirectML-vs-CPU
-  // decision and capturing it via GigaAMModel::active_provider()), reads the
-  // now-live status, then unloads again - mirroring what a real
-  // transcription does (unload_engine_after_batch), so trying this doesn't
-  // leave the model sitting in memory just because someone clicked a button
-  // in Settings.
   const testProvider = async () => {
     setTesting(true);
     try {
@@ -117,7 +99,6 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
       try {
         await invoke('gigaam_unload_model');
       } catch {
-        // Best-effort - a failed load already leaves nothing loaded to unload.
       }
       await fetchProviderStatus();
       setTesting(false);
@@ -135,7 +116,7 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
     try {
       await invoke('gigaam_download_model', { modelName: MODEL });
     } catch {
-      setProgress(null); // The backend event contains and displays the detailed error.
+      setProgress(null);
     }
   };
 
@@ -158,11 +139,6 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
         <div>
           <div className="flex items-center gap-2">
             <span className="font-semibold text-slate-900">🇷🇺 GigaAM v3</span>
-            {/* Always rendered, never conditionally hidden - so "it's blank"
-                is never confusable with "the component didn't mount" or "the
-                request hasn't come back yet". Defaults to a neutral "Unknown"
-                badge until gigaam_get_active_provider has ever returned a
-                real label (nothing has loaded this session yet). */}
             <span
               className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
                 isAccelerated

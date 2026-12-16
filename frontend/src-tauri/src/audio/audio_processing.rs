@@ -2,7 +2,7 @@ use anyhow::Result;
 use chrono::Utc;
 use std::path::PathBuf;
 
-use super::encode::encode_single_audio; // Correct path to encode module
+use super::encode::encode_single_audio;
 
 pub use ru_meet_audio::channels::audio_to_mono;
 pub use ru_meet_audio::filters::{HighPassFilter, LoudnessNormalizer, NoiseSuppressionProcessor};
@@ -37,8 +37,6 @@ pub fn create_meeting_folder(
     let timestamp = Utc::now().format("%Y-%m-%d_%H-%M").to_string();
     let sanitized_name = sanitize_filename(meeting_name);
     let folder_name = format!("{}_{}", sanitized_name, timestamp);
-    // Titles are minute-precise, so two recordings started within the same
-    // minute must not share (and overwrite) one folder.
     let mut meeting_folder = base_path.join(&folder_name);
     let mut copy = 2;
     while meeting_folder.exists() {
@@ -46,10 +44,8 @@ pub fn create_meeting_folder(
         copy += 1;
     }
 
-    // Create main meeting folder
     std::fs::create_dir_all(&meeting_folder)?;
 
-    // Only create .checkpoints subdirectory if requested (when auto_save is true)
     if create_checkpoints_dir {
         let checkpoints_dir = meeting_folder.join(".checkpoints");
         std::fs::create_dir_all(&checkpoints_dir)?;
@@ -95,12 +91,10 @@ pub fn write_audio_to_file_with_meeting_name(
     let timestamp = Utc::now().format("%Y-%m-%d_%H-%M-%S").to_string();
     let sanitized_device_name = device.replace(['/', '\\'], "_");
 
-    // Create meeting folder if meeting name is provided
     let final_output_path = if let Some(name) = meeting_name {
         let sanitized_meeting_name = sanitize_filename(name);
         let meeting_folder = output_path.join(&sanitized_meeting_name);
 
-        // Create the meeting folder if it doesn't exist
         if !meeting_folder.exists() {
             std::fs::create_dir_all(&meeting_folder)?;
         }
@@ -116,7 +110,6 @@ pub fn write_audio_to_file_with_meeting_name(
         .expect("Failed to create valid path")
         .to_string();
     let file_path_clone = file_path.clone();
-    // Run FFmpeg in a separate task
     if !skip_encoding {
         encode_single_audio(
             bytemuck::cast_slice(audio),
@@ -136,12 +129,10 @@ pub fn write_transcript_to_file(
 ) -> Result<String> {
     let timestamp = Utc::now().format("%Y-%m-%d_%H-%M-%S").to_string();
 
-    // Create meeting folder if meeting name is provided (same logic as audio)
     let final_output_path = if let Some(name) = meeting_name {
         let sanitized_meeting_name = sanitize_filename(name);
         let meeting_folder = output_path.join(&sanitized_meeting_name);
 
-        // Create the meeting folder if it doesn't exist
         if !meeting_folder.exists() {
             std::fs::create_dir_all(&meeting_folder)?;
         }
@@ -153,7 +144,6 @@ pub fn write_transcript_to_file(
 
     let file_path = final_output_path.join(format!("transcript_{}.txt", timestamp));
 
-    // Write transcript to file
     std::fs::write(&file_path, transcript_text)?;
 
     Ok(file_path.to_string_lossy().to_string())
@@ -171,7 +161,6 @@ pub fn write_transcript_json_to_file(
 
     let timestamp = Utc::now().format("%Y-%m-%d_%H-%M-%S").to_string();
 
-    // Create meeting folder if meeting name is provided
     let final_output_path = if let Some(name) = meeting_name {
         let sanitized_meeting_name = sanitize_filename(name);
         let meeting_folder = output_path.join(&sanitized_meeting_name);
@@ -187,7 +176,6 @@ pub fn write_transcript_json_to_file(
 
     let file_path = final_output_path.join(format!("transcript_{}.json", timestamp));
 
-    // Create structured JSON transcript
     let transcript_json = json!({
         "version": "1.0",
         "recording_duration": recording_duration,
@@ -198,7 +186,6 @@ pub fn write_transcript_json_to_file(
         "segments": segments,
     });
 
-    // Write JSON to file with pretty formatting
     let json_string = serde_json::to_string_pretty(&transcript_json)?;
     std::fs::write(&file_path, json_string)?;
 

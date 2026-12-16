@@ -86,7 +86,6 @@ export function MeetingHeader({
 }: MeetingHeaderProps) {
   const router = useRouter();
   const { t } = useI18n();
-  // Live count: follows renames and merges made on this page.
   const liveSpeakerCount = useMeetingSpeakers()?.speakers.length;
 
   useEffect(() => {
@@ -218,7 +217,6 @@ export function MeetingTabs({
           );
         })}
       </div>
-      {/* Fixed height whether or not the tab has tools, so the tabs don't jump. */}
       <div className="flex h-8 min-w-0 items-center justify-end">{tools}</div>
     </div>
   );

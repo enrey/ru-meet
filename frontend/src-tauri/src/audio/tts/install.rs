@@ -103,7 +103,6 @@ fn keep_audiocpp(path: &str, file: &str) -> Option<PathBuf> {
         return (file.ends_with(".json") && index + 2 == parts.len())
             .then(|| Path::new("model_specs").join(file));
     }
-    // Only what sits at the archive's top (or in its one top folder): not tools/.
     if parts.len() > 2 || (parts.len() == 2 && parts[0] == "tools") {
         return None;
     }
@@ -401,7 +400,6 @@ fn extract(
             let Some((whole, file)) = names(&entry.path()?) else {
                 continue;
             };
-            // Symlinks too: the dylibs are linked by their versioned names.
             if let Some(relative) = keep(&whole, &file) {
                 entry.unpack(place(relative)?)?;
             }

@@ -22,7 +22,7 @@ interface MeetingDetailsResponse {
 function MeetingDetailsContent() {
   const searchParams = useSearchParams();
   const meetingId = searchParams.get('id');
-  const searchQuery = searchParams.get('q') ?? ''; // Transcript search from the library
+  const searchQuery = searchParams.get('q') ?? '';
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
   const router = useRouter();
   const { t } = useI18n();
@@ -34,7 +34,6 @@ function MeetingDetailsContent() {
   const [shouldAutoGenerate, setShouldAutoGenerate] = useState<boolean>(false);
   const [hasCheckedAutoGen, setHasCheckedAutoGen] = useState<boolean>(false);
 
-  // Use pagination hook for efficient transcript loading
   const {
     metadata,
     segments,
@@ -55,38 +54,31 @@ function MeetingDetailsContent() {
     error: transcriptError,
   } = usePaginatedTranscripts({ meetingId: meetingId || '' });
 
-  // Recordings are summarized by the backend once saved (`crate::processing`),
-  // so the page no longer starts a summary itself.
   const setupAutoGeneration = useCallback(async () => {
     setHasCheckedAutoGen(true);
   }, []);
 
-  // Sync meeting metadata from pagination hook to meeting details state
   useEffect(() => {
     if (isLoadingTranscripts || !meetingId || meetingId === 'intro-call' || metadata?.id !== meetingId) {
-      // Keep the current view until the selected meeting's first transcript page is ready.
       return;
     }
 
     if (metadata) {
       console.log('Meeting metadata loaded:', metadata);
 
-      // Build meeting details from metadata and paginated transcripts
       setMeetingDetails({
         id: metadata.id,
         title: metadata.title,
         created_at: metadata.created_at,
         updated_at: metadata.updated_at,
-        transcripts: transcripts, // Paginated transcripts from hook
-        folder_path: metadata.folder_path, // For retranscription feature
+        transcripts: transcripts,
+        folder_path: metadata.folder_path,
       });
 
-      // Sync with sidebar context
       setCurrentMeeting({ id: metadata.id, title: metadata.title });
     }
   }, [metadata, transcripts, meetingId, isLoadingTranscripts, setCurrentMeeting]);
 
-  // Handle transcript loading errors
   useEffect(() => {
     if (transcriptError) {
       console.error('Error loading transcripts:', transcriptError);
@@ -94,25 +86,20 @@ function MeetingDetailsContent() {
     }
   }, [transcriptError]);
 
-  // Extract fetchMeetingDetails for use in child components (now refetches via hook)
   const fetchMeetingDetails = useCallback(async () => {
     if (!meetingId || meetingId === 'intro-call') {
       return;
     }
 
-    // The usePaginatedTranscripts hook automatically refetches when meetingId changes
-    // This function is kept for compatibility with onMeetingUpdated callback
     console.log('fetchMeetingDetails called - pagination hook will handle refetch');
   }, [meetingId]);
 
-  // Reset states when meetingId changes (prevent race conditions)
   useEffect(() => {
     setMeetingDetails(null);
     setMeetingSummary(null);
     setSummaryResponse(null);
     setError(null);
     setIsLoading(true);
-    // Reset auto-generation state to allow new meeting to be checked
     setHasCheckedAutoGen(false);
     setShouldAutoGenerate(false);
   }, [meetingId]);
@@ -164,14 +151,8 @@ function MeetingDetailsContent() {
     return () => { cancelled = true; };
   }, [meetingId]);
 
-  // Auto-generation check: runs when meeting is loaded with no summary
   useEffect(() => {
     const checkAutoGen = async () => {
-      // Only auto-generate if:
-      // 1. We have meeting details
-      // 2. No summary exists
-      // 3. Meeting has transcripts
-      // 4. Haven't checked yet
       if (
         meetingDetails &&
         !isLoading &&
@@ -205,7 +186,6 @@ function MeetingDetailsContent() {
     );
   }
 
-  // Show loading spinner while initial data loads
   if (isLoading || !meetingDetails || meetingDetails.id !== meetingId) {
     return <div className="flex items-center justify-center h-screen">
       <LoaderIcon className="animate-spin size-6 " />
@@ -220,13 +200,10 @@ function MeetingDetailsContent() {
     shouldAutoGenerate={shouldAutoGenerate}
     onAutoGenerateComplete={() => setShouldAutoGenerate(false)}
     onMeetingUpdated={async () => {
-      // Refetch meeting details to get updated title from backend
       await fetchMeetingDetails();
-      // Refetch meetings list to update sidebar
       await refetchMeetings();
     }}
     onRefetchTranscripts={refetch}
-    // Pagination props for efficient transcript loading
     segments={segments}
     hasMore={hasMore}
     isLoadingMore={isLoadingMore}

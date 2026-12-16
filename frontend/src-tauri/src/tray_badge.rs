@@ -18,9 +18,9 @@ pub enum TrayIndicator {
 pub const SIZE: u32 = 64;
 
 const WHITE: [u8; 3] = [255, 255, 255];
-const BLUE: [u8; 3] = [37, 99, 235]; // Tailwind blue-600, as in the activity bar.
-const RED: [u8; 3] = [239, 68, 68]; // red-500
-const AMBER: [u8; 3] = [245, 158, 11]; // amber-500
+const BLUE: [u8; 3] = [37, 99, 235];
+const RED: [u8; 3] = [239, 68, 68];
+const AMBER: [u8; 3] = [245, 158, 11];
 
 /// Returns `SIZE`×`SIZE` RGBA pixels: the downscaled base icon plus the badge.
 pub fn compose(base_rgba: &[u8], base_width: u32, base_height: u32, indicator: TrayIndicator) -> Vec<u8> {
@@ -29,14 +29,12 @@ pub fn compose(base_rgba: &[u8], base_width: u32, base_height: u32, indicator: T
         return canvas;
     }
 
-    // Badge in the bottom-right corner, large enough to read at 16 px.
     let (cx, cy, radius) = (45.0, 45.0, 18.5);
     paint(&mut canvas, WHITE, |x, y| circle(x, y, cx, cy, radius));
     match indicator {
         TrayIndicator::Recording => paint(&mut canvas, RED, |x, y| circle(x, y, cx, cy, radius - 4.0)),
         TrayIndicator::Paused => paint(&mut canvas, AMBER, |x, y| circle(x, y, cx, cy, radius - 4.0)),
         TrayIndicator::Listening => {
-            // Centre dot and two pairs of arcs: the "((•))" automatic-recording glyph.
             paint(&mut canvas, BLUE, |x, y| circle(x, y, cx, cy, 3.4));
             for arc_radius in [8.0, 13.5] {
                 paint(&mut canvas, BLUE, |x, y| arc(x, y, cx, cy, arc_radius, 2.6));
@@ -64,7 +62,6 @@ fn downscale(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
                 for x in x0..x1 {
                     let i = ((y * width + x) * 4) as usize;
                     let alpha = rgba[i + 3] as u64;
-                    // Premultiply so transparent pixels don't darken edges.
                     for c in 0..3 {
                         sum[c] += rgba[i + c] as u64 * alpha;
                     }
@@ -142,7 +139,6 @@ mod tests {
         assert_eq!(pixel(&paused, 45, 45), [245, 158, 11, 255]);
         let listening = compose(&base, 32, 32, TrayIndicator::Listening);
         assert_eq!(pixel(&listening, 45, 45), [37, 99, 235, 255]);
-        // Between the dot and the first arc the badge background is white.
         assert_eq!(pixel(&listening, 45, 39), [255, 255, 255, 255]);
     }
 }

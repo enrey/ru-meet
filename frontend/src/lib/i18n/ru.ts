@@ -419,7 +419,6 @@ export const ru: Record<string, Translation> = {
   "Automatic recording is unavailable on this platform": "Автозапись недоступна на этой платформе",
   "Could not change recording state": "Не удалось изменить состояние записи",
   "Failed to stop recording": "Не удалось остановить запись",
-  // Settings › General
   "Could not save preference": "Не удалось сохранить настройку",
   "Loading preferences...": "Загрузка настроек...",
   "Interface language": "Язык интерфейса",
@@ -479,11 +478,6 @@ export const ru: Record<string, Translation> = {
   "Diarization": "Диаризация",
   "Beta": "Бета",
 
-  // App layout
-  "A new database was created": "Создана новая база данных",
-  "The previous database was preserved in the database folder.": "Предыдущая база данных сохранена в папке базы данных.",
-  "No database files needed to be preserved.": "Сохранять файлы базы данных не потребовалось.",
-  "Could not reinitialize the database": "Не удалось пересоздать базу данных",
   "Could not open the database folder": "Не удалось открыть папку базы данных",
   "Please complete setup first": "Сначала завершите настройку",
   "You need to finish onboarding before you can start recording.": "Чтобы начать запись, завершите первоначальную настройку.",
@@ -492,13 +486,18 @@ export const ru: Record<string, Translation> = {
   "Please drop an audio file": "Перетащите аудиофайл",
   "Supported formats: {formats}": "Поддерживаемые форматы: {formats}",
   "Database could not be opened": "Не удалось открыть базу данных",
-  "Ru-Meet started without access to your local data. You can create a new database after preserving the existing files as a backup.": "Ru-Meet запущен без доступа к локальным данным. Можно создать новую базу данных, сохранив существующие файлы как резервную копию.",
-  "Reinitializing removes meetings, transcripts, notes, summaries, local settings, API keys, and license data from the active database. It does not delete audio recordings or downloaded models.": "Пересоздание удалит из активной базы встречи, транскрипты, заметки, саммари, локальные настройки, API-ключи и данные лицензии. Аудиозаписи и скачанные модели не удаляются.",
-  "Open backup folder": "Открыть папку с копией",
-  "Creating backup…": "Создание копии…",
-  "Back up and reinitialize": "Сохранить копию и пересоздать",
+  "Update Ru-Meet to open your recordings": "Обновите Ru-Meet, чтобы открыть записи",
+  "Your recordings are still in the existing database. Install a newer version of Ru-Meet to open it.": "Записи сохранены в вашей базе. Чтобы открыть её, установите более новую версию Ru-Meet.",
+  "Restart Ru-Meet to try opening the database again.": "Перезапустите Ru-Meet, чтобы ещё раз попробовать открыть базу.",
+  "Checking for updates...": "Проверяем обновления…",
+  "Installing the update…": "Устанавливаем обновление…",
+  "This installation is waiting for a newer published update. Check again later.": "Для этой сборки пока нет более нового обновления. Проверьте позже.",
+  "Update and open recordings": "Обновить и открыть записи",
+  "Restart Ru-Meet": "Перезапустить Ru-Meet",
+  "Open database folder": "Открыть папку базы",
+  "Error details": "Подробности ошибки",
+  "Required database migration {migration}": "База использует миграцию {migration}",
 
-  // Sidebar
   "Summary generation timed out after 15 minutes. Please try again or check your model configuration.": "Генерация саммари не завершилась за 15 минут. Попробуйте ещё раз или проверьте настройки модели.",
   "Unknown error": "Неизвестная ошибка",
   "Meeting deleted successfully": "Встреча удалена",
@@ -529,7 +528,6 @@ export const ru: Record<string, Translation> = {
   "About Ru-Meet": "О Ru-Meet",
   "About": "О программе",
 
-  // About, Beta, Speech, Diarization settings
   "You are running the latest version": "У вас последняя версия",
   "Failed to check for updates: {error}": "Не удалось проверить обновления: {error}",
   "Real-time notes and summaries that never leave your machine.": "Заметки и саммари в реальном времени, которые не покидают ваш компьютер.",
@@ -582,7 +580,6 @@ export const ru: Record<string, Translation> = {
   "Ready": "Готово",
   "Download": "Скачать",
 
-  // Recording & transcript settings
   "Microphone and system audio switched": "Микрофон и системный звук переключены",
   "Microphone switched": "Микрофон переключён",
   "System audio switched": "Системный звук переключён",
@@ -623,7 +620,6 @@ export const ru: Record<string, Translation> = {
   "Unlock to edit": "Разблокировать для изменения",
   "Lock to prevent editing": "Заблокировать изменение",
 
-  // Devices & summary model settings
   "Failed to load audio devices. Please check your system audio settings.": "Не удалось загрузить аудиоустройства. Проверьте системные настройки звука.",
   "No audio devices found to monitor": "Не найдено аудиоустройств для проверки",
   "Failed to start audio level monitoring": "Не удалось запустить контроль уровня звука",
@@ -658,7 +654,6 @@ export const ru: Record<string, Translation> = {
   "Summary Model Configuration": "Модель для саммари",
   "Configure the AI model used for generating meeting summaries.": "Настройте ИИ-модель, которая создаёт саммари встреч.",
 
-  // Audio backend & language picker
   "Failed to load backend options": "Не удалось загрузить варианты захвата",
   "Failed to change backend. Please try again.": "Не удалось сменить способ захвата. Попробуйте ещё раз.",
   "System Audio Backend": "Способ захвата системного звука",
@@ -677,7 +672,6 @@ export const ru: Record<string, Translation> = {
   "All Languages": "Все языки",
   "No matches": "Ничего не найдено",
 
-  // Language names
   "English": "Английский",
   "Chinese": "Китайский",
   "Traditional Chinese": "Китайский (традиционный)",
@@ -708,7 +702,6 @@ export const ru: Record<string, Translation> = {
   "Romanian": "Румынский",
   "Ukrainian": "Украинский",
 
-  // Transcription language
   "Language preference saved": "Язык сохранён",
   "Transcription language set to {language}": "Язык транскрипции: {language}",
   "Failed to save language preference": "Не удалось сохранить язык",
@@ -725,7 +718,6 @@ export const ru: Record<string, Translation> = {
   "All audio will be automatically translated to English. Best for multilingual meetings where you need English output.": "Вся речь будет автоматически переведена на английский. Подходит для многоязычных встреч, когда нужен результат на английском.",
   "Transcription will be optimized for": "Транскрипция оптимизирована для языка:",
 
-  // Language names (Whisper)
   "Catalan": "Каталанский",
   "Malay": "Малайский",
   "Urdu": "Урду",
@@ -797,7 +789,6 @@ export const ru: Record<string, Translation> = {
   "Javanese": "Яванский",
   "Sundanese": "Сунданский",
 
-  // Home page
   "Meeting recovered successfully!": "Встреча восстановлена!",
   "Transcripts and audio recovered": "Транскрипты и аудио восстановлены",
   "Transcripts recovered (no audio available)": "Транскрипты восстановлены (аудио нет)",
@@ -813,7 +804,6 @@ export const ru: Record<string, Translation> = {
   "Language selection is unavailable for Parakeet": "Выбор языка недоступен для Parakeet",
   "Parakeet detects the spoken language automatically and does not support manual language selection.": "Parakeet определяет язык речи автоматически и не поддерживает ручной выбор языка.",
 
-  // Home settings modals
   "Preferences": "Настройки",
   "AI Model Configuration": "Настройка ИИ-модели",
   "Summarization Model": "Модель для саммари",
@@ -836,7 +826,6 @@ export const ru: Record<string, Translation> = {
   "Transcription Performance Warning": "Предупреждение о производительности транскрипции",
   "Model ready! Closing window...": "Модель готова! Окно закрывается...",
 
-  // Recording controls
   "Failed to initialize recording. Please check the console for details.": "Не удалось инициализировать запись. Подробности в консоли.",
   "Failed to pause recording. Please check the console for details.": "Не удалось приостановить запись. Подробности в консоли.",
   "Failed to resume recording. Please check the console for details.": "Не удалось возобновить запись. Подробности в консоли.",
@@ -859,7 +848,6 @@ export const ru: Record<string, Translation> = {
   "Validating speech recognition...": "Проверка распознавания речи...",
   "Close alert": "Закрыть уведомление",
 
-  // Live capture & permissions
   "Could not load devices: {error}": "Не удалось загрузить устройства: {error}",
   "Could not switch microphone: {error}": "Не удалось переключить микрофон: {error}",
   "Could not switch system audio: {error}": "Не удалось переключить системный звук: {error}",
@@ -905,7 +893,6 @@ export const ru: Record<string, Translation> = {
   "Grant Screen Recording permission to Ru-Meet": "Разрешите Ru-Meet запись экрана",
   "Configure your audio routing in Audio MIDI Setup": "Настройте маршрутизацию звука в «Настройке Audio-MIDI»",
 
-  // Recording start/stop
   "Speech recognition could not initialize. Restart Ru-Meet. If the problem continues, repair or reinstall the app.": "Не удалось инициализировать распознавание речи. Перезапустите Ru-Meet. Если проблема сохранится, восстановите или переустановите приложение.",
   "Meeting": "Встреча",
   "Model download in progress": "Идёт загрузка модели",
@@ -921,7 +908,6 @@ export const ru: Record<string, Translation> = {
   "{count} transcript segments saved.": plural("count", "Сохранён {count} сегмент транскрипта.", "Сохранено {count} сегмента транскрипта.", "Сохранено {count} сегментов транскрипта."),
   "Recording was saved, but the UI could not refresh": "Запись сохранена, но интерфейс не обновился",
 
-  // Contexts
   "Starting recording...": "Запуск записи...",
   "Stopping recording...": "Остановка записи...",
   "Automatic meeting was shorter than 1 minute — the recording was not saved.": "Автоматическая встреча короче 1 минуты — запись не сохранена.",
@@ -940,13 +926,11 @@ export const ru: Record<string, Translation> = {
   "Model is now ready to use": "Модель готова к использованию",
   "Download failed: {model}": "Ошибка загрузки: {model}",
 
-  // Meeting details page
   "No meeting selected": "Встреча не выбрана",
   "Go Back": "Назад",
   "No transcript phrase was found at this time": "На этой отметке времени фраза в транскрипте не найдена",
   "Could not jump to transcript": "Не удалось перейти к транскрипту",
 
-  // Summary panel
   "Saved on this device for folderless meetings": "Сохранено на этом устройстве для встреч без папки",
   "Uses dominant transcript language": "Основной язык транскрипта",
   "Could not load saved summary language": "Не удалось загрузить сохранённый язык саммари",
@@ -964,7 +948,6 @@ export const ru: Record<string, Translation> = {
   "prompt {count}": "промпт {count}",
   "Reading the transcript…": "Чтение транскрипта…",
 
-  // Meeting details buttons
   "Read the summary aloud": "Озвучить саммари",
   "Resume reading": "Продолжить чтение",
   "Pause reading": "Приостановить чтение",
@@ -1044,7 +1027,6 @@ export const ru: Record<string, Translation> = {
   "Start post-processing": "Запустить",
   "Transcribe the recording again, then identify speakers and create the summary, as after a recording": "Распознать запись заново, затем определить спикеров и создать саммари — как после записи",
 
-  // Diarization progress & split view
   "Identifying speakers…": "Определяем спикеров…",
   "Waiting for speaker diarization…": "Диаризация в очереди…",
   "Speaker labels are ready": "Метки спикеров готовы",
@@ -1054,7 +1036,6 @@ export const ru: Record<string, Translation> = {
   "Transcript panel {percent} percent tall": "Высота панели транскрипта: {percent}%",
   "Resize transcript and summary vertically": "Изменить высоту транскрипта и саммари",
 
-  // Speaker names
   "Merged “{from}” into “{to}”": "«{from}» объединён с «{to}»",
   "Could not rename speaker": "Не удалось переименовать спикера",
   "Speaker name must be between 1 and 80 characters": "Имя спикера должно содержать от 1 до 80 символов",
@@ -1064,7 +1045,6 @@ export const ru: Record<string, Translation> = {
   "Save speaker name": "Сохранить имя спикера",
   "Cancel speaker rename": "Отменить переименование",
 
-  // Meeting player and speakers column
   "Folder": "Папка",
   "Identify speakers": "Определить спикеров",
   "No transcript yet": "Транскрипта пока нет",
@@ -1085,7 +1065,6 @@ export const ru: Record<string, Translation> = {
   "Open meeting": "Открыть встречу",
   "Stop and close player": "Остановить и закрыть плеер",
 
-  // Retranscribe dialog
   "Retranscription complete! {count} segments created.": plural("count", "Повторная транскрипция завершена! Создан {count} сегмент.", "Повторная транскрипция завершена! Создано {count} сегмента.", "Повторная транскрипция завершена! Создано {count} сегментов."),
   "Meeting folder path not available": "Путь к папке встречи недоступен",
   "Retranscription cancelled": "Повторная транскрипция отменена",
@@ -1108,7 +1087,6 @@ export const ru: Record<string, Translation> = {
   "Close": "Закрыть",
   "Try Again": "Повторить",
 
-  // AI summary
   "No Summary Generated Yet": "Саммари ещё не создано",
   "Generate an AI-powered summary of your meeting transcript to get key points, action items, and decisions.": "Создайте ИИ-саммари транскрипта встречи, чтобы получить ключевые моменты, задачи и решения.",
   "Add summary context — people involved, meeting overview, objectives…": "Добавьте контекст для саммари — участники, суть встречи, цели…",
@@ -1129,7 +1107,6 @@ export const ru: Record<string, Translation> = {
   "Delete block": "Удалить блок",
   "Type '/' for commands...": "Введите «/» для команд...",
 
-  // Meeting details hooks
   "Failed to fetch transcripts for copying": "Не удалось получить транскрипт для копирования",
   "No transcripts available to copy": "Нет транскрипта для копирования",
   "No summary content available to copy": "Нет содержимого саммари для копирования",
@@ -1183,11 +1160,9 @@ export const ru: Record<string, Translation> = {
   "Failed to stop summary generation": "Не удалось остановить создание саммари",
   "Generation is still running; waiting for its latest status.": "Генерация ещё идёт; ожидание её статуса.",
 
-  // Summary speech
   "Speech synthesis failed": "Ошибка синтеза речи",
   "Summary is empty": "Саммари пустое",
 
-  // Summary model settings
   "Invalid Ollama endpoint URL. Must start with http:// or https://": "Неверный адрес Ollama. Он должен начинаться с http:// или https://",
   "Failed to load OpenRouter models": "Не удалось загрузить модели OpenRouter",
   "Failed to load Built-in AI models": "Не удалось загрузить модели встроенного ИИ",
@@ -1237,7 +1212,6 @@ export const ru: Record<string, Translation> = {
   "with a size of": "размер",
   "Downloading...": "Загрузка...",
 
-  // Built-in AI models
   "Failed to load models": "Не удалось загрузить модели",
   "Model {model} downloaded successfully": "Модель {model} скачана",
   "Failed to download {model}": "Не удалось скачать {model}",
@@ -1260,7 +1234,6 @@ export const ru: Record<string, Translation> = {
   "Balanced model. Great quality/speed trade-off. Requires ~3.5GB RAM.": "Сбалансированная модель. Хороший баланс качества и скорости. Требует ~3,5 ГБ ОЗУ.",
   "Fastest model. Runs on any hardware with ~1GB RAM. Good for quick summaries.": "Самая быстрая модель. Работает на любом оборудовании с ~1 ГБ ОЗУ. Подходит для быстрых саммари.",
 
-  // GigaAM
   "GigaAM v3 is ready": "GigaAM v3 готов",
   "GigaAM v3 download failed": "Не удалось скачать GigaAM v3",
   "Failed to initialize GigaAM": "Не удалось инициализировать GigaAM",
@@ -1275,7 +1248,6 @@ export const ru: Record<string, Translation> = {
   "Load the model, check which provider it actually uses, then unload it again": "Загрузить модель, проверить, какой провайдер она использует, и выгрузить её",
   "Fast and accurate Russian speech recognition": "Быстрое и точное распознавание русской речи",
 
-  // Parakeet
   "GB": "ГБ",
   "Lightning": "Молния",
   "Compact": "Компактная",
@@ -1308,7 +1280,6 @@ export const ru: Record<string, Translation> = {
   "Cancellation requested": "Запрошена отмена",
   "Cancel download": "Отменить загрузку",
 
-  // Whisper
   "{model} download completed before cancellation": "Загрузка {model} завершилась до отмены",
   "Small": "Small",
   "Medium": "Средняя",
@@ -1340,7 +1311,6 @@ export const ru: Record<string, Translation> = {
   "Very Fast": "очень быстрая",
   "Ultra Fast": "сверхбыстрая",
 
-  // Onboarding
   "Preparing local storage…": "Подготовка локального хранилища…",
   "Your data never leaves your device": "Ваши данные не покидают устройство",
   "Intelligent summaries & insights": "Умные саммари и выводы",
@@ -1377,7 +1347,6 @@ export const ru: Record<string, Translation> = {
   "Access Granted": "Доступ разрешён",
   "Access Denied - Please grant in System Settings": "Доступ запрещён — разрешите его в системных настройках",
 
-  // Onboarding downloads & permissions
   "The transcription model is still downloading. You can continue and add it later.": "Модель транскрипции ещё загружается. Можно продолжить и добавить её позже.",
   "Failed to complete setup": "Не удалось завершить настройку",
   "Waiting": "Ожидание",
@@ -1397,7 +1366,6 @@ export const ru: Record<string, Translation> = {
   "I'll do this later": "Сделаю позже",
   "Recording won't work without permissions. You can grant them later in settings.": "Без разрешений запись работать не будет. Их можно выдать позже в настройках.",
 
-  // Misc libs
   "Recording Started": "Запись начата",
   "Inform all participants this meeting is being recorded.": "Сообщите всем участникам, что встреча записывается.",
   "Don't show this again": "Больше не показывать",
@@ -1407,7 +1375,6 @@ export const ru: Record<string, Translation> = {
   "Not Downloaded": "Не скачана",
   "Failed to save summary language on this device": "Не удалось сохранить язык саммари на этом устройстве",
 
-  // Import audio
   "Drop audio file to import": "Перетащите аудиофайл для импорта",
   "B": "Б",
   "KB": "КБ",
@@ -1433,7 +1400,6 @@ export const ru: Record<string, Translation> = {
   "Import": "Импортировать",
   "Open Meeting": "Открыть встречу",
 
-  // Import & recovery hooks
   "Could not apply default summary language": "Не удалось применить язык саммари по умолчанию",
   "The imported meeting was saved, but the default summary language was not applied.": "Импортированная встреча сохранена, но язык саммари по умолчанию не применён.",
   "Failed to validate file": "Не удалось проверить файл",
@@ -1445,7 +1411,6 @@ export const ru: Record<string, Translation> = {
   "Failed to load meeting details": "Не удалось загрузить данные встречи",
   "Failed to load transcripts": "Не удалось загрузить транскрипт",
 
-  // Transcript recovery
   "Failed to recover meeting. Please try again.": "Не удалось восстановить встречу. Попробуйте ещё раз.",
   "Failed to delete meeting. Please try again.": "Не удалось удалить встречу. Попробуйте ещё раз.",
   "Recover Interrupted Meetings": "Восстановление прерванных встреч",
@@ -1468,7 +1433,6 @@ export const ru: Record<string, Translation> = {
   "Recovering...": "Восстановление...",
   "Recover": "Восстановить",
 
-  // Summary language settings & updates
   "Summary Language": "Язык саммари",
   "Pin one language as the default for new meetings. Unpinned languages remain as quick-switch options in the summary generator. Auto uses the dominant transcript language.": "Закрепите язык по умолчанию для новых встреч. Незакреплённые языки остаются для быстрого переключения в генераторе саммари. «Авто» использует основной язык транскрипта.",
   "Unpin {language} as default": "Открепить {language} как язык по умолчанию",
@@ -1517,7 +1481,6 @@ export const ru: Record<string, Translation> = {
   "No published releases found": "Опубликованные выпуски не найдены",
   "Failed to load release notes: {error}": "Не удалось загрузить описание выпусков: {error}",
 
-  // Download progress toast
   "Network error - Check your internet connection": "Ошибка сети — проверьте подключение к интернету",
   "Server error - Download temporarily unavailable": "Ошибка сервера — загрузка временно недоступна",
   "Storage error - Check available disk space": "Ошибка хранилища — проверьте свободное место на диске",
@@ -1528,7 +1491,6 @@ export const ru: Record<string, Translation> = {
   "Transcription Model (Parakeet)": "Модель транскрипции (Parakeet)",
   "Summary Model ({model})": "Модель саммари ({model})",
 
-  // Transcript view & misc
   "Silence": "Тишина",
   "Stop playback": "Остановить воспроизведение",
   "Play this phrase": "Воспроизвести фразу",
@@ -1546,7 +1508,6 @@ export const ru: Record<string, Translation> = {
   "Delete section": "Удалить раздел",
   "Note not found": "Заметка не найдена",
 
-  // Backend progress messages
   "Import started": "Импорт начат",
   "Retranscription started": "Повторная транскрипция начата",
   "Creating meeting folder...": "Создание папки встречи...",
@@ -1575,7 +1536,6 @@ export const ru: Record<string, Translation> = {
   "transcribing": "транскрипция",
   "saving": "сохранение",
   "complete": "готово",
-  // Meetings library
   "Meetings": "Записи",
   "New recording": "Новая запись",
   "Search titles and transcripts": "Поиск по названию и тексту транскрипта",
@@ -1639,7 +1599,6 @@ export const ru: Record<string, Translation> = {
   "{minutes} min": "{minutes} мин",
   "{hours} h {minutes} min": "{hours} ч {minutes} мин",
   "{count} speakers": plural("count", "{count} спикер", "{count} спикера", "{count} спикеров"),
-  // Voice library
   "Voices": "Голоса",
   "Tasks left: {count}": "Осталось задач: {count}",
   "running: {count}": "в работе: {count}",

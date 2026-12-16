@@ -46,12 +46,9 @@ export function TranscriptRecoveryProvider({ children }: { children: React.React
     deleteRecoverableMeeting,
   } = useTranscriptRecovery();
 
-  // Startup recovery check
   useEffect(() => {
     const performStartupChecks = async () => {
       try {
-        // Skip recovery check if currently recording or processing stop
-        // This prevents the recovery dialog from showing when:
         if (recordingState.isRecording ||
           status === RecordingStatus.STOPPING ||
           status === RecordingStatus.PROCESSING_TRANSCRIPTS ||
@@ -60,22 +57,18 @@ export function TranscriptRecoveryProvider({ children }: { children: React.React
           return;
         }
 
-        // 1. Clean up old meetings (7+ days)
         try {
           await indexedDBService.deleteOldMeetings(7);
         } catch (error) {
           console.warn('⚠️ Failed to clean up old meetings:', error);
         }
 
-        // 2. Clean up saved meetings (24+ hours after save)
         try {
           await indexedDBService.deleteSavedMeetings(24);
         } catch (error) {
           console.warn('⚠️ Failed to clean up saved meetings:', error);
         }
 
-        // 3. Always check for recoverable meetings on startup
-        // Don't skip based on sessionStorage - we need to check every time
         await checkForRecoverableTranscripts();
       } catch (error) {
         console.error('Failed to perform startup checks:', error);
@@ -85,9 +78,7 @@ export function TranscriptRecoveryProvider({ children }: { children: React.React
     performStartupChecks();
   }, [checkForRecoverableTranscripts, recordingState.isRecording, status]);
 
-  // Watch for recoverable meetings changes and show dialog once per session
   useEffect(() => {
-    // Only show dialog if we have meetings and haven't shown it yet this session
     if (recoverableMeetings.length > 0) {
       const shownThisSession = sessionStorage.getItem('recovery_dialog_shown');
       if (!shownThisSession) {
@@ -97,7 +88,6 @@ export function TranscriptRecoveryProvider({ children }: { children: React.React
     }
   }, [recoverableMeetings]);
 
-  // Handle recovery with toast notifications and navigation
   const handleRecovery = async (meetingId: string) => {
     try {
       const result = await recoverMeeting(meetingId);
@@ -116,15 +106,12 @@ export function TranscriptRecoveryProvider({ children }: { children: React.React
           duration: 10000,
         });
 
-        // Refresh the meetings list to show the newly recovered meeting
         await refetchMeetings();
 
-        // If no more recoverable meetings, clear session flag so dialog can show again
         if (recoverableMeetings.length === 0) {
           sessionStorage.removeItem('recovery_dialog_shown');
         }
 
-        // Auto-navigate after a short delay
         if (result.meetingId) {
           setTimeout(() => {
             router.push(`/meeting-details?id=${result.meetingId}`);
@@ -139,11 +126,8 @@ export function TranscriptRecoveryProvider({ children }: { children: React.React
     }
   };
 
-  // Handle dialog close - clear session flag if no meetings left
   const handleDialogClose = () => {
     setShowRecoveryDialog(false);
-    // If user closes dialog and there are no more meetings, clear the flag
-    // This allows the dialog to show again next session if new meetings appear
     if (recoverableMeetings.length === 0) {
       sessionStorage.removeItem('recovery_dialog_shown');
     }

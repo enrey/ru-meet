@@ -9,20 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
 use tauri::{AppHandle, Manager, Runtime};
 
-// Global models directory path (set during app initialization), matching the
-// same `app_data_dir()`-based location whisper/parakeet/gigaam use. Populated
-// once via `set_models_directory` from `lib.rs`'s setup; a `cargo test`
-// context that never calls it falls back to a legacy per-user directory (see
-// `ensure_silero_model`) so tests keep working without a live Tauri app.
 static MODELS_DIR: StdMutex<Option<PathBuf>> = StdMutex::new(None);
 
-// Path to the model as bundled inside the app itself (see
-// `build/silero_vad.rs` and the `binaries/silero` resource mapping in
-// `tauri.windows.conf.json`) - Windows only for now. When this resolves to a
-// verified file, `ensure_silero_model` loads it directly from there and
-// never touches `MODELS_DIR` or the network at all; it's only a fallback
-// location (macOS/Linux, or a build that didn't bundle it) that goes
-// through `MODELS_DIR`/download.
 static BUNDLED_MODEL_PATH: StdMutex<Option<PathBuf>> = StdMutex::new(None);
 
 /// Initialize the models directory path using app_data_dir. Should be called
@@ -38,7 +26,7 @@ pub fn set_models_directory<R: Runtime>(app: &AppHandle<R>) {
         }
     }
 
-    let Ok(app_data_dir) = crate::portable::app_data_dir(app) else {
+    let Ok(app_data_dir) = crate::paths::app_data_dir(app) else {
         log::error!("Failed to get app data dir for Silero VAD models directory");
         return;
     };
@@ -55,14 +43,6 @@ pub fn set_models_directory<R: Runtime>(app: &AppHandle<R>) {
 const VAD_SAMPLE_RATE: u32 = 16000;
 const SILERO_FRAME_SIZE: usize = 512;
 const SILERO_CONTEXT_SIZE: usize = 64;
-// Pinned to a tagged release, not `master`: verified by direct inference test
-// against real speech (JFK "Ask not..." sample) that the current `master` /
-// v6.2.2 tag's silero_vad.onnx is degenerate - its "output" is essentially
-// constant regardless of the "input" tensor's content or amplitude (max
-// probability 0.0036 across an 11s speech clip that should score >0.9 during
-// speech). v5.1.2's model responds correctly (mean 0.55, 60% of frames >=0.5
-// on the same clip) and is what this is pinned to. Re-verify with a similar
-// test before ever bumping this.
 const SILERO_VAD_MODEL_URL: &str = "https://raw.githubusercontent.com/snakers4/silero-vad/v5.1.2/src/silero_vad/data/silero_vad.onnx";
 const SILERO_VAD_MODEL_SHA256: &str =
     "2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f";
@@ -81,8 +61,6 @@ impl SileroVad {
         let path = ensure_silero_model()?;
         let session = Session::builder()
             .map_err(|error| anyhow!("failed to create Silero VAD ONNX session: {error}"))?
-            // Silero evaluates one 32ms frame. Worker pools/spinning cost more
-            // than this small graph; match the official single-thread wrapper.
             .with_intra_threads(1)
             .map_err(|error| anyhow!("failed to configure Silero VAD threads: {error}"))?
             .with_inter_threads(1)
@@ -110,9 +88,6 @@ impl SileroVad {
 impl FrameClassifier for SileroVad {
     fn probability(&mut self, samples: &[f32]) -> Result<f32> {
         debug_assert_eq!(samples.len(), SILERO_FRAME_SIZE);
-        // Match the official v5 ONNX wrapper: each 32ms frame is preceded
-        // by 4ms from the previous frame. Recurrent state alone is insufficient,
-        // especially for quiet loopback speech after an output-device change.
         let mut input = Vec::with_capacity(SILERO_CONTEXT_SIZE + SILERO_FRAME_SIZE);
         input.extend_from_slice(&self.context);
         input.extend_from_slice(samples);
@@ -155,20 +130,13 @@ fn ensure_silero_model() -> Result<PathBuf> {
         ));
     }
 
-    // Load straight from the app's own install directory when it's bundled
-    // there (Windows only, for now - see `BUNDLED_MODEL_PATH`'s doc comment).
-    // No copying into `models_dir`, no network: this is the whole point of
-    // shipping it in the installer.
     if let Some(bundled) = BUNDLED_MODEL_PATH.lock().unwrap().clone() {
         return Ok(bundled);
     }
 
     let models_dir = match MODELS_DIR.lock().unwrap().clone() {
         Some(dir) => dir,
-        // No live Tauri app ever called `set_models_directory` (e.g. `cargo
-        // test`) - fall back to the pre-unification location rather than
-        // failing outright.
-        None => crate::portable::product_dir(
+        None => crate::paths::product_dir(
             dirs::data_dir()
                 .ok_or_else(|| anyhow!("could not determine the application data directory"))?,
         )
@@ -187,13 +155,6 @@ fn ensure_silero_model() -> Result<PathBuf> {
 
     fs::create_dir_all(&models_dir)?;
     let temporary_path = models_dir.join("silero_vad.onnx.download");
-    // `reqwest::blocking` spins up its own Tokio runtime internally and blocks
-    // on it; doing that from a thread that's already inside a (multi-threaded)
-    // Tokio runtime - which this function's callers all are, since VAD
-    // processor creation happens on the recording pipeline's async task -
-    // panics with "Cannot drop a runtime in a context where blocking is not
-    // allowed" the moment that inner runtime is torn down. `block_in_place`
-    // hands this thread off to blocking work without nesting a runtime.
     let bytes = tokio::task::block_in_place(|| -> Result<bytes::Bytes> {
         let response = reqwest::blocking::get(SILERO_VAD_MODEL_URL).map_err(|error| {
             anyhow!("failed to download the official Silero VAD model: {error}")
@@ -310,21 +271,17 @@ impl std::ops::DerefMut for ContinuousVadProcessor {
 pub fn extract_speech_16k(samples_mono_16k: &[f32]) -> Result<Vec<f32>> {
     let mut processor = ContinuousVadProcessor::new(16000, 400)?;
 
-    // Process all audio
     let mut all_segments = processor.process_audio(samples_mono_16k)?;
     let final_segments = processor.flush()?;
     all_segments.extend(final_segments);
 
-    // Concatenate all speech segments
     let mut result = Vec::new();
     let num_segments = all_segments.len();
     for segment in &all_segments {
         result.extend_from_slice(&segment.samples);
     }
 
-    // Apply balanced energy filtering for very short segments
     if result.len() < 1600 {
-        // Less than 100ms at 16kHz
         let input_energy: f32 =
             samples_mono_16k.iter().map(|&x| x * x).sum::<f32>() / samples_mono_16k.len() as f32;
         let rms = input_energy.sqrt();
@@ -333,9 +290,6 @@ pub fn extract_speech_16k(samples_mono_16k: &[f32]) -> Result<Vec<f32>> {
             .map(|&x| x.abs())
             .fold(0.0f32, f32::max);
 
-        // BALANCED FIX: Lowered thresholds to preserve quiet speech while still filtering silence
-        // Previous aggressive values (0.08/0.15) were discarding valid quiet speech
-        // New values (0.03/0.08) are more balanced - catch quiet speech, reject pure silence
         if rms < 0.2 || peak < 0.20 {
             info!("-----VAD detected silence/noise (RMS: {:.6}, Peak: {:.6}), skipping to prevent hallucinations-----", rms, peak);
             return Ok(Vec::new());
@@ -381,9 +335,8 @@ where
 
     let total_samples = samples_mono_16k.len();
 
-    // For large files (>1 minute at 16kHz = 960,000 samples), process in chunks with progress logging
     const LARGE_FILE_THRESHOLD: usize = 960_000;
-    const CHUNK_SIZE: usize = 160_000; // 10 seconds at 16kHz
+    const CHUNK_SIZE: usize = 160_000;
 
     let mut all_segments = Vec::new();
 
@@ -406,7 +359,6 @@ where
             let segments = processor.process_audio(chunk)?;
             let elapsed = start_time.elapsed();
 
-            // Debug log for chunk processing details
             debug!(
                 "VAD: Chunk {}/{} processed in {:?}, found {} segments",
                 chunk_count,
@@ -415,7 +367,6 @@ where
                 segments.len()
             );
 
-            // Warn if chunk processing took too long (>1 second)
             if elapsed.as_secs() > 1 {
                 warn!(
                     "VAD: Chunk {} took {:?} - possible performance issue",
@@ -428,7 +379,6 @@ where
             processed += chunk.len();
             let progress = ((processed * 100) / total_samples) as u32;
 
-            // Call progress callback every 5%
             if progress >= last_progress + 5 {
                 debug!(
                     "VAD: Progress {}% ({} segments found so far)",
@@ -436,7 +386,6 @@ where
                     all_segments.len()
                 );
 
-                // Check for cancellation
                 if !progress_callback(progress, all_segments.len()) {
                     info!("VAD: Cancelled by callback at {}%", progress);
                     return Err(anyhow!("VAD processing cancelled"));
@@ -454,7 +403,6 @@ where
             all_segments.len()
         );
     } else {
-        // Small file - process all at once
         all_segments = processor.process_audio(samples_mono_16k)?;
         let final_segments = processor.flush()?;
         all_segments.extend(final_segments);
@@ -507,29 +455,24 @@ mod tests {
         let total_samples = (duration_seconds * sample_rate as f32) as usize;
         let mut samples = vec![0.0f32; total_samples];
 
-        // Create speech-like patterns: bursts of sine waves with varying amplitude
-        // Speech every 10 seconds for 5 seconds
-        let speech_interval = 10.0; // seconds between speech starts
-        let speech_duration = 5.0; // seconds of speech
+        let speech_interval = 10.0;
+        let speech_duration = 5.0;
 
         for i in 0..total_samples {
             let time = i as f32 / sample_rate as f32;
             let cycle_time = time % speech_interval;
 
-            // Speech occurs in the first `speech_duration` seconds of each cycle
             if cycle_time < speech_duration {
-                // Generate speech-like signal: multiple frequencies with amplitude modulation
-                let freq1 = 200.0 + (time * 50.0).sin() * 100.0; // Varying fundamental
-                let freq2 = freq1 * 2.0; // Harmonic
-                let freq3 = freq1 * 3.0; // Another harmonic
+                let freq1 = 200.0 + (time * 50.0).sin() * 100.0;
+                let freq2 = freq1 * 2.0;
+                let freq3 = freq1 * 3.0;
 
-                let amplitude = 0.3 + 0.1 * (time * 5.0).sin(); // Amplitude modulation
+                let amplitude = 0.3 + 0.1 * (time * 5.0).sin();
                 samples[i] = amplitude
                     * (0.5 * (2.0 * std::f32::consts::PI * freq1 * time).sin()
                         + 0.3 * (2.0 * std::f32::consts::PI * freq2 * time).sin()
                         + 0.2 * (2.0 * std::f32::consts::PI * freq3 * time).sin());
             }
-            // else: silence (already 0.0)
         }
 
         samples
@@ -538,7 +481,6 @@ mod tests {
     #[test]
     #[ignore = "needs a live ONNX Runtime; see _REQUIRES_ONNX_RUNTIME"]
     fn test_vad_chunked_vs_single_processing() {
-        // Generate 60 seconds of audio with speech patterns at 16kHz
         let audio = generate_test_audio_with_speech(60.0, 16000);
         println!(
             "Generated {} samples ({:.1}s)",
@@ -546,15 +488,13 @@ mod tests {
             audio.len() as f32 / 16000.0
         );
 
-        // Process all at once (like small files)
         let segments_single = get_speech_chunks(&audio, 2000).expect("Single processing failed");
         println!("Single processing found {} segments", segments_single.len());
 
-        // Process in chunks (like large files)
         let segments_chunked =
             get_speech_chunks_with_progress(&audio, 2000, |progress, segments| {
                 println!("Chunked progress: {}%, {} segments", progress, segments);
-                true // Don't cancel
+                true
             })
             .expect("Chunked processing failed");
         println!(
@@ -562,8 +502,6 @@ mod tests {
             segments_chunked.len()
         );
 
-        // Both should find the same number of segments (approximately)
-        // Allow some variance due to chunk boundary effects
         let diff = (segments_single.len() as i32 - segments_chunked.len() as i32).abs();
         assert!(
             diff <= 1,
@@ -577,7 +515,6 @@ mod tests {
     #[test]
     #[ignore = "needs a live ONNX Runtime; see _REQUIRES_ONNX_RUNTIME"]
     fn test_vad_large_file_progress() {
-        // Generate 120 seconds (2 minutes) of audio - triggers large file threshold
         let audio = generate_test_audio_with_speech(120.0, 16000);
         let total_samples = audio.len();
         println!(
@@ -586,7 +523,6 @@ mod tests {
             total_samples as f32 / 16000.0
         );
 
-        // This should trigger the large file path (>960,000 samples)
         assert!(
             total_samples > 960_000,
             "Audio should be large enough to trigger chunked processing"
@@ -595,7 +531,7 @@ mod tests {
         let mut progress_updates = Vec::new();
         let segments = get_speech_chunks_with_progress(&audio, 2000, |progress, segments| {
             progress_updates.push((progress, segments));
-            true // Don't cancel
+            true
         })
         .expect("Processing failed");
 
@@ -605,9 +541,6 @@ mod tests {
             progress_updates.len()
         );
 
-        // The synthetic signal is not real speech, so Silero may merge it into
-        // one long segment. This test is specifically for the large-file path:
-        // it must still emit speech and report monotonic progress through 100%.
         assert!(!segments.is_empty(), "Expected at least one speech segment");
         assert!(
             segments.iter().all(|segment| !segment.samples.is_empty()
@@ -615,7 +548,6 @@ mod tests {
             "Expected all speech segments to contain audio with positive duration"
         );
 
-        // Should have received progress updates
         assert!(
             !progress_updates.is_empty(),
             "Expected progress updates for large file"
@@ -639,12 +571,10 @@ mod tests {
     fn test_vad_cancellation() {
         let audio = generate_test_audio_with_speech(120.0, 16000);
 
-        // Cancel at 50%
         let result = get_speech_chunks_with_progress(&audio, 2000, |progress, _| {
-            progress < 50 // Cancel when reaching 50%
+            progress < 50
         });
 
-        // Should return error due to cancellation
         assert!(result.is_err(), "Expected cancellation error");
         let err_msg = result.unwrap_err().to_string();
         assert!(
@@ -657,15 +587,12 @@ mod tests {
     #[test]
     #[ignore = "needs a live ONNX Runtime; see _REQUIRES_ONNX_RUNTIME"]
     fn test_vad_continuous_processor_state_across_chunks() {
-        // Test that VAD state is correctly maintained across chunk boundaries
         let mut processor =
             ContinuousVadProcessor::new(16000, 2000).expect("Failed to create processor");
 
-        // Generate audio with a speech segment that spans a chunk boundary
-        let chunk_size = 160_000; // 10 seconds
-        let audio = generate_test_audio_with_speech(30.0, 16000); // 30 seconds
+        let chunk_size = 160_000;
+        let audio = generate_test_audio_with_speech(30.0, 16000);
 
-        // Process in 10-second chunks
         let mut all_segments = Vec::new();
         for (i, chunk) in audio.chunks(chunk_size).enumerate() {
             let segments = processor.process_audio(chunk).expect("Processing failed");
@@ -678,13 +605,11 @@ mod tests {
             all_segments.extend(segments);
         }
 
-        // Flush remaining
         let final_segments = processor.flush().expect("Flush failed");
         all_segments.extend(final_segments);
 
         println!("Total segments found: {}", all_segments.len());
 
-        // Should find speech segments
         assert!(
             all_segments.len() >= 1,
             "Expected at least 1 speech segment"
@@ -694,11 +619,6 @@ mod tests {
     #[test]
     #[ignore = "needs a live ONNX Runtime; see _REQUIRES_ONNX_RUNTIME"]
     fn test_vad_400ms_vs_2000ms_segmentation() {
-        // Demonstrates why 2000ms redemption is needed for batch processing:
-        // 400ms creates excessive fragmentation, 2000ms bridges natural pauses.
-        //
-        // Audio pattern: 60s with 5s speech / 5s silence cycles
-        // Natural pauses within speech (sentence gaps) are 500ms-1.5s
         let audio = generate_test_audio_with_speech(60.0, 16000);
 
         let segments_400 = get_speech_chunks(&audio, 400).expect("400ms processing failed");
@@ -710,7 +630,6 @@ mod tests {
             segments_2000.len()
         );
 
-        // 2000ms should produce fewer or equal segments (bridges more pauses)
         assert!(
             segments_2000.len() <= segments_400.len(),
             "2000ms redemption ({} segments) should not produce more segments than 400ms ({} segments)",
@@ -718,11 +637,9 @@ mod tests {
             segments_400.len()
         );
 
-        // Verify segments have reasonable durations with 2000ms
         for (i, seg) in segments_2000.iter().enumerate() {
             let duration_ms = seg.end_timestamp_ms - seg.start_timestamp_ms;
             println!("2000ms segment {}: {:.0}ms duration", i, duration_ms);
-            // Each segment should be at least 250ms (min_speech_time)
             assert!(
                 duration_ms >= 200.0,
                 "Segment {} too short: {:.0}ms",
@@ -761,7 +678,6 @@ mod tests {
     #[test]
     #[ignore = "needs a live ONNX Runtime; see _REQUIRES_ONNX_RUNTIME"]
     fn test_speech_start_sample_never_exceeds_processed_samples() {
-        // 20s of silence, then 3s of speech still running when the buffer ends.
         let audio = generate_late_speech_audio(20.0, 3.0, 16000);
 
         let mut processor =

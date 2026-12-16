@@ -18,29 +18,27 @@ export const ComplianceNotification: React.FC<ComplianceNotificationProps> = ({
   recordingButtonRef,
 }) => {
   const [isVisible, setIsVisible] = useState(false);
-  const [position, setPosition] = useState({ top: 0, left: 0, width: 192 }); // Default width
+  const [position, setPosition] = useState({ top: 0, left: 0, width: 192 });
 
   useEffect(() => {
     if (isOpen) {
       setIsVisible(true);
       
-      // Calculate position relative to recording button
       if (recordingButtonRef?.current) {
         const buttonRect = recordingButtonRef.current.getBoundingClientRect();
         const buttonWidth = buttonRect.width;
-        const notificationWidth = buttonWidth * 1.5; // 1.5x the button width
+        const notificationWidth = buttonWidth * 1.5;
         
         setPosition({
-          top: buttonRect.top - 100, // 100px above the button
-          left: buttonRect.left + (buttonWidth - notificationWidth) / 2, // Center the notification relative to button
+          top: buttonRect.top - 100,
+          left: buttonRect.left + (buttonWidth - notificationWidth) / 2,
           width: notificationWidth,
         });
       } else {
-        // Fallback position if no button ref
         setPosition({
-          top: window.innerHeight - 200, // Near bottom of screen
-          left: window.innerWidth - 250, // Near right edge
-          width: 192, // Default width
+          top: window.innerHeight - 200,
+          left: window.innerWidth - 250,
+          width: 192,
         });
       }
     }
@@ -72,7 +70,6 @@ export const ComplianceNotification: React.FC<ComplianceNotificationProps> = ({
       }}
     >
       <div className="bg-white border border-slate-200 rounded-lg shadow-lg p-3">
-        {/* Header with close button */}
         <div className="flex items-start justify-between mb-2">
           <div className="flex items-center gap-1">
             <AlertTriangle className="h-3 w-3 text-amber-500 flex-shrink-0" />
@@ -88,7 +85,6 @@ export const ComplianceNotification: React.FC<ComplianceNotificationProps> = ({
           </button>
         </div>
 
-        {/* Content */}
         <div className="mb-2">
           <p className="text-xs text-slate-600 mb-1">
             Inform participants about recording.
@@ -100,7 +96,6 @@ export const ComplianceNotification: React.FC<ComplianceNotificationProps> = ({
           </div>
         </div>
 
-        {/* Actions */}
         <div className="flex gap-1">
           <Button
             variant="outline"

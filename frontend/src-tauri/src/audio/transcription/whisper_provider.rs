@@ -1,7 +1,3 @@
-// audio/transcription/whisper_provider.rs
-//
-// Whisper transcription provider implementation.
-
 use super::provider::{TranscriptResult, TranscriptionError, TranscriptionProvider};
 use async_trait::async_trait;
 use std::sync::Arc;

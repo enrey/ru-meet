@@ -70,7 +70,6 @@ export function useTranscriptSearch({
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-    // goTo changes with the loaded window; only a new query starts a search.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [meetingId, query]);
 

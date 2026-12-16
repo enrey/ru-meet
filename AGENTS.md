@@ -47,7 +47,7 @@
 - The `ndarray-linalg` `[patch.crates-io]` entry must stay (root `Cargo.toml` explains it): it points at `crates/ndarray-linalg-nalgebra`, a pure-Rust nalgebra shim, because the real crate needs an Intel MKL blob on x86_64 and a Fortran compiler on Apple Silicon.
 - `polyvoice` (>= 1.0) caps input at one hour by default; `diarization.rs` raises it via `.max_audio_samples(MAX_DIARIZATION_SAMPLES)`, which must stay.
 - Completed speaker turns are stored in `diarization_turns`; the meeting timeline reads them independently of paginated transcript segments.
-- Resolve application/model storage through `frontend/src-tauri/src/portable.rs` and Tauri path APIs; do not hardcode OS paths or introduce an independent data root.
+- Resolve application/model storage through `frontend/src-tauri/src/paths.rs` and Tauri path APIs; do not hardcode OS paths or introduce an independent data root.
 
 ## Critical Invariants
 
@@ -58,13 +58,14 @@
 - Never call `reqwest::blocking` directly on a Tokio worker; use `tokio::task::block_in_place` as in `frontend/src-tauri/src/audio/vad.rs`.
 - SQL migrations are immutable exact-byte inputs. New `crates/ru-meet-storage/migrations/*.sql` files must use LF as enforced by `.gitattributes`; never rewrite an applied migration.
 - Recording `audio.mp4` holds three AAC streams in fixed order: mix, microphone, system (ADR 0005). Every ffmpeg remux of it must pass `-map 0`, or the source streams are silently dropped; single-stream files (older or imported) fall back to the mix.
+- No new `//` or `/* */` comments in Rust/TS (ADR 0016): record decisions in a Russian ADR, hacks in `docs/audit/comment-debt.md`; `node scripts/check-comments.mjs` (in CI) fails when a file's count exceeds `scripts/comment-baseline.json`, and `--update` lowers it after a cleanup (`/delete-comment <path>`).
 - Use `perf_debug!`/`perf_trace!` for hot-path Rust logging and keep the `microphone`/`system` audio-device terminology.
 
 ## Release Notes
 
-- Set the app version with `pnpm version:set X.Y.Z` from `frontend/`; it updates `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` (read by CI and `scripts/build_portable.ps1`) and `Cargo.lock` together.
+- Set the app version with `pnpm version:set X.Y.Z` from `frontend/`; it updates `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` (read by CI) and `Cargo.lock` together.
 - `.github/workflows/release.yml` creates a draft release; publishing it for updater visibility remains manual.
-- Keep executable-name assumptions in `.github/workflows/` and `scripts/build_portable.ps1` synchronized with `mainBinaryName`.
+- Keep executable-name assumptions in `.github/workflows/` synchronized with `mainBinaryName`.
 
 ## Commits
 

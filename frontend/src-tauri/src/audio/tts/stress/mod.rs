@@ -22,7 +22,6 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 const REVISION: &str = "b78ae5ea1e62beaf138bed1865cd8c3b0b5ca855";
 const OMOGRAPH_DIR: &str = "nn/nn_omograph/tiny2";
-// The accent network's 40-token training limit includes BOS and EOS.
 const ACCENT_MAX_CHARS: usize = 38;
 const ACCENT_MIN_SCORE: f32 = 0.55;
 
@@ -133,7 +132,6 @@ fn shared(root: &Path) -> Result<Arc<Stresser>, String> {
         return Ok(loaded.clone());
     }
     crate::ensure_onnx_runtime_available().map_err(|error| error.to_string())?;
-    // ort panics when its dynamic runtime cannot be loaded.
     let loaded = std::panic::catch_unwind(|| -> Result<Stresser, String> {
         Ok(Stresser { rules: Rules::load(root)?, model: Model::load(root)? })
     })

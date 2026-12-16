@@ -12,7 +12,7 @@ import { translate as t } from '@/lib/i18n';
  */
 export async function showRecordingNotification(): Promise<void> {
   try {
-    const { Store } = await import('@/lib/portableStore');
+    const { Store } = await import('@/lib/dataDirStore');
     const store = await Store.load('preferences.json');
     const showNotification = await store.get<boolean>('show_recording_notification') ?? true;
 
@@ -38,7 +38,7 @@ export async function showRecordingNotification(): Promise<void> {
             <button
               onClick={async () => {
                 if (dontShowAgain) {
-                  const { Store } = await import('@/lib/portableStore');
+                  const { Store } = await import('@/lib/dataDirStore');
                   const store = await Store.load('preferences.json');
                   await store.set('show_recording_notification', false);
                   await store.save();
@@ -57,6 +57,5 @@ export async function showRecordingNotification(): Promise<void> {
     }
   } catch (notificationError) {
     console.error('Failed to show recording notification:', notificationError);
-    // Don't fail the recording if notification fails
   }
 }

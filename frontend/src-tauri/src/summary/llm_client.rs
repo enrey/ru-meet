@@ -23,14 +23,12 @@ async fn await_or_cancel<T>(
     }
 }
 
-// Generic structure for OpenAI-compatible API chat messages
 #[derive(Debug, Serialize)]
 pub struct ChatMessage {
     pub role: String,
     pub content: String,
 }
 
-// Generic structure for OpenAI-compatible API chat requests
 #[derive(Debug, Serialize)]
 pub struct ChatRequest {
     pub model: String,
@@ -80,7 +78,6 @@ pub fn build_openai_compat_chat_body(
     })
 }
 
-// Generic structure for OpenAI-compatible API chat responses
 #[derive(Deserialize, Debug)]
 pub struct ChatResponse {
     pub choices: Vec<Choice>,
@@ -101,7 +98,6 @@ pub struct MessageContent {
     pub reasoning_content: Option<String>,
 }
 
-// Claude-specific request structure
 #[derive(Debug, Serialize)]
 pub struct ClaudeRequest {
     pub model: String,
@@ -110,7 +106,6 @@ pub struct ClaudeRequest {
     pub messages: Vec<ChatMessage>,
 }
 
-// Claude-specific response structure
 #[derive(Deserialize, Debug)]
 pub struct ClaudeChatResponse {
     pub content: Vec<ClaudeChatContent>,
@@ -325,7 +320,6 @@ async fn generate_summary_once(
     top_p: Option<f32>,
     cancellation_token: Option<&CancellationToken>,
 ) -> Result<LlmCompletion, String> {
-    // Check if cancelled before starting
     if let Some(token) = cancellation_token {
         if token.is_cancelled() {
             return Err("Summary generation was cancelled".to_string());
@@ -382,12 +376,10 @@ async fn generate_summary_once(
             )
         }
         LLMProvider::BuiltInAI => {
-            // This case is handled earlier with early returns
             unreachable!("BuiltInAI is handled before this match statement")
         }
     };
 
-    // Add authorization header for non-Claude providers
     if provider != &LLMProvider::Claude {
         headers.insert(
             header::AUTHORIZATION,
@@ -403,7 +395,6 @@ async fn generate_summary_once(
             .map_err(|_| "Invalid content type".to_string())?,
     );
 
-    // Build request body based on provider
     let request_body = if provider != &LLMProvider::Claude {
         build_openai_compat_chat_body(
             provider,
@@ -418,8 +409,6 @@ async fn generate_summary_once(
         serde_json::json!(ClaudeRequest {
             system: system_prompt.to_string(),
             model: model_name.to_string(),
-            // Shared budget: on models with thinking enabled by default this
-            // covers thinking tokens as well as the answer.
             max_tokens: 8192,
             messages: vec![ChatMessage {
                 role: "user".to_string(),
@@ -434,7 +423,6 @@ async fn generate_summary_once(
         model_name
     );
 
-    // Send request with timeout and cancellation support
     let request_future = client
         .post(api_url.clone())
         .headers(headers.clone())
@@ -442,7 +430,6 @@ async fn generate_summary_once(
         .timeout(REQUEST_TIMEOUT_DURATION)
         .send();
 
-    // Use tokio::select to race between cancellation and request completion
     let response = if let Some(token) = cancellation_token {
         tokio::select! {
             result = request_future => {
@@ -538,7 +525,6 @@ async fn generate_summary_once(
         ));
     }
 
-    // Parse response based on provider
     if provider == &LLMProvider::Claude {
         let chat_response =
             await_or_cancel(response.json::<ClaudeChatResponse>(), cancellation_token)

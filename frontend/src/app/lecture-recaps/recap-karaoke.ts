@@ -52,7 +52,6 @@ export function useRecapBlockKaraoke(player: ReturnType<typeof useMeetingPlayer>
       lineRef.current = line;
     }
 
-    // A word said but not written as such (a number read out) keeps the one before it lit.
     let target = -1;
     for (let k = at; k >= 0 && target < 0; k -= 1) target = line.written[k];
     if (target < 0) return clear();

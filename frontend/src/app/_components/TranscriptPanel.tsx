@@ -21,7 +21,6 @@ import { useI18n } from '@/lib/i18n';
  */
 
 interface TranscriptPanelProps {
-  // indicates stop-processing state for transcripts; derived from backend statuses.
   isProcessingStop: boolean;
   isStopping: boolean;
 }
@@ -30,7 +29,6 @@ export function TranscriptPanel({
   isProcessingStop,
   isStopping,
 }: TranscriptPanelProps) {
-  // Contexts
   const { transcripts, copyTranscript } = useTranscripts();
   const { isRecording, isPaused } = useRecordingState();
   const { checkPermissions, isChecking, hasSystemAudio, hasMicrophone } = usePermissionCheck();
@@ -45,7 +43,6 @@ export function TranscriptPanel({
     }
   };
 
-  // Convert transcripts to segments for virtualized view
   const segments = useMemo(() =>
     transcripts.map(transcript => ({
       id: transcript.id,
@@ -60,7 +57,6 @@ export function TranscriptPanel({
 
   return (
     <div className="w-full min-h-0 border-r border-slate-200 bg-white flex flex-col overflow-hidden">
-      {/* Title area - Sticky header */}
       <div className="shrink-0 z-10 bg-white p-4 border-slate-200">
         <div className="flex flex-col space-y-3">
           <div className="flex  flex-col space-y-2">
@@ -99,7 +95,6 @@ export function TranscriptPanel({
 
       <div className="shrink-0 px-4 pb-3"><RealtimeTranscriptionSwitch /></div>
 
-      {/* Permission Warning - Not needed on Linux */}
       {!isRecording && !isChecking && !isLinux && (
         <div className="flex justify-center px-4 pt-4">
           <PermissionWarning
@@ -111,7 +106,6 @@ export function TranscriptPanel({
         </div>
       )}
 
-      {/* Transcript content */}
       <div className="flex-1 min-h-0 pb-20">
         <div className="flex justify-center h-full">
           <div className="w-2/3 max-w-[750px] h-full">

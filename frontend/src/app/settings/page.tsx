@@ -16,7 +16,6 @@ import { DiarizationSettings } from '@/components/DiarizationSettings';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useI18n } from '@/lib/i18n';
 
-// Tabs configuration (constant)
 const TABS = [
   { value: 'general', label: 'General', icon: Settings2 },
   { value: 'recording', label: 'Recordings', icon: Mic },
@@ -32,7 +31,6 @@ export default function SettingsPage() {
   const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
   const { t } = useI18n();
 
-  // Animation state for tabs
   const [activeTab, setActiveTab] = useState('general');
   const tabRefs = useRef<(HTMLAnchorElement | null)[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -40,7 +38,6 @@ export default function SettingsPage() {
   const reduceMotion = useReducedMotion();
   const [underlineStyle, setUnderlineStyle] = useState({ left: 0, width: 0 });
 
-  // Load saved transcript configuration on mount
   useEffect(() => {
     const loadTranscriptConfig = async () => {
       try {
@@ -60,7 +57,6 @@ export default function SettingsPage() {
     loadTranscriptConfig();
   }, [setTranscriptModelConfig]);
 
-  // Update underline position when active tab changes
   useLayoutEffect(() => {
     const activeIndex = TABS.findIndex(tab => tab.value === activeTab);
     const activeTabElement = tabRefs.current[activeIndex];
@@ -107,7 +103,6 @@ export default function SettingsPage() {
     };
   }, []);
 
-  // Links from elsewhere in the app can open a specific settings section.
   useEffect(() => {
     const index = TABS.findIndex(tab => `#${tab.value}` === window.location.hash);
     if (index < 0) return;
@@ -135,7 +130,6 @@ export default function SettingsPage() {
 
   return (
     <div className="h-full min-h-0 bg-slate-50 flex flex-col overflow-hidden">
-      {/* Fixed Header */}
       <div className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-8 py-6">
           <div className="flex items-center gap-4">
@@ -184,7 +178,6 @@ export default function SettingsPage() {
         </div>
       </nav>
 
-      {/* All sections share one scroll container and stay mounted. */}
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         <div className="max-w-6xl mx-auto px-4 sm:px-8 py-6">
           {TABS.map((tab, index) => (

@@ -127,7 +127,6 @@ pub fn pieces(chunk: &str) -> Vec<Piece> {
         rest = &after[close + CLOSE.len_utf8()..];
         let value: u32 = marker.get(1..).and_then(|v| v.parse().ok()).unwrap_or(0);
         match marker.chars().next() {
-            // An expression tag is said with the words, by the model that reads it.
             Some('t') => said.push_str(&format!("<|{}|>", &marker[1..])),
             Some('p') => {
                 push_said(&mut pieces, &mut said);
@@ -177,7 +176,6 @@ fn strip_markdown(markdown: &str) -> Vec<String> {
         if inside_code_block {
             continue;
         }
-        // Tables and horizontal rules carry no speakable content.
         let is_rule = line.len() >= 3 && line.chars().all(|c| matches!(c, '-' | '*' | '_'));
         if line.starts_with('|') || is_rule {
             continue;
@@ -195,8 +193,6 @@ fn strip_markdown(markdown: &str) -> Vec<String> {
             continue;
         }
 
-        // A heading or a bullet is its own utterance: end it with a full stop
-        // so the model pauses instead of running into the next line.
         if text.ends_with(['.', '!', '?', ':', ';', CLOSE]) {
             lines.push(text);
         } else {
@@ -214,7 +210,6 @@ fn strip_leading_markers(line: &str) -> String {
             .trim_start_matches(['#', '>', '-', '*', '+'])
             .trim_start();
         let trimmed = match trimmed.split_once(". ") {
-            // "1. Пункт" - a numbered bullet, not a sentence.
             Some((prefix, tail))
                 if !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_digit()) =>
             {
@@ -230,7 +225,6 @@ fn strip_leading_markers(line: &str) -> String {
 }
 
 fn strip_links(line: &str) -> String {
-    // `[label](url)` keeps the label; the url is never speakable.
     let mut output = String::with_capacity(line.len());
     let mut rest = line;
     while let Some(open) = rest.find("](") {
@@ -326,7 +320,6 @@ fn split_long_sentence(sentence: &str) -> Vec<String> {
 /// the text itself pauses.
 pub fn summary_to_chunks(markdown: &str) -> Vec<(usize, String)> {
     let mut chunks: Vec<(usize, String)> = Vec::new();
-    // Markup with no words of its own joins the sentence before it, or the next one.
     let mut pending = String::new();
 
     for (index, paragraph) in strip_markdown(&protect_markup(markdown)).iter().enumerate() {

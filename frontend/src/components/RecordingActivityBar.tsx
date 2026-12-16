@@ -26,7 +26,6 @@ export function RecordingActivityBar() {
   const enabled = preferences?.autoRecordSupported && preferences.autoRecordMeetings;
   const noSources = sourceMutes?.microphone === true && sourceMutes.system === true;
   const listening = enabled && !noSources;
-  // Nothing is listened to while waiting, so the sources describe what will be recorded.
   const autoLabel = noSources ? t('Automatic recording (disabled, no sources)') : t('Automatic recording');
   const autoSources = !sourceMutes || noSources ? null
     : !sourceMutes.microphone && !sourceMutes.system ? t('will record microphone and system')
@@ -47,7 +46,6 @@ export function RecordingActivityBar() {
     state.setStatus(RecordingStatus.STOPPING);
     try {
       const result = await recordingService.stopRecording();
-      // The global provider refreshes the saved meeting from recording-stopped.
       if (!result) state.setStatus(RecordingStatus.IDLE);
     } catch (error) {
       state.setStatus(RecordingStatus.ERROR, String(error));

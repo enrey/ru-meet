@@ -19,7 +19,6 @@ pub const DEFAULT_GIGAAM_MODEL: &str = "gigaam-v3-e2e-ctc";
 ///
 /// Format: (name, filename, size_mb, accuracy, speed, description)
 pub const WHISPER_MODEL_CATALOG: &[(&str, &str, u32, &str, &str, &str)] = &[
-    // Standard f16 models (full precision)
     (
         "tiny",
         "ggml-tiny.bin",
@@ -68,7 +67,6 @@ pub const WHISPER_MODEL_CATALOG: &[(&str, &str, u32, &str, &str, &str)] = &[
         "Slow",
         "Most Accurate, latest large model",
     ),
-    // Q5_1 quantized models (balanced speed/accuracy, slightly better quality than Q5_0)
     (
         "tiny-q5_1",
         "ggml-tiny-q5_1.bin",
@@ -93,7 +91,6 @@ pub const WHISPER_MODEL_CATALOG: &[(&str, &str, u32, &str, &str, &str)] = &[
         "Fast",
         "Quantized small model, faster than f16 version",
     ),
-    // Q5_0 quantized models (balanced speed/accuracy)
     (
         "medium-q5_0",
         "ggml-medium-q5_0.bin",

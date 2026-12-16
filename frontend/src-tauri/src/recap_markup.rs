@@ -97,14 +97,12 @@ fn align(text: &[String], answer: &[String]) -> (Vec<usize>, usize) {
         }
         let next_agrees =
             |a: usize, b: usize| b >= answer.len() || a >= text.len() || text[a] == answer[b];
-        // Text words the model dropped.
         if let Some(skip) = (1..=WINDOW)
             .find(|&d| text.get(i + d) == Some(&answer[j]) && next_agrees(i + d + 1, j + 1))
         {
             i += skip;
             continue;
         }
-        // Words the model added.
         if let Some(extra) =
             (1..=WINDOW).find(|&d| i < text.len() && answer.get(j + d) == Some(&text[i]))
         {
@@ -112,7 +110,6 @@ fn align(text: &[String], answer: &[String]) -> (Vec<usize>, usize) {
             j += extra;
             continue;
         }
-        // A word the model changed.
         positions.push(i.min(text.len()));
         i = (i + 1).min(text.len());
         j += 1;
@@ -168,7 +165,6 @@ struct Insert {
 pub fn transplant(text: &str, answer: &str) -> Option<String> {
     let text_words = words(text);
     let mut answer_words = Vec::new();
-    // Each tag: the count of answer words before it, whether it ends its line, what it asks.
     let mut tags: Vec<(usize, bool, Piece)> = Vec::new();
     let mut offset = 0;
     for (range, piece) in markup_tags(answer) {
@@ -193,7 +189,6 @@ pub fn transplant(text: &str, answer: &str) -> Option<String> {
     let mut inserts: Vec<Insert> = Vec::new();
     for (before, line_end, piece) in tags {
         let next = positions[before.min(positions.len() - 1)];
-        // A tag ending its line stays with the words before it, not the next paragraph.
         let (point, after) = if before > 0 && (line_end || next > last) {
             (point_after(text, text_words[positions[before - 1].min(last)].end), true)
         } else {
@@ -208,7 +203,6 @@ pub fn transplant(text: &str, answer: &str) -> Option<String> {
             });
         let insert = &mut inserts[index];
         match piece {
-            // At one place the longer pause and the last tempo win.
             Piece::Pause(ms) => insert.pause = Some(insert.pause.map_or(ms, |known| known.max(ms))),
             Piece::Rate(rate) => insert.rate = Some(rate),
             Piece::Say(_) => {}

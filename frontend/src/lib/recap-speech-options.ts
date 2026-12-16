@@ -15,8 +15,6 @@ export interface RecapSpeechOptions {
 const STORAGE_KEY = 'recap-speech-options';
 const CHANGE_EVENT = 'recap-speech-options-change';
 
-// Off by default, so audio already voiced keeps playing from its cache; «ё» is
-// on, since a missed «ё» is simply misread by every model.
 const DEFAULT_OPTIONS: RecapSpeechOptions = { stress: false, yo: true, normalizeText: false, evenLoudness: false };
 
 export function getRecapSpeechOptions(): RecapSpeechOptions {
@@ -38,7 +36,6 @@ export function setRecapSpeechOptions(options: RecapSpeechOptions) {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(options));
   } catch {
-    // Storage unavailable: the choice lasts until the page reloads.
   }
   window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
 }

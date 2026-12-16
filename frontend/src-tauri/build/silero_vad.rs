@@ -6,9 +6,6 @@ use std::{
     path::Path,
 };
 
-// Keep in sync with `SILERO_VAD_MODEL_URL`/`_SHA256`/`_SIZE` in
-// `src/audio/vad.rs` - see that file for why this is pinned to v5.1.2
-// instead of `master`.
 const MODEL_URL: &str = "https://raw.githubusercontent.com/snakers4/silero-vad/v5.1.2/src/silero_vad/data/silero_vad.onnx";
 const MODEL_SHA256: &str = "2623a2953f6ff3d2c1e61740c6cdb7168133479b267dfef114a4a3cc5bdd788f";
 const MODEL_SIZE: u64 = 2_327_524;

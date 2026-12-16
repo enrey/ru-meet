@@ -1,15 +1,12 @@
 import { useI18n } from '@/lib/i18n';
 
 interface StatusOverlaysProps {
-  // Status flags
-  isProcessing: boolean;      // Processing transcription after recording stops
-  isSaving: boolean;          // Saving transcript to database
+  isProcessing: boolean;
+  isSaving: boolean;
 
-  // Layout
-  sidebarCollapsed: boolean;  // For responsive margin calculation
+  sidebarCollapsed: boolean;
 }
 
-// Internal reusable component for individual status overlays
 interface StatusOverlayProps {
   show: boolean;
   message: string;
@@ -38,7 +35,6 @@ function StatusOverlay({ show, message, sidebarCollapsed }: StatusOverlayProps) 
   );
 }
 
-// Main exported component - renders multiple status overlays
 export function StatusOverlays({
   isProcessing,
   isSaving,
@@ -47,14 +43,12 @@ export function StatusOverlays({
   const { t } = useI18n();
   return (
     <>
-      {/* Processing status overlay - shown after recording stops while finalizing transcription */}
       <StatusOverlay
         show={isProcessing}
         message={t('Finalizing transcription...')}
         sidebarCollapsed={sidebarCollapsed}
       />
 
-      {/* Saving status overlay - shown while saving transcript to database */}
       <StatusOverlay
         show={isSaving}
         message={t('Saving transcript...')}

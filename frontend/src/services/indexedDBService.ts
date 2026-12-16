@@ -6,30 +6,29 @@
 
 import type { WordTiming } from '@/types';
 
-// Database schema interfaces
 export interface MeetingMetadata {
-  meetingId: string;          // Primary key: "meeting-{timestamp}"
-  title: string;              // Meeting title
-  startTime: number;          // Unix timestamp (ms)
-  lastUpdated: number;        // Unix timestamp (ms)
-  transcriptCount: number;    // Number of transcript segments
-  savedToSQLite: boolean;     // Flag: saved to backend DB
-  folderPath?: string;        // Path to recording folder
+  meetingId: string;
+  title: string;
+  startTime: number;
+  lastUpdated: number;
+  transcriptCount: number;
+  savedToSQLite: boolean;
+  folderPath?: string;
 }
 
 export interface StoredTranscript {
-  id?: number;                // Auto-increment primary key
-  meetingId: string;          // Foreign key to meetings store
-  text: string;               // Transcript text
-  timestamp: string;          // ISO 8601 timestamp
-  confidence: number;         // Whisper confidence score
-  sequenceId: number;         // Sequence number for ordering
-  storedAt: number;           // Unix timestamp when saved
-  audio_start_time?: number;  // Recording-relative start time in seconds
-  audio_end_time?: number;    // Recording-relative end time in seconds
-  duration?: number;          // Duration in seconds
+  id?: number;
+  meetingId: string;
+  text: string;
+  timestamp: string;
+  confidence: number;
+  sequenceId: number;
+  storedAt: number;
+  audio_start_time?: number;
+  audio_end_time?: number;
+  duration?: number;
   words?: WordTiming[];
-  [key: string]: any;         // Allow additional fields from TranscriptUpdate
+  [key: string]: any;
 }
 
 class IndexedDBService {
@@ -42,12 +41,10 @@ class IndexedDBService {
    * Initialize database connection
    */
   async init(): Promise<void> {
-    // Return existing promise if initialization is in progress
     if (this.initPromise) {
       return this.initPromise;
     }
 
-    // Return immediately if already initialized
     if (this.db) {
       return Promise.resolve();
     }
@@ -69,14 +66,12 @@ class IndexedDBService {
         request.onupgradeneeded = (event) => {
           const db = (event.target as IDBOpenDBRequest).result;
 
-          // Create meetings store
           if (!db.objectStoreNames.contains('meetings')) {
             const meetingsStore = db.createObjectStore('meetings', { keyPath: 'meetingId' });
             meetingsStore.createIndex('lastUpdated', 'lastUpdated', { unique: false });
             meetingsStore.createIndex('savedToSQLite', 'savedToSQLite', { unique: false });
           }
 
-          // Create transcripts store
           if (!db.objectStoreNames.contains('transcripts')) {
             const transcriptsStore = db.createObjectStore('transcripts', {
               keyPath: 'id',
@@ -95,8 +90,6 @@ class IndexedDBService {
     return this.initPromise;
   }
 
-  // Meeting operations
-
   /**
    * Save or update meeting metadata
    */
@@ -113,14 +106,11 @@ class IndexedDBService {
         transaction.onabort = () => reject(transaction.error ?? new Error('Recovery metadata transaction aborted'));
         const request = store.get(metadata.meetingId);
         request.onsuccess = () => {
-          // A late folder/title update must never resurrect an already saved
-          // recording. Read and merge within the same write transaction.
           store.put({ ...metadata, savedToSQLite: metadata.savedToSQLite || request.result?.savedToSQLite === true });
         };
       });
     } catch (error) {
       console.warn('Failed to save meeting metadata to IndexedDB:', error);
-      // Fail silently - don't interrupt recording
     }
   }
 
@@ -159,10 +149,8 @@ class IndexedDBService {
         const request = store.getAll();
         request.onsuccess = () => {
           const allMeetings = request.result as MeetingMetadata[];
-          // Filter for unsaved meetings (savedToSQLite = false)
           const unsavedMeetings = allMeetings.filter(m => m.savedToSQLite === false);
 
-          // Sort by most recent first
           unsavedMeetings.sort((a, b) => b.lastUpdated - a.lastUpdated);
           resolve(unsavedMeetings);
         };
@@ -215,10 +203,8 @@ class IndexedDBService {
       const meetingsStore = transaction.objectStore('meetings');
       const transcriptsStore = transaction.objectStore('transcripts');
 
-      // Delete transcripts
       await this.deleteTranscriptsForMeetingInternal(transcriptsStore, meetingId);
 
-      // Delete meeting
       await new Promise<void>((resolve, reject) => {
         const request = meetingsStore.delete(meetingId);
         request.onsuccess = () => resolve();
@@ -229,8 +215,6 @@ class IndexedDBService {
       throw error;
     }
   }
-
-  // Transcript operations
 
   /**
    * Save a transcript segment
@@ -249,14 +233,12 @@ class IndexedDBService {
       const transcriptsStore = transaction.objectStore('transcripts');
       const meetingsStore = transaction.objectStore('meetings');
 
-      // Save transcript
       await new Promise<void>((resolve, reject) => {
         const request = transcriptsStore.add(storedTranscript);
         request.onsuccess = () => resolve();
         request.onerror = () => reject(request.error);
       });
 
-      // Update meeting metadata
       const meeting = await new Promise<MeetingMetadata | null>((resolve, reject) => {
         const request = meetingsStore.get(meetingId);
         request.onsuccess = () => resolve(request.result || null);
@@ -274,7 +256,6 @@ class IndexedDBService {
       }
     } catch (error) {
       console.warn('Failed to save transcript to IndexedDB:', error);
-      // Fail silently - don't interrupt recording
     }
   }
 
@@ -293,7 +274,6 @@ class IndexedDBService {
         const request = index.getAll(meetingId);
         request.onsuccess = () => {
           const transcripts = request.result as StoredTranscript[];
-          // Sort by sequence ID
           transcripts.sort((a, b) => a.sequenceId - b.sequenceId);
           resolve(transcripts);
         };
@@ -327,8 +307,6 @@ class IndexedDBService {
     }
   }
 
-  // Cleanup operations
-
   /**
    * Delete meetings older than specified days
    * @param daysOld Number of days threshold
@@ -343,7 +321,6 @@ class IndexedDBService {
       const meetingsStore = transaction.objectStore('meetings');
       const transcriptsStore = transaction.objectStore('transcripts');
 
-      // Get all meetings
       const allMeetings = await new Promise<MeetingMetadata[]>((resolve, reject) => {
         const request = meetingsStore.getAll();
         request.onsuccess = () => resolve(request.result);
@@ -354,10 +331,8 @@ class IndexedDBService {
 
       for (const meeting of allMeetings) {
         if (meeting.lastUpdated < cutoffTime) {
-          // Delete transcripts
           await this.deleteTranscriptsForMeetingInternal(transcriptsStore, meeting.meetingId);
 
-          // Delete meeting
           await new Promise<void>((resolve, reject) => {
             const request = meetingsStore.delete(meeting.meetingId);
             request.onsuccess = () => resolve();
@@ -390,24 +365,20 @@ class IndexedDBService {
       const meetingsStore = transaction.objectStore('meetings');
       const transcriptsStore = transaction.objectStore('transcripts');
 
-      // Get all meetings and filter for saved ones
       const allMeetings = await new Promise<MeetingMetadata[]>((resolve, reject) => {
         const request = meetingsStore.getAll();
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
 
-      // Filter for saved meetings (savedToSQLite = true)
       const savedMeetings = allMeetings.filter(m => m.savedToSQLite === true);
 
       let deletedCount = 0;
 
       for (const meeting of savedMeetings) {
         if (meeting.lastUpdated < cutoffTime) {
-          // Delete transcripts
           await this.deleteTranscriptsForMeetingInternal(transcriptsStore, meeting.meetingId);
 
-          // Delete meeting
           await new Promise<void>((resolve, reject) => {
             const request = meetingsStore.delete(meeting.meetingId);
             request.onsuccess = () => resolve();
@@ -453,5 +424,4 @@ class IndexedDBService {
   }
 }
 
-// Export singleton instance
 export const indexedDBService = new IndexedDBService();

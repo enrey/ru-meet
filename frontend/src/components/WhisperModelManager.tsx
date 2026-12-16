@@ -38,22 +38,18 @@ export function ModelManager({
   const [cancellingModels, setCancellingModels] = useState<Set<string>>(new Set());
   const [hasUserSelection, setHasUserSelection] = useState(false);
 
-  // Refs for stable callbacks
   const onModelSelectRef = useRef(onModelSelect);
   const autoSaveRef = useRef(autoSave);
 
-  // Progress throttle map to prevent rapid updates
   const progressThrottleRef = useRef<Map<string, { progress: number; timestamp: number }>>(new Map());
   const cancellationReconciliationModelsRef = useRef<Set<string>>(new Set());
   const cancellationReconcileTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  // Update refs when props change
   useEffect(() => {
     onModelSelectRef.current = onModelSelect;
     autoSaveRef.current = autoSave;
   }, [onModelSelect, autoSave]);
 
-  // Load persisted downloading state from localStorage
   const getPersistedDownloadingModels = (): Set<string> => {
     try {
       const saved = localStorage.getItem('downloading-models');
@@ -63,7 +59,6 @@ export function ModelManager({
     }
   };
 
-  // Persist downloading state to localStorage
   const updateDownloadingModels = (updater: (prev: Set<string>) => Set<string>) => {
     setDownloadingModels(prev => {
       const newSet = updater(prev);
@@ -136,7 +131,6 @@ export function ModelManager({
     void reconcile();
   };
 
-  // Initialize models
   useEffect(() => {
     if (initialized) return;
 
@@ -146,7 +140,6 @@ export function ModelManager({
         await WhisperAPI.init();
         const modelList = await WhisperAPI.getAvailableModels();
 
-        // Apply persisted downloading states
         const persistedDownloading = getPersistedDownloadingModels();
         const modelsWithDownloadState = modelList.map(model => {
           if (persistedDownloading.has(model.name) && model.status !== 'Available') {
@@ -188,7 +181,6 @@ export function ModelManager({
     initializeModels();
   }, [initialized, selectedModel, onModelSelect]);
 
-  // Set up event listeners for download progress
   useEffect(() => {
     let unlistenProgress: (() => void) | null = null;
     let unlistenComplete: (() => void) | null = null;
@@ -197,7 +189,6 @@ export function ModelManager({
     const setupListeners = async () => {
       console.log('[ModelManager] Setting up event listeners...');
 
-      // Download progress with throttling
       unlistenProgress = await listen<{ modelName: string; progress: number }>(
         'model-download-progress',
         (event) => {
@@ -205,7 +196,6 @@ export function ModelManager({
           const now = Date.now();
           const throttleData = progressThrottleRef.current.get(modelName);
 
-          // Throttle: only update if 300ms passed OR progress jumped by 5%+
           const shouldUpdate = !throttleData ||
             now - throttleData.timestamp > 300 ||
             Math.abs(progress - throttleData.progress) >= 5;
@@ -225,7 +215,6 @@ export function ModelManager({
         }
       );
 
-      // Download complete
       unlistenComplete = await listen<{ modelName: string }>(
         'model-download-complete',
         (event) => {
@@ -249,7 +238,6 @@ export function ModelManager({
             return newSet;
           });
 
-          // Clean up throttle data
           progressThrottleRef.current.delete(modelName);
 
           toast.success(`${getModelIcon(model?.accuracy || 'Good')} ${translate('{model} ready!', { model: displayName })}`, {
@@ -257,7 +245,6 @@ export function ModelManager({
             duration: 4000
           });
 
-          // Auto-select after download using stable refs
           if (onModelSelectRef.current) {
             onModelSelectRef.current(modelName);
             if (autoSaveRef.current) {
@@ -267,7 +254,6 @@ export function ModelManager({
         }
       );
 
-      // Download error
       unlistenError = await listen<{ modelName: string; error: string }>(
         'model-download-error',
         (event) => {
@@ -290,7 +276,6 @@ export function ModelManager({
             return newSet;
           });
 
-          // Clean up throttle data
           progressThrottleRef.current.delete(modelName);
 
           toast.error(translate('Failed to download {model}', { model: displayName }), {
@@ -318,7 +303,7 @@ export function ModelManager({
       cancellationReconcileTimersRef.current.clear();
       cancellationReconciliationModelsRef.current.clear();
     };
-  }, []); // Empty dependency array - listeners use refs for stable callbacks
+  }, []);
 
   const saveModelSelection = async (modelName: string) => {
     try {
@@ -346,8 +331,6 @@ export function ModelManager({
         return;
       }
 
-      // A worker can finish between the user's click and the cancellation command
-      // acquiring its owner. Reconcile instead of overwriting a valid Available state.
       reconcileCancellation(modelName);
     } catch (err) {
       console.error('Failed to cancel download:', err);
@@ -422,7 +405,6 @@ export function ModelManager({
     try {
       await WhisperAPI.deleteCorruptedModel(modelName);
 
-      // Refresh models list
       const modelList = await WhisperAPI.getAvailableModels();
       setModels(modelList);
 
@@ -431,7 +413,6 @@ export function ModelManager({
         duration: 3000
       });
 
-      // If deleted model was selected, clear selection
       if (selectedModel === modelName && onModelSelect) {
         onModelSelect('');
       }
@@ -488,7 +469,6 @@ export function ModelManager({
 
   return (
     <div className={`space-y-3 ${className}`}>
-      {/* Basic Models */}
       <div className="space-y-3">
         {basicModels.map((model) => {
           const isRecommended = model.name === 'base';
@@ -514,7 +494,6 @@ export function ModelManager({
         })}
       </div>
 
-      {/* Advanced Models */}
       {advancedModels.length > 0 && (
         <Accordion type="single" collapsible className="w-full">
           <AccordionItem value="advanced-models">
@@ -548,7 +527,6 @@ export function ModelManager({
         </Accordion>
       )}
 
-      {/* Helper text */}
       {selectedModel && (
         <motion.div
           initial={{ opacity: 0, y: -5 }}
@@ -562,7 +540,6 @@ export function ModelManager({
   );
 }
 
-// Model Card Component
 interface ModelCardProps {
   model: ModelInfo;
   isSelected: boolean;
@@ -621,7 +598,6 @@ function ModelCard({
         if (isAvailable) onSelect();
       }}
     >
-      {/* Recommended Badge */}
       {isRecommended && (
         <div className="absolute -top-2 -right-2 bg-indigo-600 text-white text-xs px-2 py-0.5 rounded-full font-medium">
           {t('Recommended')}
@@ -631,7 +607,6 @@ function ModelCard({
       <div className="p-3">
         <div className="flex items-start justify-between mb-2">
           <div className="flex-1">
-            {/* Model Name and Tagline */}
             <div className="flex items-center gap-2 flex-wrap mb-2">
               <span className="text-2xl">{getModelIcon(model.accuracy)}</span>
               <h3 className="font-semibold text-slate-900">{displayName}</h3>
@@ -658,7 +633,6 @@ function ModelCard({
               )}
             </div>
 
-            {/* Model Specs */}
             <div className="flex items-center space-x-4 text-sm text-slate-600 ml-9 mt-1.5">
               <span className="flex items-center space-x-1">
                 <span>📦</span>
@@ -675,7 +649,6 @@ function ModelCard({
             </div>
           </div>
 
-          {/* Status/Action */}
           <div className="ml-4 flex items-center gap-2">
             {isAvailable && (
               <>
@@ -755,7 +728,6 @@ function ModelCard({
           </div>
         </div>
 
-        {/* Full-width Download Progress Bar - PROMINENT */}
         {downloadProgress !== null && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}

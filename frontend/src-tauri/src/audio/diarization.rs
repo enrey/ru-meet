@@ -47,10 +47,6 @@ const PYANNOTE_WESPEAKER_MODEL_FILES: [&str; 8] = [
     "plda_phi_computed.npy",
     "plda_transform.npy",
 ];
-// speakrs pins this revision of its model repository, so the app downloads the
-// exact bundle the linked crate version expects. Sizes come from that revision
-// and double as the integrity check, since HuggingFace serves no per-file hash
-// on the resolve endpoint.
 const SPEAKRS_MODEL_REVISION: &str = "a785ebdbe6313868088c36c93d9efa71c470bd34";
 const SPEAKRS_MODEL_FILES: [(&str, u64); 10] = [
     ("segmentation-3.0.onnx", 5_916_308),
@@ -64,8 +60,6 @@ const SPEAKRS_MODEL_FILES: [(&str, u64); 10] = [
     ("plda_mean1.npy", 2_176),
     ("plda_mean2.npy", 640),
 ];
-// NVIDIA publishes the checkpoint; this is its ONNX conversion maintained by
-// parakeet-rs, which is the native Rust inference implementation used below.
 const SORTFORMER_V2_MODEL_URL: &str = "https://huggingface.co/altunenes/parakeet-rs/resolve/main/diar_streaming_sortformer_4spk-v2.onnx";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -173,8 +167,6 @@ impl DiarizationEngine for SpeakrsEngine {
         }
         crate::ensure_onnx_runtime_available()?;
 
-        // Loading the FP32 WeSpeaker ResNet34 is itself slow enough to look
-        // like a stall, so time the two phases separately.
         let loading = Instant::now();
         let mut pipeline =
             OwnedDiarizationPipeline::from_dir(Self::model_dir()?, ExecutionMode::Cpu)
@@ -193,9 +185,6 @@ impl DiarizationEngine for SpeakrsEngine {
             inference.elapsed().as_secs_f64(),
             result.segments.len()
         );
-        // These are merged per-speaker turns and may overlap during crosstalk;
-        // `apply_speaker_turns` resolves that by longest overlap, the same way
-        // it does for the other engines.
         Ok(result
             .segments
             .into_iter()
@@ -227,10 +216,6 @@ impl DiarizationEngine for PyannoteWeSpeakerEngine {
     fn diarize(&self, samples: &[f32]) -> Result<Vec<SpeakerTurn>> {
         let pipeline = Pipeline::builder()
             .profile(Profile::Balanced)
-            // polyvoice defaults to refusing anything over an hour, a guard
-            // aimed at untrusted buffers reaching its C FFI and Python
-            // bindings. Our audio is a recording the app just made and decoded
-            // in-process, so raise it rather than fail a long meeting outright.
             .max_audio_samples(MAX_DIARIZATION_SAMPLES)
             .with_models_from(Self::model_registry()?)
             .build()
@@ -322,7 +307,6 @@ fn collapse_minor_speakers(turns: Vec<SpeakerTurn>) -> Vec<SpeakerTurn> {
         return turns;
     }
 
-    // Rank by speech time so the busiest speakers can be exempted outright.
     let mut ranked: Vec<(&str, f64)> = spoken.iter().map(|(name, secs)| (*name, *secs)).collect();
     ranked.sort_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(right.0)));
 
@@ -335,7 +319,6 @@ fn collapse_minor_speakers(turns: Vec<SpeakerTurn>) -> Vec<SpeakerTurn> {
         .map(|(name, _)| (*name).to_owned())
         .collect();
 
-    // Collapsing one speaker just renames them and loses which one they were.
     if minor.len() < 2 {
         return turns;
     }
@@ -360,9 +343,6 @@ fn collapse_minor_speakers(turns: Vec<SpeakerTurn>) -> Vec<SpeakerTurn> {
         })
         .collect();
 
-    // Relabelling can leave several `Others` slivers back to back, which would
-    // show up as separate blocks on the timeline. Join only the ones that touch
-    // or overlap, so merging never swallows another speaker's time in between.
     collapsed.sort_by(|left, right| left.start.total_cmp(&right.start));
     let mut merged: Vec<SpeakerTurn> = Vec::with_capacity(collapsed.len());
     for turn in collapsed {
@@ -536,7 +516,7 @@ fn set_meeting_job_status(meeting_id: &str, outcome: Option<DiarizationOutcome>,
 
 pub fn load_diarization_settings<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let store = app
-        .store(crate::portable::store_path("diarization-settings.json"))
+        .store(crate::paths::store_path("diarization-settings.json"))
         .map_err(|error| error.to_string())?;
     if let Some(value) = store.get("settings") {
         let settings: DiarizationSettings =
@@ -556,7 +536,7 @@ pub fn set_diarization_settings<R: Runtime>(
 ) -> Result<(), String> {
     engine_for_id(&settings.engine).map_err(|error| error.to_string())?;
     let store = app
-        .store(crate::portable::store_path("diarization-settings.json"))
+        .store(crate::paths::store_path("diarization-settings.json"))
         .map_err(|error| error.to_string())?;
     store.set(
         "settings",
@@ -647,9 +627,6 @@ pub async fn get_meeting_speaker_turns<R: Runtime>(
 ) -> Result<Vec<SpeakerTurn>, String> {
     let pool = state.db_manager.pool();
 
-    // Self-heal meetings whose turns were saved without reaching the transcript
-    // rows; otherwise the timeline shows speakers the transcript never got, and
-    // renaming one of them appears to do nothing.
     match TranscriptsRepository::backfill_speakers_from_turns(pool, &meeting_id).await {
         Ok(0) => {}
         Ok(updated) => {
@@ -1004,7 +981,7 @@ fn spawn_progress_heartbeat<R: Runtime>(
     tauri::async_runtime::spawn(async move {
         let started = Instant::now();
         let mut ticker = tokio::time::interval(Duration::from_secs(5));
-        ticker.tick().await; // the first tick completes immediately
+        ticker.tick().await;
 
         while !flag.load(Ordering::Relaxed) {
             ticker.tick().await;
@@ -1376,12 +1353,9 @@ mod collapse_tests {
     fn finds_short_turns_without_transcript() {
         let turns = vec![
             turn(0.0, 10.0, "А"),
-            // Inside a transcribed row: not a gap.
             turn(3.0, 3.5, "Б"),
-            // In silence between rows: a gap, merged with its overlap.
             turn(12.0, 12.6, "Б"),
             turn(12.4, 13.0, "А"),
-            // Too short and too long.
             turn(20.0, 20.2, "Б"),
             turn(30.0, 40.0, "Б"),
         ];
@@ -1400,9 +1374,7 @@ mod collapse_tests {
         let centroids = [
             ("Speaker 1", vec![1.0, 0.0]),
             ("Speaker 2", vec![0.0, 1.0]),
-            // Same voice as Speaker 1.
             ("Speaker 3", vec![0.8, 0.6]),
-            // Nobody alike: stays for the duration rule.
             ("Speaker 4", vec![0.6, -0.8]),
         ]
         .into_iter()
@@ -1415,7 +1387,6 @@ mod collapse_tests {
 
     #[test]
     fn merges_the_tail_of_one_phrase_speakers() {
-        // Two real speakers plus three that barely register.
         let turns = vec![
             turn(0.0, 1800.0, "Speaker 1"),
             turn(1800.0, 3000.0, "Speaker 2"),
@@ -1433,7 +1404,6 @@ mod collapse_tests {
 
     #[test]
     fn keeps_a_brief_speaker_when_the_recording_is_long() {
-        // 0.9% of speech, but 65s in absolute terms - a real participant.
         let turns = vec![
             turn(0.0, 3600.0, "Speaker 1"),
             turn(3600.0, 7135.0, "Speaker 2"),
@@ -1450,7 +1420,6 @@ mod collapse_tests {
 
     #[test]
     fn leaves_a_single_minor_speaker_alone() {
-        // Collapsing one speaker only renames them, losing who they were.
         let turns = vec![
             turn(0.0, 600.0, "Speaker 1"),
             turn(600.0, 1200.0, "Speaker 2"),
@@ -1462,7 +1431,6 @@ mod collapse_tests {
 
     #[test]
     fn never_collapses_every_speaker() {
-        // Heavily fragmented: each speaker is tiny, but the busiest must stay.
         let turns: Vec<SpeakerTurn> = (0..40)
             .map(|i| turn(i as f64, i as f64 + 0.5, &format!("Speaker {i}")))
             .collect();
@@ -1479,7 +1447,6 @@ mod collapse_tests {
         let turns = vec![
             turn(0.0, 1800.0, "Speaker 1"),
             turn(1800.0, 3000.0, "Speaker 2"),
-            // Two brief speakers back to back, then a gap with Speaker 1.
             turn(3000.0, 3002.0, "Speaker 3"),
             turn(3002.0, 3004.0, "Speaker 4"),
             turn(3004.0, 3100.0, "Speaker 1"),
@@ -1561,9 +1528,9 @@ pub(crate) fn models_root() -> Result<PathBuf> {
     if let Some(root) = WORKER_MODELS_ROOT.get() {
         return Ok(root.clone());
     }
-    Ok(crate::portable::data_root()
+    Ok(crate::paths::data_root()
         .cloned()
-        .or_else(|| dirs::data_local_dir().map(crate::portable::product_dir))
+        .or_else(|| dirs::data_local_dir().map(crate::paths::product_dir))
         .ok_or_else(|| anyhow!("Could not resolve the local application-data directory"))?
         .join("models")
         .join("diarization"))

@@ -87,14 +87,14 @@ impl Default for NotificationPreferences {
             show_transcription_complete: true,
             show_meeting_reminders: true,
             show_system_errors: true,
-            meeting_reminder_minutes: vec![15, 5], // 15 minutes and 5 minutes before
+            meeting_reminder_minutes: vec![15, 5],
         }
     }
 }
 
 /// Manages notification consent and user preferences
 pub struct ConsentManager<R: Runtime> {
-    #[allow(dead_code)] // Reserved for future functionality
+    #[allow(dead_code)]
     app_handle: AppHandle<R>,
     settings_path: PathBuf,
 }
@@ -110,13 +110,13 @@ impl<R: Runtime> ConsentManager<R> {
     }
 
     /// Get the path where notification settings are stored. Uses the same
-    /// `app_data_dir()`-based location (and portable-mode handling) as every
+    /// `app_data_dir()`-based location as every
     /// other engine's model/settings storage, rather than the previous
     /// `dirs::config_dir()/meetily/` path, which was keyed off the OS
     /// default config dir rather than this app's identifier and didn't
     /// match anything else on disk.
     fn get_settings_path(app_handle: &AppHandle<R>) -> Result<PathBuf> {
-        let app_data_dir = crate::portable::app_data_dir(app_handle)
+        let app_data_dir = crate::paths::app_data_dir(app_handle)
             .map_err(|error| anyhow!("Could not determine app data dir: {error}"))?;
         std::fs::create_dir_all(&app_data_dir)?;
         Ok(app_data_dir.join("notifications.json"))
@@ -230,9 +230,6 @@ impl<R: Runtime> ConsentManager<R> {
     pub async fn get_settings_with_migration(&self) -> Result<NotificationSettings> {
         let settings = self.load_settings().await.unwrap_or_default();
 
-        // Perform any necessary migrations here
-        // For example, if we add new settings in the future
-
         self.save_settings(&settings).await?;
         Ok(settings)
     }
@@ -245,10 +242,8 @@ pub fn get_default_settings() -> NotificationSettings {
 
 /// Validate notification settings
 pub fn validate_settings(settings: &NotificationSettings) -> Result<()> {
-    // Validate meeting reminder minutes
     for &minutes in &settings.notification_preferences.meeting_reminder_minutes {
         if minutes > 1440 {
-            // More than 24 hours
             return Err(anyhow!(
                 "Meeting reminder cannot be more than 24 hours (1440 minutes)"
             ));

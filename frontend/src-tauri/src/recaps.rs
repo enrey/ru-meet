@@ -251,7 +251,6 @@ async fn add_voiceover<R: Runtime, F: std::future::Future<Output = Result<String
     let text = write(joined_text(&chosen)).await?;
     let pool = pool(app);
     let title = voiceover_title(&chosen, list_voiceovers(&pool, id).await?.len());
-    // A meeting's summary, a source until its list is saved, is kept as one now.
     if !is_project(id) && saved_sources(app, id).await?.is_none() {
         change_sources(app, id, |_| Ok(())).await?;
     }
@@ -376,7 +375,6 @@ pub async fn list_recaps<R: Runtime>(app: AppHandle<R>) -> Result<Vec<RecapListI
             .await?
             .into_iter()
             .map(|recap| RecapListItem {
-                // Until its list is first saved, a meeting recap's source is the summary text.
                 sources: sources
                     .remove(&recap.meeting_id)
                     .unwrap_or_else(|| vec!["text".into()]),
@@ -415,7 +413,6 @@ pub async fn get_recap<R: Runtime>(
         .await
         .map_err(|error| error.to_string())?;
     Ok(project.map(|(title, sources)| {
-        // Transcriptions left queued when the app was closed start again.
         queue_transcriptions(&app, &id, &sources);
         RecapDetails { title, sources: source_dtos(&sources), voiceovers, audio: None }
     }))
@@ -572,7 +569,7 @@ async fn transcribe_media_file<R: Runtime>(app: &AppHandle<R>, path: PathBuf) ->
 /// Where pasted audio and video wait for their transcription: the webview
 /// gives no path for them.
 pub(crate) fn media_stash<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    Ok(crate::portable::app_data_dir(app)
+    Ok(crate::paths::app_data_dir(app)
         .map_err(|error| error.to_string())?
         .join("recap-media"))
 }
@@ -628,7 +625,6 @@ fn queue_transcriptions<R: Runtime>(app: &AppHandle<R>, recap_id: &str, sources:
 
 /// The task: transcribe the file and put its text into the source, or its error.
 async fn transcribe_source<R: Runtime>(app: AppHandle<R>, recap_id: String, source_id: String, path: PathBuf) {
-    // Removed while it waited in the queue: nothing to do.
     let waiting = saved_sources(&app, &recap_id).await.ok().flatten().is_some_and(|sources| {
         sources.iter().any(|source| source.id == source_id && source.awaits_transcript())
     });
@@ -846,7 +842,6 @@ pub async fn create_recap<R: Runtime>(
 ) -> Result<String, String> {
     let sources = resolve_sources(&app, source).await?;
     let title = match sources.as_slice() {
-        // A file's name says more than the first words of its text, which media has yet to get.
         [first, ..]
             if (first.kind == SourceKind::Document || first.awaits_transcript()) && title.trim().is_empty() =>
         {
@@ -883,8 +878,6 @@ async fn change_sources<R: Runtime>(
     change: impl FnOnce(&mut Vec<RecapSource>) -> Result<(), String>,
 ) -> Result<Vec<RecapSource>, String> {
     let pool = pool(app);
-    // A meeting's original summary is a source until its source list is first saved.
-    // Read it before locking the writer, then prefer any source list saved in the meantime.
     let original = if !is_project(id)
         && !RecapRepository::has_sources(&pool, id)
             .await
@@ -957,7 +950,6 @@ pub async fn reorder_recap_sources<R: Runtime>(
 }
 
 fn reorder(sources: &mut [RecapSource], ids: &[String]) {
-    // A stable sort: the sources not named keep their order, after the named ones.
     sources.sort_by_key(|source| ids.iter().position(|id| *id == source.id).unwrap_or(usize::MAX));
 }
 
@@ -977,7 +969,6 @@ pub async fn remove_recap_source<R: Runtime>(
         Ok(())
     })
     .await?;
-    // A pasted file waiting for its transcript is not needed any more.
     if let Some(path) = removed {
         forget_media(&app, &path);
     }
@@ -1127,7 +1118,7 @@ async fn resolve_builtin_model<R: Runtime>(
     app: &AppHandle<R>,
     preferred: Option<String>,
 ) -> Result<(PathBuf, String, u32), String> {
-    let data = crate::portable::app_data_dir(app).map_err(|error| error.to_string())?;
+    let data = crate::paths::app_data_dir(app).map_err(|error| error.to_string())?;
     let installed = |name: &String| models::get_model_path(&data, name).is_ok_and(|path| path.is_file());
     let configured = match preferred.filter(installed) {
         Some(model) => Some(model),
@@ -1211,7 +1202,6 @@ pub async fn improve_recap<R: Runtime>(
         RecapModel::External => None,
     };
     let limit = match &builtin {
-        // Prompt, part and answer share the context: a part gets under half of what is left.
         Some((_, _, context)) => {
             let room = models::single_pass_token_threshold(*context);
             let room = room.saturating_sub(crate::summary::rough_token_count(prompt) + 512);

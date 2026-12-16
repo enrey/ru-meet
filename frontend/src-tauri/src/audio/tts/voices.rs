@@ -286,8 +286,6 @@ fn import_voice(ffmpeg: &Path, root: &Path, source: &Path) -> Result<String> {
             library.push(LibraryEntry { id: id.clone(), name: voice_name(source) });
             write_library(root, &library)?;
         }
-        // A transcript beside the recording says what the whole of it says: it
-        // fits the voice only when nothing was cut off.
         if let Some(text) = transcript_beside(source).filter(|_| samples.len() == whole) {
             store_transcript(root, &id, &text)?;
         }
@@ -399,7 +397,6 @@ mod tests {
     #[test]
     fn cuts_a_long_recording_at_its_pause() {
         let rate = 1_000;
-        // Loud everywhere but a quiet stretch at 8 s.
         let samples: Vec<i16> = (0..15_000)
             .map(|index| if (8_000..8_200).contains(&index) { 0 } else if index % 2 == 0 { 8_000 } else { -8_000 })
             .collect();

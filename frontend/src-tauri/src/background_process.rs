@@ -16,7 +16,9 @@ impl Process {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000 | 0x0000_4000); // hidden, below normal priority
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+            command.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
         }
         #[cfg(unix)]
         {
@@ -36,7 +38,6 @@ impl Process {
         };
         let stdout = child.stdout.take();
         let input = child.stdin.take();
-        // A piped stderr (the worker's log) goes into the app's log.
         if let Some(stderr) = child.stderr.take() {
             let _ = std::thread::Builder::new()
                 .name("child-stderr".into())
@@ -58,7 +59,6 @@ impl Process {
         ))
     }
     pub(crate) fn send(&self, input: &[u8]) -> Result<()> {
-        // Pipe backpressure must never hold the process-control lock.
         let mut writer = self.input.lock().unwrap_or_else(|e| e.into_inner());
         let stdin = writer.as_mut().context("Worker input is closed")?;
         stdin.write_all(input)?;
@@ -69,7 +69,6 @@ impl Process {
     pub(crate) fn stop(&self) {
         let mut slot = self.child.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(child) = slot.as_mut() {
-            // Keep the handle alive until the group signal has been sent (no PID reuse).
             self.group.stop();
             let _ = child.kill();
         }
@@ -97,7 +96,6 @@ impl Drop for Process {
             .unwrap_or_else(|e| e.into_inner())
             .take()
         {
-            // No wait in a recording-start or async-future drop path.
             let _ = std::thread::Builder::new()
                 .name("background-reaper".into())
                 .spawn(move || {

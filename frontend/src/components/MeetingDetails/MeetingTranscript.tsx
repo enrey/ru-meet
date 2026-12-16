@@ -25,9 +25,7 @@ interface Turn {
   segments: TranscriptSegmentData[];
 }
 
-// Long monologues still break into several turns so each stays readable.
 const MAX_SEGMENTS_PER_TURN = 12;
-// After the reader scrolls, playback leaves the transcript alone for a while.
 const USER_SCROLL_GRACE_MS = 4000;
 
 function groupTurns(segments: TranscriptSegmentData[]): Turn[] {
@@ -144,8 +142,6 @@ function highlightMatches(text: string, query: string | undefined): React.ReactN
   const needle = query?.trim().toLowerCase();
   if (!needle) return text;
   const haystack = text.toLowerCase();
-  // Lower-casing can change the length of a few exotic characters; then the
-  // indices would not line up with the original, so don't highlight at all.
   if (haystack.length !== text.length) return text;
   const parts: React.ReactNode[] = [];
   let from = 0;
@@ -234,7 +230,6 @@ const TurnRow = memo(function TurnRow({
                 <span
                   id={`segment-${segment.id}`}
                   onClick={canPlay ? () => {
-                    // Selecting text to copy it must not start playback.
                     if (window.getSelection()?.isCollapsed !== false) onPlay(segment.timestamp);
                   } : undefined}
                   className={`rounded-sm box-decoration-clone transition-colors ${canPlay ? 'cursor-pointer hover:text-slate-950' : ''} ${
@@ -329,13 +324,11 @@ export function MeetingTranscript({
   const activeTurn = activeId ? turnIndexById.get(activeId) ?? null : null;
   useTranscriptKaraoke(playback, segments);
 
-  // Stable across player ticks so the memoized rows don't re-render with them.
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
   const play = useCallback((time: number) => playbackRef.current?.play(time), []);
   const stop = useCallback(() => playbackRef.current?.pause(), []);
 
-  // Jumps from search and the speaker timeline.
   useEffect(() => {
     if (!scrollTarget) return;
     const key = `${scrollTarget.request}:${scrollTarget.id}`;
@@ -347,7 +340,6 @@ export function MeetingTranscript({
     virtualizer.scrollToIndex(index, { align: 'center' });
   }, [scrollTarget, turnIndexById, virtualizer, activeTurn]);
 
-  // Keep the playing turn in view.
   useEffect(() => {
     if (!isPlaying || activeTurn === null || followedTurnRef.current === activeTurn) return;
     followedTurnRef.current = activeTurn;
@@ -355,13 +347,11 @@ export function MeetingTranscript({
     virtualizer.scrollToIndex(activeTurn, { align: 'center' });
   }, [isPlaying, activeTurn, virtualizer]);
 
-  // Playback ran past the loaded lines: fetch the next page.
   useEffect(() => {
     if (!isPlaying || activeId !== null || !hasMore || isLoadingMore || !segments.length) return;
     if (currentTime > segments[segments.length - 1].timestamp) onLoadMore?.();
   }, [isPlaying, activeId, hasMore, isLoadingMore, segments, currentTime, onLoadMore]);
 
-  // Infinite scroll, also when the first page does not fill the view.
   const maybeLoadMore = useCallback(() => {
     const element = scrollRef.current;
     if (!element || !hasMore || isLoadingMore) return;
@@ -388,7 +378,6 @@ export function MeetingTranscript({
       onWheel={markUserScroll}
       onTouchMove={markUserScroll}
       onPointerDown={(event) => {
-        // Dragging the scrollbar: the pointer lands on the container itself.
         if (event.target === event.currentTarget) markUserScroll();
       }}
       onKeyDown={(event) => {

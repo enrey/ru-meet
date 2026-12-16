@@ -50,8 +50,6 @@ impl Scheduler {
             }
             state.stop.clone()
         };
-        // Only sends the OS termination request. Reaping is asynchronous and
-        // never delays opening the recording streams.
         if let Some(stop) = stop {
             stop();
         }
@@ -109,7 +107,6 @@ impl BackgroundPermit {
             state.stop = Some(stop.clone());
             self.interrupted.is_cancelled()
         };
-        // Covers recording winning the race between admission and child spawn.
         if interrupted {
             stop();
         }
@@ -142,7 +139,7 @@ pub(crate) fn recording_status() -> (bool, bool) {
         .unwrap_or_else(|error| error.into_inner());
     (
         state.recordings > 0,
-        false, // Recording never waits for background cleanup.
+        false,
     )
 }
 
@@ -199,8 +196,6 @@ where
             _ = interruption.cancelled() => {
                 log::info!("Background request paused for recording");
                 attempt_token.cancel();
-                // Keep background admission until the child has exited; recording
-                // itself does not wait for this cleanup.
                 let _ = attempt.await;
                 None
             }
@@ -299,7 +294,6 @@ mod tests {
         let recording = scheduler.reserve_recording();
         assert!(signalled.load(Ordering::SeqCst));
         assert!(active.interruption().is_cancelled());
-        // The old permit may remain alive during OS cleanup; capture need not wait.
         drop(recording);
         assert!(timeout(Duration::from_millis(10), scheduler.acquire())
             .await

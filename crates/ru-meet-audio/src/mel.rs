@@ -36,7 +36,6 @@ pub fn compute_mel(samples: &[f32], config: &MelConfig) -> Array2<f32> {
     let mut planner = FftPlanner::new();
     let fft = planner.plan_fft_forward(n_fft);
 
-    // Compute STFT power spectrogram [freq_bins, n_frames]
     let mut power_spec = Array2::<f32>::zeros((freq_bins, n_frames));
 
     for frame_idx in 0..n_frames {
@@ -52,10 +51,8 @@ pub fn compute_mel(samples: &[f32], config: &MelConfig) -> Array2<f32> {
         }
     }
 
-    // Apply mel filterbank: [num_mels, freq_bins] @ [freq_bins, n_frames] = [num_mels, n_frames]
     let mel = filterbank.dot(&power_spec);
 
-    // Log scaling with clamping, then transpose to [n_frames, num_mels]
     mel.mapv(|v| v.clamp(1e-9, 1e9).ln()).t().to_owned()
 }
 

@@ -18,7 +18,6 @@ interface Note {
 }
 
 export function generateStaticParams() {
-  // Return all possible note IDs
   return [
     { id: 'team-sync-dec-26' },
     { id: 'product-review' },
@@ -29,7 +28,6 @@ export function generateStaticParams() {
 
 const NotePage = async ({ params }: PageProps) => {
   const { id } = await params;
-  // This would normally come from your database
   const sampleData: Record<string, Note> = {
     'team-sync-dec-26': {
       title: 'Team Sync - Dec 26',

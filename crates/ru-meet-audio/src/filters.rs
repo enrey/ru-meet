@@ -107,15 +107,12 @@ impl LoudnessNormalizer {
         let mut normalized_samples = Vec::with_capacity(samples.len());
 
         for &sample in samples {
-            // Accumulate samples for loudness analysis
             self.loudness_buffer.push(sample);
 
-            // Analyze loudness every 512 samples
             if self.loudness_buffer.len() >= ANALYZE_CHUNK_SIZE {
                 if let Err(e) = self.ebur128.add_frames_f32(&self.loudness_buffer) {
                     warn!("Failed to add frames to EBU R128: {}", e);
                 } else {
-                    // Update gain based on cumulative loudness
                     if let Ok(current_lufs) = self.ebur128.loudness_global() {
                         if current_lufs.is_finite() && current_lufs < 0.0 {
                             let gain_db = TARGET_LUFS - current_lufs;
@@ -126,7 +123,6 @@ impl LoudnessNormalizer {
                 self.loudness_buffer.clear();
             }
 
-            // Apply gain and true peak limiting
             let amplified = sample * self.gain_linear;
             let limited = self.limiter.process(amplified, self.true_peak_limit);
 
@@ -150,7 +146,7 @@ impl LoudnessNormalizer {
 pub struct NoiseSuppressionProcessor {
     denoiser: DenoiseState<'static>,
     frame_buffer: Vec<f32>,
-    frame_size: usize, // 480 samples at 48kHz = 10ms
+    frame_size: usize,
 }
 
 impl NoiseSuppressionProcessor {
@@ -197,33 +193,22 @@ impl NoiseSuppressionProcessor {
             return Vec::new();
         }
 
-        // CRITICAL: Remember original input length
         let input_len = samples.len();
 
-        // Add new samples to buffer
         self.frame_buffer.extend_from_slice(samples);
 
         let mut output = Vec::with_capacity(input_len);
 
-        // Process complete frames
         while self.frame_buffer.len() >= self.frame_size {
-            // Extract one frame
             let frame: Vec<f32> = self.frame_buffer.drain(0..self.frame_size).collect();
 
-            // RNNoise processes audio: separate input and output buffers
             let mut denoised_frame = vec![0.0f32; self.frame_size];
 
-            // Apply noise suppression
-            // process_frame(output: &mut [f32], input: &[f32]) -> f32
-            // Returns VAD probability (0.0-1.0), higher means more likely to be speech
             let _vad_prob = self.denoiser.process_frame(&mut denoised_frame, &frame);
 
             output.extend_from_slice(&denoised_frame);
         }
 
-        // Return processed output without forcing length matching
-        // Frame-based processing naturally creates variable-length output
-        // Downstream pipeline handles this correctly via ring buffer
         output
     }
 
@@ -239,7 +224,6 @@ impl NoiseSuppressionProcessor {
             return Vec::new();
         }
 
-        // Pad the remaining samples to a full frame with zeros
         let remaining = self.frame_buffer.len();
         let mut input_frame = self.frame_buffer.clone();
         if input_frame.len() < self.frame_size {
@@ -250,7 +234,6 @@ impl NoiseSuppressionProcessor {
         self.denoiser.process_frame(&mut output, &input_frame);
         self.frame_buffer.clear();
 
-        // Return only the original samples (without padding)
         output.truncate(remaining);
         output
     }
@@ -263,7 +246,6 @@ pub struct HighPassFilter {
     sample_rate: f32,
     #[allow(dead_code)]
     cutoff_hz: f32,
-    // First-order IIR filter coefficients
     alpha: f32,
     prev_input: f32,
     prev_output: f32,
@@ -301,8 +283,6 @@ impl HighPassFilter {
         let mut output = Vec::with_capacity(samples.len());
 
         for &sample in samples {
-            // First-order high-pass IIR filter formula:
-            // y[n] = alpha * (y[n-1] + x[n] - x[n-1])
             let filtered = self.alpha * (self.prev_output + sample - self.prev_input);
 
             self.prev_input = sample;

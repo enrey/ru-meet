@@ -40,7 +40,6 @@ pub fn leading(text: &str) -> Leading<'_> {
         } else if sentence_level(&category, &value) {
             found.tags.push_str(&format!("<|{category}:{value}|>"));
         } else {
-            // A sound or a pause belongs where it stands: the text begins with it.
             break;
         }
         found.rest = &trimmed[captures[0].len()..];

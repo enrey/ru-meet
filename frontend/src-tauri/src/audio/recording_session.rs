@@ -380,8 +380,6 @@ impl RecordingSession {
                 meeting_id.clone(),
                 audio_path,
             );
-            // Speakers (already started above), summary and reading aloud, in
-            // the background and whether or not the meeting page is opened.
             if crate::automation::auto_summary(&app) {
                 if let Err(error) = crate::processing::start(app.clone(), meeting_id.clone(), false)
                 {
@@ -693,7 +691,6 @@ mod tests {
             Some("no_speech")
         );
         assert_eq!(discard_reason(true, 600.0, speech(true, 10)), None);
-        // A VAD that judged nothing is no evidence of silence.
         assert_eq!(discard_reason(true, 600.0, speech(false, 0)), None);
         assert_eq!(discard_reason(false, 600.0, speech(true, 0)), None);
     }

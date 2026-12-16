@@ -30,12 +30,6 @@ pub struct GigaAmEngine {
     models_dir: PathBuf,
     model: tokio::sync::Mutex<Option<GigaAMModel>>,
     downloading: AtomicBool,
-    // Persists across `unload_model()` - which runs whenever a recording or a
-    // Settings probe finishes, GPU or not - so the Settings status badge still
-    // reflects what
-    // the last run actually used instead of going blank the moment a user
-    // checks Settings right after an import completes (which is exactly when
-    // they're most likely to look).
     last_known_provider: std::sync::Mutex<Option<crate::gigaam_onnx::ActiveProvider>>,
 }
 
@@ -270,8 +264,6 @@ impl TranscriptionProvider for GigaAmEngine {
         audio: Vec<f32>,
         _language: Option<String>,
     ) -> std::result::Result<TranscriptResult, TranscriptionError> {
-        // GigaAM v3 is a Russian-only acoustic model. Unlike Whisper, it has no
-        // runtime language switch: every inference is inherently Russian.
         self.transcribe_with_words(audio)
             .await
             .map(|result| TranscriptResult {
@@ -313,7 +305,7 @@ fn directory_size(path: &Path) -> u64 {
 }
 
 pub fn set_models_directory<R: Runtime>(app: &AppHandle<R>) {
-    if let Ok(path) = crate::portable::app_data_dir(&app) {
+    if let Ok(path) = crate::paths::app_data_dir(&app) {
         *MODELS_DIR.lock().unwrap() = Some(path.join("models"));
     }
 }

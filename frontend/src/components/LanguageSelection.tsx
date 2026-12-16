@@ -9,7 +9,6 @@ export interface Language {
   name: string;
 }
 
-// ISO 639-1 language codes supported by Whisper
 export const LANGUAGES: Language[] = [
   { code: 'auto', name: 'Auto Detect (Original Language)' },
   { code: 'auto-translate', name: 'Auto Detect (Translate to English)' },
@@ -131,7 +130,6 @@ export function LanguageSelection({
   const { setSelectedLanguage } = useConfig();
   const { t } = useI18n();
 
-  // Parakeet only supports auto-detection (doesn't support manual language selection)
   const isParakeet = provider === 'parakeet';
   const isGigaAM = provider === 'gigaam';
   const availableLanguages = isGigaAM
@@ -143,12 +141,10 @@ export function LanguageSelection({
   const handleLanguageChange = async (languageCode: string) => {
     setSaving(true);
     try {
-      // Save language preference to localStorage and sync to backend
       setSelectedLanguage(languageCode);
       onLanguageChange(languageCode);
       console.log('Language preference saved:', languageCode);
 
-      // Show success toast
       const selectedLang = LANGUAGES.find(lang => lang.code === languageCode);
       const languageName = selectedLang ? t(selectedLang.name) : languageCode;
       toast.success(t('Language preference saved'), {
@@ -164,7 +160,6 @@ export function LanguageSelection({
     }
   };
 
-  // Find the selected language name for display
   const effectiveLanguage = isGigaAM ? 'ru' : selectedLanguage;
   const selectedLanguageName = t(LANGUAGES.find(
     lang => lang.code === effectiveLanguage
@@ -194,7 +189,6 @@ export function LanguageSelection({
           ))}
         </select>
 
-        {/* Parakeet language limitation warning */}
         {isParakeet && (
           <div className="p-2 bg-amber-50 border border-amber-200 rounded text-amber-800">
             <p className="font-medium">ℹ️ {t('Parakeet Language Support')}</p>
@@ -207,7 +201,6 @@ export function LanguageSelection({
           </div>
         )}
 
-        {/* Info text */}
         <div className="text-xs space-y-2 pt-2">
           <p className="text-slate-600">
             <strong>{t('Current:')}</strong> {selectedLanguageName}

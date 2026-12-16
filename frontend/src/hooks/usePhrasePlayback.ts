@@ -17,11 +17,8 @@ export function usePhrasePlayback(meetingId?: string) {
   const [isAvailable, setIsAvailable] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const sourceRef = useRef<string | null>(null);
-  // Set while a phrase is playing so the timeupdate handler knows where to stop.
   const stopAtRef = useRef<number | null>(null);
 
-  // Resolve the recording once per meeting. The command also grants the
-  // webview read access to that file, so it must run before any playback.
   useEffect(() => {
     let cancelled = false;
     sourceRef.current = null;
@@ -35,7 +32,6 @@ export function usePhrasePlayback(meetingId?: string) {
         setIsAvailable(true);
       })
       .catch((error) => {
-        // Not fatal: the transcript is still readable, just not playable.
         console.warn('No playable recording for this meeting:', error);
       });
 
@@ -68,8 +64,6 @@ export function usePhrasePlayback(meetingId?: string) {
       }
       if (audio.src !== source) audio.src = source;
 
-      // Fall back to a short window when the segment carries no end time, so a
-      // missing value cannot play the rest of the meeting.
       stopAtRef.current = end && end > start ? end : start + 15;
       audio.currentTime = start;
       setPlayingId(id);
@@ -81,7 +75,6 @@ export function usePhrasePlayback(meetingId?: string) {
     [playingId, stop],
   );
 
-  // Bind the lifecycle handlers once; they read the refs above.
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -100,7 +93,6 @@ export function usePhrasePlayback(meetingId?: string) {
     };
   }, [playingId, stop]);
 
-  // Release the element when the transcript unmounts.
   useEffect(
     () => () => {
       audioRef.current?.pause();

@@ -45,10 +45,6 @@ struct Request {
     output: PathBuf,
 }
 
-// ---------------------------------------------------------------------------
-// Client (application side)
-// ---------------------------------------------------------------------------
-
 struct Server {
     paths: Paths,
     process: Arc<crate::background_process::Process>,
@@ -168,7 +164,6 @@ pub(super) fn synthesize(
         match result {
             Ok(true) => return Ok(Some(true)),
             Ok(false) => {
-                // Cancelled or preempted mid-sentence: the process is gone.
                 retire(|current| !std::ptr::eq(current, &*server));
                 let _ = std::fs::remove_file(output);
                 if !keep_running() {
@@ -196,7 +191,6 @@ fn ensure(
         }
     }
     retire(|_| false);
-    // One engine on the card: Higgs goes first.
     super::higgs::unload();
 
     let started = Instant::now();
@@ -312,10 +306,6 @@ fn prepend_path(directory: &Path) -> std::ffi::OsString {
     std::env::join_paths(paths).unwrap_or_default()
 }
 
-// ---------------------------------------------------------------------------
-// Server (child process side)
-// ---------------------------------------------------------------------------
-
 /// Called before Tauri starts, like the background worker.
 pub fn run_if_requested() {
     if !std::env::args_os().any(|arg| arg == FLAG) {
@@ -341,7 +331,6 @@ fn serve() -> Result<()> {
     let paths: Paths = serde_json::from_str(&lines.next().context("No speech setup")??)?;
     let mut engine = unsafe { Engine::load(&paths)? };
     reply("ready");
-    // The parent's death closes stdin and ends the loop.
     for line in lines {
         let request: Request = serde_json::from_str(&line?)?;
         match unsafe { engine.speak(&request.text) } {
@@ -401,7 +390,6 @@ fn library_names() -> [&'static str; 3] {
 unsafe fn open_library(path: &Path) -> Result<libloading::Library> {
     #[cfg(windows)]
     {
-        // Resolve the library's own dependencies (ggml-base, ...) next to it.
         let library = libloading::os::windows::Library::load_with_flags(
             path,
             libloading::os::windows::LOAD_WITH_ALTERED_SEARCH_PATH,
@@ -427,12 +415,11 @@ impl Engine {
 
         (api.llama_log_set)(Some(quiet_log), std::ptr::null_mut());
         (api.mtmd_helper_log_set)(Some(quiet_log), std::ptr::null_mut());
-        // `llama-tts` loads every backend next to its executable.
         (api.ggml_backend_load_all_from_path)(c_path(&paths.runtime)?.as_ptr());
         (api.llama_backend_init)();
 
         let mut model_params = (api.llama_model_default_params)();
-        model_params.n_gpu_layers = 99; // `-ngl 99`: everything on the GPU
+        model_params.n_gpu_layers = 99;
         let model = (api.llama_model_load_from_file)(c_path(&paths.model)?.as_ptr(), model_params);
         if model.is_null() {
             bail!("Could not load {}", paths.model.display());
@@ -443,7 +430,7 @@ impl Engine {
         context_params.n_ctx = N_CTX;
         context_params.n_threads = threads;
         context_params.n_threads_batch = threads;
-        context_params.embeddings = true; // hidden states feed the audio helper
+        context_params.embeddings = true;
         let context = (api.llama_init_from_model)(model, context_params);
         if context.is_null() {
             (api.llama_model_free)(model);
@@ -451,7 +438,7 @@ impl Engine {
         }
 
         let mut mtmd_params = (api.mtmd_context_params_default)();
-        mtmd_params.use_gpu = true; // `--mmproj-offload`
+        mtmd_params.use_gpu = true;
         let mtmd = (api.mtmd_init_from_file)(c_path(&paths.codec)?.as_ptr(), model, mtmd_params);
         if mtmd.is_null() {
             (api.llama_free)(context);
@@ -499,7 +486,6 @@ impl Engine {
             top_p: float("general.sampling.top_p", 0.95),
             min_p: float("general.sampling.min_p", 0.05),
             temp: float("general.sampling.temp", 0.80),
-            // `llama-tts` sets -1, which the penalties sampler clamps to 0: off.
             penalty_last_n: int("general.sampling.penalty_last_n", -1),
             penalty_repeat: float("general.sampling.penalty_repeat", 1.05),
         }
@@ -535,7 +521,6 @@ impl Engine {
     /// One sentence, as a mono 16-bit WAV.
     unsafe fn speak(&mut self, text: &str) -> Result<Vec<u8>> {
         let api = &self.api;
-        // A fresh `llama-tts` starts empty: no cached positions, no sampler history.
         (api.llama_memory_clear)((api.llama_get_memory)(self.context), true);
         (api.llama_sampler_reset)(self.sampler);
 

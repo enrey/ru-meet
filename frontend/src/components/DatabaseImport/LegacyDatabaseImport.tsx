@@ -23,7 +23,6 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
     try {
       setImportState('selecting');
 
-      // Open file picker
       const selectedPath = await invoke<string | null>('select_legacy_database_path');
 
       if (!selectedPath) {
@@ -33,7 +32,6 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
 
       setImportState('detecting');
 
-      // Detect database from selected path
       const dbPath = await invoke<string | null>('detect_legacy_database', {
         selectedPath,
       });
@@ -68,7 +66,6 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
       setImportState('success');
       toast.success('Database imported successfully! Reloading...');
 
-      // Wait 1 second for user to see success, then reload window to refresh all data
       setTimeout(() => {
         window.location.reload();
       }, 1000);
@@ -90,7 +87,6 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
       setImportState('success');
       toast.success('Database initialized successfully! Starting app...');
 
-      // Wait 1 second for user to see success, then reload window to start fresh
       setTimeout(() => {
         window.location.reload();
       }, 1000);
@@ -107,12 +103,10 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
   const canImport = detectedPath && importState === 'idle';
 
   const handleHomebrewImportSuccess = () => {
-    // The HomebrewDatabaseDetector handles the reload itself
     onComplete();
   };
 
   const handleHomebrewDecline = () => {
-    // User declined homebrew import, they can continue with manual browse
   };
 
   return (
@@ -126,13 +120,11 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
         </DialogHeader>
 
         <div className="space-y-6 py-4">
-          {/* Homebrew Database Auto-Detection */}
           <HomebrewDatabaseDetector 
             onImportSuccess={handleHomebrewImportSuccess}
             onDecline={handleHomebrewDecline}
           />
 
-          {/* Browse Section */}
           <div className="space-y-3">
             <p className="text-sm text-slate-600">
               Select your previous Meetily folder, backend directory, or database file:
@@ -157,7 +149,6 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
             </button>
           </div>
 
-          {/* Detection Result */}
           {detectedPath && (
             <div className="p-3 bg-green-50 border border-green-200 rounded-lg">
               <div className="flex items-start gap-2">
@@ -170,7 +161,6 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
             </div>
           )}
 
-          {/* Error Message */}
           {importState === 'error' && errorMessage && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
               <div className="flex items-start gap-2">
@@ -182,7 +172,6 @@ export function LegacyDatabaseImport({ isOpen, onComplete }: LegacyDatabaseImpor
             </div>
           )}
 
-          {/* Action Buttons */}
           <div className="flex flex-col gap-3 pt-2">
             <button
               onClick={handleImport}

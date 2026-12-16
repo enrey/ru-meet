@@ -9,7 +9,6 @@ use super::platform;
 pub async fn list_audio_devices() -> Result<Vec<AudioDevice>> {
     let host = cpal::default_host();
 
-    // Platform-specific device enumeration
     let mut devices = {
         #[cfg(target_os = "windows")]
         {
@@ -27,7 +26,6 @@ pub async fn list_audio_devices() -> Result<Vec<AudioDevice>> {
         }
     };
 
-    // Add any additional devices from the default host
     if let Ok(other_devices) = host.devices() {
         for device in other_devices {
             if let Ok(name) = device.name() {
@@ -63,11 +61,9 @@ pub fn trigger_audio_permission() -> Result<bool> {
         }
     };
 
-    // Build and start an input stream to trigger the permission request
     let stream = match device.build_input_stream(
         &config.into(),
         |_data: &[f32], _: &cpal::InputCallbackInfo| {
-            // Do nothing, we just want to trigger the permission request
         },
         |err| error!("Error in audio stream: {}", err),
         None,
@@ -79,7 +75,6 @@ pub fn trigger_audio_permission() -> Result<bool> {
         }
     };
 
-    // Start the stream to actually trigger the permission dialog
     if let Err(e) = stream.play() {
         info!(
             "[trigger_audio_permission] Failed to play stream: {} - permission likely denied",
@@ -88,13 +83,10 @@ pub fn trigger_audio_permission() -> Result<bool> {
         return Ok(false);
     }
 
-    // Sleep briefly to allow the permission dialog to appear and for stream to actually work
     std::thread::sleep(std::time::Duration::from_millis(500));
 
-    // If we got here, permission was granted
     info!("[trigger_audio_permission] Stream played successfully - permission granted");
 
-    // Stop the stream
     drop(stream);
 
     Ok(true)
@@ -120,7 +112,6 @@ pub async fn verify_microphone_access() -> anyhow::Result<()> {
     tokio::task::spawn_blocking(|| {
         let host = cpal::default_host();
         let Some(device) = host.default_input_device() else {
-            // Let device resolution handle the existing system-audio-only fallback.
             info!("[verify_microphone_access] No microphone device found; skipping access check");
             return Ok(());
         };
@@ -147,7 +138,6 @@ pub async fn verify_microphone_access() -> anyhow::Result<()> {
             .play()
             .map_err(|e| anyhow::anyhow!("Cannot start microphone: {}", e))?;
 
-        // Wait up to 5s for the first callback.
         for _ in 0..50 {
             if callback_fired.load(Ordering::SeqCst) {
                 drop(stream);

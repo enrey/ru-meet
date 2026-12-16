@@ -67,11 +67,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_list_templates() {
-        // This test requires the templates to be embedded/available
-        // In a real test environment, you might want to mock the templates module
-
-        // For now, just verify the function compiles and runs
-        // You can expand this with more specific assertions
     }
 
     #[tokio::test]
@@ -89,8 +84,6 @@ mod tests {
             ]
         }"#;
 
-        // Mock app handle would be needed for actual testing
-        // For now, test the validation logic directly
         let result = templates::validate_and_parse_template(valid_json);
         assert!(result.is_ok());
     }

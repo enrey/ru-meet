@@ -1,8 +1,3 @@
-// Audio Device Diagnostics
-//
-// Comprehensive logging and diagnostics for audio device capabilities
-// Helps debug device detection, buffer settings, and performance issues
-
 use cpal::SupportedStreamConfig;
 use log::{info, warn};
 
@@ -26,38 +21,31 @@ pub fn log_device_capabilities(
     config: &SupportedStreamConfig,
     detected_kind: InputDeviceKind,
 ) {
-    // Calculate various metrics
     let sample_rate = config.sample_rate().0;
     let channels = config.channels();
     let buffer_size_enum = config.buffer_size();
     let sample_format = config.sample_format();
 
-    // Extract buffer size value from enum
     let buffer_size_value: u32 = match buffer_size_enum {
         cpal::SupportedBufferSize::Range { min: _, max } => {
-            // Use max for conservative estimate
             *max
         }
         cpal::SupportedBufferSize::Unknown => 0,
     };
 
-    // Calculate buffer latency
     let buffer_latency_ms = if sample_rate > 0 && buffer_size_value > 0 {
         (buffer_size_value as f64 / sample_rate as f64) * 1000.0
     } else {
         0.0
     };
 
-    // Get adaptive timeout range
     let (min_timeout, max_timeout) = detected_kind.buffer_timeout();
     let min_timeout_ms = min_timeout.as_secs_f64() * 1000.0;
     let max_timeout_ms = max_timeout.as_secs_f64() * 1000.0;
 
-    // Calculate actual buffer timeout that will be used
     let actual_timeout = calculate_buffer_timeout(detected_kind, buffer_size_value, sample_rate);
     let actual_timeout_ms = actual_timeout.as_secs_f64() * 1000.0;
 
-    // Print diagnostic box
     info!("╔═══════════════════════════════════════════════════════════╗");
     info!("║ Audio Device Diagnostics                                  ║");
     info!("╠═══════════════════════════════════════════════════════════╣");
@@ -79,7 +67,6 @@ pub fn log_device_capabilities(
     info!("  Actual Timeout:    {:.0}ms", actual_timeout_ms);
     info!("  ───────────────────────────────────────────────────────────");
 
-    // Add platform-specific diagnostics
     #[cfg(target_os = "macos")]
     log_macos_specific_info(device, config);
 
@@ -91,7 +78,6 @@ pub fn log_device_capabilities(
 
     info!("╚═══════════════════════════════════════════════════════════╝");
 
-    // Add warnings for potential issues
     check_for_issues(detected_kind, buffer_latency_ms, sample_rate, channels);
 }
 
@@ -102,7 +88,6 @@ fn check_for_issues(
     sample_rate: u32,
     channels: u16,
 ) {
-    // Issue 1: Bluetooth device with very low buffer latency
     if detected_kind.is_bluetooth() && buffer_latency_ms < 50.0 {
         warn!(
             "⚠️ POTENTIAL ISSUE: Bluetooth device has unusually low buffer latency ({:.2}ms)",
@@ -115,7 +100,6 @@ fn check_for_issues(
         );
     }
 
-    // Issue 2: Wired device with very high buffer latency
     if detected_kind.is_wired() && buffer_latency_ms > 50.0 {
         warn!(
             "⚠️ POTENTIAL ISSUE: Wired device has unusually high buffer latency ({:.2}ms)",
@@ -124,7 +108,6 @@ fn check_for_issues(
         warn!("   This is unexpected for wired devices. May be misconfigured.");
     }
 
-    // Issue 3: Non-standard sample rate
     if sample_rate != 48000 && sample_rate != 0 {
         info!(
             "ℹ️ NOTE: Device uses non-standard sample rate ({} Hz)",
@@ -133,7 +116,6 @@ fn check_for_issues(
         info!("   Will be resampled to 48000 Hz for processing.");
     }
 
-    // Issue 4: Stereo input (will be converted to mono)
     if channels > 1 {
         info!(
             "ℹ️ NOTE: Device has {} channels (stereo/multi-channel)",
@@ -150,23 +132,18 @@ fn log_macos_specific_info(_device: &AudioDevice, _config: &SupportedStreamConfi
 
     info!("  macOS-Specific:");
 
-    // Try to get Core Audio device info
-    // System::devices() returns Result<Vec<Device>, Error>
     if let Ok(devices) = System::devices() {
         if let Some(ca_device) = devices.iter().find(|d| {
             d.name().ok().map(|n| n.to_string()).as_deref() == Some(_device.name.as_str())
         }) {
-            // Get transport type
             if let Ok(transport) = ca_device.transport_type() {
                 info!("    Transport Type:  {:?}", transport);
             }
 
-            // Get device manufacturer
             if let Ok(manufacturer) = ca_device.manufacturer() {
                 info!("    Manufacturer:    {}", manufacturer.to_string());
             }
 
-            // Get device UID
             if let Ok(uid) = ca_device.uid() {
                 info!("    Device UID:      {}", uid.to_string());
             }
@@ -180,7 +157,6 @@ fn log_windows_specific_info(device: &AudioDevice, _config: &SupportedStreamConf
     info!("  Windows-Specific:");
     info!("    Device Name:     {}", device.name);
 
-    // Check if WASAPI naming patterns detected
     let name_lower = device.name.to_lowercase();
     if name_lower.contains("bluetooth") {
         info!("    WASAPI Type:     Bluetooth (detected from name)");
@@ -197,7 +173,6 @@ fn log_linux_specific_info(device: &AudioDevice, _config: &SupportedStreamConfig
     info!("  Linux-Specific:");
     info!("    Device Name:     {}", device.name);
 
-    // Check for BlueZ/PulseAudio patterns
     let name_lower = device.name.to_lowercase();
     if name_lower.contains("bluez") {
         info!("    Audio Stack:     BlueZ (Bluetooth)");
@@ -313,15 +288,11 @@ mod tests {
 
     #[test]
     fn test_diagnostics_dont_panic() {
-        // The diagnostics take a device name and plain counters, so a mock
-        // device is not needed - just ensure none of them panic.
         let detected_kind = InputDeviceKind::Wired;
 
         log_detection_summary("Test Device", detected_kind, 512, 48000);
         log_buffer_health("Test Device", detected_kind, 100, 1000, 0);
         log_mixer_status(500, 500, 0, 0.0);
         log_performance_summary(1000, 50.0, 0, 0);
-
-        // If we get here without panicking, test passes
     }
 }

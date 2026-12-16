@@ -123,7 +123,6 @@ export function PlayerControls({
 }) {
   const { t } = useI18n();
   const trackRef = useRef<HTMLDivElement>(null);
-  // While dragging, the knob follows the pointer and the audio seeks on release.
   const [dragTime, setDragTime] = useState<number | null>(null);
 
   const duration = playback.duration;

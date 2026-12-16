@@ -39,7 +39,6 @@ export function parseBlockVoicing(text: string): { voicing: BlockVoicing; rest: 
     else if (category === 'prosody' && value.startsWith('speed_')) voicing.speed = value;
     else if (category === 'prosody' && value.startsWith('pitch_')) voicing.pitch = value;
     else if (category === 'prosody' && value.startsWith('expressive_')) voicing.expressive = value;
-    // A sound or a pause stands at its place in the text.
     else break;
     rest = rest.slice(whole.length);
   }

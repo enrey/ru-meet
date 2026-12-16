@@ -54,6 +54,9 @@ jobs:
         working-directory: frontend
         run: pnpm exec tsc --noEmit
 
+      - name: No new code comments (ADR 0016)
+        run: node scripts/check-comments.mjs
+
   # The whole workspace on the main platform: the app tests include the
   # frozen storage formats, committed bindings and the command contract.
   windows:

@@ -117,7 +117,6 @@ export function MeetingActionBar({
   const { setMeetings, setCurrentMeeting } = useSidebar();
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Same flow as deleting from the library, then back to the library.
   const handleDelete = async () => {
     try {
       await invoke('api_delete_meeting', { meetingId });
@@ -140,7 +139,6 @@ export function MeetingActionBar({
   const hasSummary = hasVisibleSummaryContent(aiSummary);
   const isGenerating = summaryStatus === 'processing' || summaryStatus === 'summarizing' || summaryStatus === 'regenerating';
 
-  // --- Diarization -------------------------------------------------------
   const [isStartingDiarization, setIsStartingDiarization] = useState(false);
   const [isDiarizing, setIsDiarizing] = useState(false);
   const [isCancellingDiarization, setIsCancellingDiarization] = useState(false);
@@ -171,8 +169,6 @@ export function MeetingActionBar({
     }
   }, [meetingId, t]);
 
-  // Radix returns focus to the menu trigger as the menu closes, which would
-  // dismiss a dialog or popover opened from the same click; open it after.
   const afterMenuCloses = (open: () => void) => () => {
     window.setTimeout(open, 0);
   };
@@ -193,7 +189,6 @@ export function MeetingActionBar({
         <span className="hidden @[60rem]:inline">{t('Folder')}</span>
       </Button>
 
-      {/* Running jobs stay in view so they can be stopped; starting them lives in the menu. */}
       {isDiarizing && (
         <Button
           size="sm"
@@ -247,7 +242,6 @@ export function MeetingActionBar({
         </Button>
       ))}
 
-      {/* The language picker is anchored to the "more" button and opened from its menu. */}
       <Popover open={language.langPickerOpen} onOpenChange={language.setLangPickerOpen}>
         <DropdownMenu>
           <PopoverAnchor asChild>

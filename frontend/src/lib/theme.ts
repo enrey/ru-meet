@@ -28,7 +28,6 @@ export function setTheme(theme: Theme) {
   try {
     localStorage.setItem(STORAGE_KEY, theme);
   } catch {
-    // The theme still applies for this session.
   }
   listeners.forEach((listener) => listener());
 }

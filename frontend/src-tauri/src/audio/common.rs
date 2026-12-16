@@ -107,9 +107,6 @@ pub(crate) fn rejoin_split_utterances(pieces: Vec<(usize, TimedUtterance)>) -> V
         let text = text.trim().to_owned();
         match merged.last_mut() {
             Some((previous_index, (previous_text, _, previous_end, previous_words)))
-                // 1ms of slack absorbs the rounding in the splitter's
-                // per-sample timestamps; a real overlap is a full second, so it
-                // cannot slip through this check.
                 if *previous_index == source_index && start_ms >= *previous_end - 1.0 =>
             {
                 if !text.is_empty() {
@@ -143,13 +140,9 @@ pub(crate) fn split_segment_at_silence(
     max_samples: usize,
 ) -> Vec<crate::audio::vad::SpeechSegment> {
     const SAMPLE_RATE: usize = 16000;
-    // 100ms window for energy measurement (1600 samples at 16kHz)
     const ENERGY_WINDOW: usize = SAMPLE_RATE / 10;
-    // Search +/-3 seconds around the target split point
     const SEARCH_RADIUS: usize = SAMPLE_RATE * 3;
-    // RMS threshold below which we consider a window "silent"
     const SILENCE_RMS_THRESHOLD: f32 = 0.02;
-    // Overlap to use when no silence boundary is found (1 second)
     const FALLBACK_OVERLAP: usize = SAMPLE_RATE;
 
     let total = segment.samples.len();
@@ -165,7 +158,6 @@ pub(crate) fn split_segment_at_silence(
     while pos < total {
         let remaining = total - pos;
         if remaining <= max_samples {
-            // Last chunk - take everything remaining
             let chunk_samples = segment.samples[pos..].to_vec();
             let chunk_start_ms = segment.start_timestamp_ms + (pos as f64 * ms_per_sample);
             let chunk_end_ms = segment.end_timestamp_ms;
@@ -178,15 +170,12 @@ pub(crate) fn split_segment_at_silence(
             break;
         }
 
-        // Target split point
         let target = pos + max_samples;
 
-        // Search window: [target - SEARCH_RADIUS, target + SEARCH_RADIUS]
         let search_start = target.saturating_sub(SEARCH_RADIUS).max(pos + SAMPLE_RATE);
         let search_end = (target + SEARCH_RADIUS).min(total.saturating_sub(ENERGY_WINDOW));
 
-        // Find the lowest-energy 100ms window in the search range
-        let mut best_split = target.min(total); // fallback: exact target
+        let mut best_split = target.min(total);
         let mut best_rms = f32::MAX;
 
         if search_start + ENERGY_WINDOW <= search_end {
@@ -196,9 +185,8 @@ pub(crate) fn split_segment_at_silence(
                 let rms = (window.iter().map(|s| s * s).sum::<f32>() / ENERGY_WINDOW as f32).sqrt();
                 if rms < best_rms {
                     best_rms = rms;
-                    best_split = idx + ENERGY_WINDOW / 2; // split at center of quiet window
+                    best_split = idx + ENERGY_WINDOW / 2;
                 }
-                // Step by 10ms (160 samples) for efficiency
                 idx += SAMPLE_RATE / 100;
             }
         }
@@ -216,7 +204,6 @@ pub(crate) fn split_segment_at_silence(
             );
         }
 
-        // Determine the actual end of this chunk (with overlap if no silence)
         let chunk_end = if best_rms > SILENCE_RMS_THRESHOLD {
             (split_at + FALLBACK_OVERLAP).min(total)
         } else {
@@ -234,8 +221,6 @@ pub(crate) fn split_segment_at_silence(
             confidence: segment.confidence,
         });
 
-        // Advance position to where the current chunk actually ends
-        // to avoid transcribing the overlap region twice
         pos = chunk_end;
     }
 

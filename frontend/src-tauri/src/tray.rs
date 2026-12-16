@@ -24,16 +24,12 @@ pub enum RecordingState {
 }
 
 pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    // Start with default menu, will update with actual state after initialization
-    // Pass can_record=true initially, will be updated by update_tray_menu immediately
     let menu = build_menu(app, RecordingState::Stopped, true)?;
 
     TrayIconBuilder::with_id("main-tray")
         .menu(&menu)
         .tooltip(PRODUCT_NAME)
         .icon(app.default_window_icon().unwrap().clone())
-        // Windows: a left-click menu would swallow the double click that
-        // restores the window, so the menu stays on the right button there.
         .show_menu_on_left_click(!cfg!(target_os = "windows"))
         .on_menu_event(|app, event| handle_menu_event(app, event.id.as_ref()))
         .on_tray_icon_event(|tray, event| {
@@ -43,7 +39,6 @@ pub fn create_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         })
         .build(app)?;
 
-    // Update tray menu with actual recording state after creation
     update_tray_menu(app);
 
     Ok(())
@@ -72,7 +67,6 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         if crate::is_recording().await {
-            // Immediately show stopping state
             set_tray_state(&app_clone, RecordingState::Stopping);
 
             log::info!("Tray toggle: Stopping recording...");
@@ -80,24 +74,21 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
             let stop_result =
                 crate::audio::recording_commands::stop_recording(app_clone.clone()).await;
 
-            // Handle result
             match stop_result {
                 Ok(_) => {
                     log::info!("Tray toggle: Recording stopped successfully");
                 }
                 Err(e) => {
                     log::error!("Tray toggle: Failed to stop recording: {}", e);
-                    // Revert tray state on error
                     update_tray_menu_async(&app_clone).await;
                 }
             }
         } else {
-            // Immediately show starting state
             set_tray_state(&app_clone, RecordingState::Starting);
 
             log::info!("Emitting start recording event from tray");
             if let Some(window) = app_clone.get_webview_window("main") {
-                let _ = window.eval("sessionStorage.setItem('autoStartRecording', 'true')"); // Set the flag to start recording automatically
+                let _ = window.eval("sessionStorage.setItem('autoStartRecording', 'true')");
                 let _ = window.eval("window.location.assign('/')");
             }
         }
@@ -105,24 +96,20 @@ fn toggle_recording_handler<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn pause_recording_handler<R: Runtime>(app: &AppHandle<R>) {
-    // Immediately show pausing state
     set_tray_state(app, RecordingState::Pausing);
 
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = crate::audio::recording_commands::pause_recording(app_clone.clone()).await {
             log::error!("Failed to pause recording from tray: {}", e);
-            // Revert to current state on error
             update_tray_menu_async(&app_clone).await;
         } else {
             log::info!("Recording paused from tray");
-            // The pause_recording function will call update_tray_menu, so no need to call it here
         }
     });
 }
 
 fn resume_recording_handler<R: Runtime>(app: &AppHandle<R>) {
-    // Immediately show resuming state
     set_tray_state(app, RecordingState::Resuming);
 
     let app_clone = app.clone();
@@ -130,17 +117,14 @@ fn resume_recording_handler<R: Runtime>(app: &AppHandle<R>) {
         if let Err(e) = crate::audio::recording_commands::resume_recording(app_clone.clone()).await
         {
             log::error!("Failed to resume recording from tray: {}", e);
-            // Revert to current state on error
             update_tray_menu_async(&app_clone).await;
         } else {
             log::info!("Recording resumed from tray");
-            // The resume_recording function will call update_tray_menu, so no need to call it here
         }
     });
 }
 
 fn stop_recording_handler<R: Runtime>(app: &AppHandle<R>) {
-    // Immediately show stopping state
     set_tray_state(app, RecordingState::Stopping);
 
     focus_main_window(app);
@@ -150,14 +134,12 @@ fn stop_recording_handler<R: Runtime>(app: &AppHandle<R>) {
 
         let stop_result = crate::audio::recording_commands::stop_recording(app_clone.clone()).await;
 
-        // Handle result
         match stop_result {
             Ok(_) => {
                 log::info!("Tray: Recording stopped successfully");
             }
             Err(e) => {
                 log::error!("Tray: Failed to stop recording: {}", e);
-                // Revert tray state on error
                 update_tray_menu_async(&app_clone).await;
             }
         }
@@ -172,10 +154,8 @@ fn check_updates_handler<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn update_tray_menu<R: Runtime>(app: &AppHandle<R>) {
-    // For sync update, spawn async task to get current state
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
-        // Small delay to ensure recording state has been updated
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
         update_tray_menu_async(&app_clone).await;
     });
@@ -183,7 +163,6 @@ pub fn update_tray_menu<R: Runtime>(app: &AppHandle<R>) {
 
 pub fn set_tray_state<R: Runtime>(app: &AppHandle<R>, state: RecordingState) {
     log::info!("Tray: Setting intermediate state: {:?}", state);
-    // During recording state transitions, we assume recording is allowed (we're already recording)
     if let Ok(menu) = build_menu(app, state, true) {
         if let Some(tray) = app.tray_by_id("main-tray") {
             let result = tray.set_menu(Some(menu));
@@ -197,7 +176,6 @@ pub fn set_tray_state<R: Runtime>(app: &AppHandle<R>, state: RecordingState) {
 }
 
 async fn get_current_recording_state() -> RecordingState {
-    // Check if currently recording
     let is_recording = crate::audio::recording_commands::is_recording().await;
     log::info!(
         "Tray: get_current_recording_state - is_recording: {}",
@@ -209,7 +187,6 @@ async fn get_current_recording_state() -> RecordingState {
         return RecordingState::Stopped;
     }
 
-    // Check if paused
     let is_paused = crate::audio::recording_commands::is_recording_paused().await;
     log::info!("Tray: is_paused: {}", is_paused);
 
@@ -227,7 +204,6 @@ async fn get_current_recording_state() -> RecordingState {
 /// - Onboarding is complete (user may prefer Whisper later), OR
 /// - Parakeet transcription model is ready (downloaded)
 async fn check_can_record<R: Runtime>(app: &AppHandle<R>) -> bool {
-    // First check if onboarding is complete
     let onboarding_complete = match crate::onboarding::load_onboarding_status(app).await {
         Ok(status) => status.completed,
         Err(e) => {
@@ -235,17 +211,14 @@ async fn check_can_record<R: Runtime>(app: &AppHandle<R>) -> bool {
                 "Tray: Failed to load onboarding status: {}, assuming complete",
                 e
             );
-            true // Assume complete if we can't check (safe default)
+            true
         }
     };
 
-    // If onboarding is complete, always allow recording
-    // (user may prefer Whisper or have their own transcription setup)
     if onboarding_complete {
         return true;
     }
 
-    // During onboarding, check if Parakeet transcription model is ready
     match crate::parakeet_engine::commands::parakeet_has_available_models().await {
         Ok(has_models) => has_models,
         Err(e) => {
@@ -265,7 +238,6 @@ pub fn refresh_tray_indicator<R: Runtime>(app: &AppHandle<R>) {
     let indicator = match RECORDING_SESSION.phase() {
         SessionPhase::Paused => TrayIndicator::Paused,
         SessionPhase::Starting | SessionPhase::Recording => TrayIndicator::Recording,
-        // Stopping only finalises (transcripts, diarization): capture is over.
         SessionPhase::Idle | SessionPhase::Stopping if crate::automation::is_listening(app) => {
             TrayIndicator::Listening
         }
@@ -284,8 +256,6 @@ pub fn refresh_tray_indicator<R: Runtime>(app: &AppHandle<R>) {
         let rgba = crate::tray_badge::compose(base.rgba(), base.width(), base.height(), indicator);
         let side = crate::tray_badge::SIZE;
         let icon = tauri::image::Image::new_owned(rgba, side, side);
-        // The window icon is what the Windows taskbar button shows; keep it in
-        // step with the tray. (No-op on macOS, where windows have no icon.)
         for window in app.webview_windows().values() {
             let _ = window.set_icon(icon.clone());
         }
@@ -309,12 +279,9 @@ pub fn refresh_tray_indicator<R: Runtime>(app: &AppHandle<R>) {
 pub async fn update_tray_menu_async<R: Runtime>(app: &AppHandle<R>) {
     refresh_tray_indicator(app);
     log::info!("Tray: update_tray_menu_async called");
-    // Get the current recording state
     let recording_state = get_current_recording_state().await;
     log::info!("Tray: Current recording state: {:?}", recording_state);
 
-    // Determine if recording should be allowed
-    // Only block recording during incomplete onboarding when no transcription model is ready
     let can_record = check_can_record(app).await;
     log::info!("Tray: can_record: {}", can_record);
 
@@ -333,11 +300,10 @@ pub async fn update_tray_menu_async<R: Runtime>(app: &AppHandle<R>) {
 fn build_menu<R: Runtime>(
     app: &AppHandle<R>,
     state: RecordingState,
-    can_record: bool, // True if recording is allowed (onboarding complete OR transcription model ready)
+    can_record: bool,
 ) -> tauri::Result<tauri::menu::Menu<R>> {
     let mut builder = MenuBuilder::new(app);
 
-    // If recording is not allowed (during onboarding, no transcription model), show disabled message
     if !can_record {
         builder = builder.item(
             &MenuItemBuilder::new(tr("⏳ Downloading transcription model...", "⏳ Загрузка модели транскрипции..."))

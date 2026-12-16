@@ -13,13 +13,15 @@ import { useI18n } from '@/lib/i18n';
 
 const TTS_MODEL = '1.7b-ru-stress';
 
-type Download ={ status: 'waiting' | 'downloading' | 'completed' | 'error'; progress: number; error?: string };
+type Download ={ status: 'waiting' | 'downloading' | 'completed' | 'error' | 'cancelled'; progress: number; error?: string };
 const waiting: Download = { status: 'waiting', progress: 0 };
+const cancelled: Download = { status: 'cancelled', progress: 0 };
 const DOWNLOAD_STATUS_LABELS: Record<Download['status'], string> = {
   waiting: 'Waiting',
   downloading: 'Downloading',
   completed: 'Completed',
   error: 'Error',
+  cancelled: 'Download cancelled',
 };
 
 export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
@@ -27,7 +29,7 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
     goNext, goPrevious, transcriptionProvider, downloadTranscription, downloadSummary,
     downloadDiarization, diarizationEngine, downloadTts,
     selectedSummaryModel, recommendedSummaryModel, summaryModelDownloaded,
-    startBackgroundDownloads, completeOnboarding, isPreview,
+    startBackgroundDownloads, completeOnboarding, isPreview, cancelledDownloads,
   } = useOnboarding();
   const { t } = useI18n();
   const [transcription, setTranscription] = useState<Download>(waiting);
@@ -55,8 +57,10 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
     let disposed = false;
     const unlisteners: Array<() => void> = [];
     Promise.all([
-      listen<{ modelName: string; progress: number }>(`${eventPrefix}-model-download-progress`, ({ payload }) => {
-        if (!disposed && payload.modelName === model) setTranscription({ status: 'downloading', progress: payload.progress });
+      listen<{ modelName: string; progress: number; status?: string }>(`${eventPrefix}-model-download-progress`, ({ payload }) => {
+        if (!disposed && payload.modelName === model) {
+          setTranscription(payload.status === 'cancelled' ? cancelled : { status: 'downloading', progress: payload.progress });
+        }
       }),
       listen<{ modelName: string }>(`${eventPrefix}-model-download-complete`, ({ payload }) => {
         if (!disposed && payload.modelName === model) setTranscription({ status: 'completed', progress: 100 });
@@ -76,6 +80,8 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
         if (disposed) return;
         if (ready) {
           setTranscription({ status: 'completed', progress: 100 });
+        } else if (cancelledDownloads.has(model)) {
+          setTranscription(cancelled);
         } else if (downloadTranscription && !started.current) {
           started.current = true;
           setTranscription({ status: 'downloading', progress: 0 });
@@ -96,6 +102,10 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
       setSummary({ status: 'completed', progress: 100 });
       return;
     }
+    if (cancelledDownloads.has(selectedSummaryModel)) {
+      setSummary(cancelled);
+      return;
+    }
     setSummary({ status: 'downloading', progress: 0 });
     void startBackgroundDownloads({ includeParakeet: false, includeSummary: true, summaryModel: selectedSummaryModel });
   }, [downloadSummary, selectedSummaryModel, summaryModelDownloaded]);
@@ -103,6 +113,10 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
   useEffect(() => {
     const unlisten = listen<{ model: string; progress: number; status: string; error?: string }>('builtin-ai-download-progress', ({ payload }) => {
       if (payload.model !== selectedSummaryModel) return;
+      if (payload.status === 'cancelled') {
+        setSummary(cancelled);
+        return;
+      }
       setSummary({ status: payload.status === 'error' ? 'error' : payload.status === 'completed' ? 'completed' : 'downloading', progress: payload.progress, error: payload.error });
     });
     return () => { void unlisten.then((fn) => fn()); };
@@ -133,7 +147,6 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
       .catch((error) => setVad({ status: 'error', progress: 0, error: String(error) }));
   };
 
-  // Recording needs the speech detector, so it is always fetched.
   useEffect(() => {
     if (vadStarted.current) return;
     vadStarted.current = true;
@@ -190,7 +203,9 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
     if (!selectedSummaryModel) return;
     setSummary({ status: 'downloading', progress: 0 });
     try { await invoke('builtin_ai_download_model', { modelName: selectedSummaryModel }); }
-    catch (error) { setSummary({ status: 'error', progress: 0, error: String(error) }); }
+    catch (error) {
+      if (!String(error).startsWith('CANCELLED:')) setSummary({ status: 'error', progress: 0, error: String(error) });
+    }
   };
 
   const retryDiarization = async () => {
@@ -204,7 +219,7 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
   };
 
   const continueSetup = async () => {
-    if (downloadTranscription && transcription.status !== 'completed') {
+    if (downloadTranscription && transcription.status === 'downloading') {
       toast.info(t('The transcription model is still downloading. You can continue and add it later.'));
     }
     if (isMac) { goNext(); return; }
@@ -217,7 +232,8 @@ export function DownloadProgressStep({ isMac }: { isMac: boolean }) {
     <div className="rounded-xl border border-slate-200 bg-white p-5">
       <div className="flex items-center justify-between gap-3"><div><h3 className="font-medium text-slate-900">{title}</h3><p className="text-sm text-slate-500">{detail}</p></div><span className="text-sm text-slate-600">{t(DOWNLOAD_STATUS_LABELS[state.status])}</span></div>
       {(state.status === 'downloading' || state.status === 'completed') && <div className="mt-4 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full bg-indigo-600" style={{ width: `${state.progress}%` }} /></div>}
-      {state.status === 'error' && <div className="mt-3 text-sm text-red-600"><p>{state.error}</p><Button className="mt-2" variant="outline" onClick={retry}>{t('Try again')}</Button></div>}
+      {state.status === 'error' && <p className="mt-3 text-sm text-red-600">{state.error}</p>}
+      {(state.status === 'error' || state.status === 'cancelled') && <Button className="mt-2" variant="outline" onClick={retry}>{t('Try again')}</Button>}
     </div>
   );
 

@@ -65,7 +65,6 @@ export function RememberVoiceDialog({
         if (!active) return;
         setCandidates(found);
         setProfiles(library);
-        // Remembering a speaker already named like a profile most likely adds to it.
         const same = library.find((profile) => profile.name === speaker);
         if (!preselected && same) {
           setMode('existing');
@@ -77,7 +76,6 @@ export function RememberVoiceDialog({
       active = false;
       clipPlayer.stop();
     };
-    // clipPlayer.stop is stable; reload only when the dialog opens for a speaker.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, meetingId, speaker, preselected, t]);
 

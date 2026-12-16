@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::sync::RwLock;
 use tracing::{debug, info, warn};
 
-// Global storage for the bundled templates directory path
 static BUNDLED_TEMPLATES_DIR: Lazy<RwLock<Option<PathBuf>>> = Lazy::new(|| RwLock::new(None));
 
 /// Set the bundled templates directory path (called once at app startup)
@@ -22,12 +21,12 @@ pub fn set_bundled_templates_dir(path: PathBuf) {
 /// - macOS: ~/Library/Application Support/Ru-Meet/templates/
 /// - Windows: %APPDATA%\Ru-Meet\templates\
 /// - Linux: ~/.config/Ru-Meet/templates/
-/// (an existing pre-rename `Meetily` folder is kept, see `portable::product_dir`)
+/// (an existing pre-rename `Meetily` folder is kept, see `paths::product_dir`)
 fn get_custom_templates_dir() -> Option<PathBuf> {
-    if let Some(root) = crate::portable::data_root() {
+    if let Some(root) = crate::paths::data_root() {
         return Some(root.join("templates"));
     }
-    Some(crate::portable::product_dir(dirs::data_dir()?).join("templates"))
+    Some(crate::paths::product_dir(dirs::data_dir()?).join("templates"))
 }
 
 /// Load a template from the bundled resources directory
@@ -102,7 +101,6 @@ fn load_custom_template(template_id: &str) -> Option<String> {
 pub fn get_template(template_id: &str) -> Result<Template, String> {
     info!("Loading template: {}", template_id);
 
-    // Try custom template first, then bundled, then built-in
     let json_content = if let Some(custom_content) = load_custom_template(template_id) {
         debug!("Using custom template for '{}'", template_id);
         custom_content
@@ -120,7 +118,6 @@ pub fn get_template(template_id: &str) -> Result<Template, String> {
         ));
     };
 
-    // Parse and validate
     validate_and_parse_template(&json_content)
 }
 
@@ -152,7 +149,6 @@ pub fn list_template_ids() -> Vec<String> {
         .map(|s| s.to_string())
         .collect();
 
-    // Add bundled templates if directory is set
     if let Ok(bundled_dir_lock) = BUNDLED_TEMPLATES_DIR.read() {
         if let Some(bundled_dir) = bundled_dir_lock.as_ref() {
             if bundled_dir.exists() {
@@ -177,7 +173,6 @@ pub fn list_template_ids() -> Vec<String> {
         }
     }
 
-    // Add custom templates if directory exists
     if let Some(custom_dir) = get_custom_templates_dir() {
         if custom_dir.exists() {
             match std::fs::read_dir(&custom_dir) {

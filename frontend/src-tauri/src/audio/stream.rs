@@ -45,7 +45,6 @@ impl AudioStream {
         device_type: DeviceType,
         recording_sender: Option<mpsc::UnboundedSender<super::recording_state::AudioChunk>>,
     ) -> Result<Self> {
-        // Get current backend from global config
         let backend_type = get_current_backend();
         Self::create_with_backend(device, state, device_type, recording_sender, backend_type).await
     }
@@ -63,8 +62,6 @@ impl AudioStream {
             device.name, backend_type, device_type
         );
 
-        // For system audio devices, use the selected backend
-        // For microphone devices, always use CPAL
         #[cfg(target_os = "macos")]
         let use_core_audio =
             device_type == DeviceType::System && backend_type == AudioCaptureBackend::CoreAudio;
@@ -94,7 +91,6 @@ impl AudioStream {
                 .await;
         }
 
-        // Default path: use CPAL
         #[cfg(target_os = "macos")]
         let backend_name = if backend_type == AudioCaptureBackend::ScreenCaptureKit {
             "ScreenCaptureKit"
@@ -121,7 +117,6 @@ impl AudioStream {
     ) -> Result<Self> {
         info!("Creating CPAL stream for device: {}", device.name);
 
-        // Get the underlying cpal device and config
         let (cpal_device, config) = get_device_and_config(&device).await?;
 
         info!(
@@ -131,7 +126,6 @@ impl AudioStream {
             config.sample_format()
         );
 
-        // Create audio capture processor
         let capture = AudioCapture::new(
             device.clone(),
             state.clone(),
@@ -141,10 +135,8 @@ impl AudioStream {
             recording_sender,
         );
 
-        // Build the appropriate stream based on sample format
         let stream = Self::build_stream(&cpal_device, &config, capture.clone())?;
 
-        // Start the stream
         stream.play()?;
         info!("CPAL stream started for device: {}", device.name);
 
@@ -167,7 +159,6 @@ impl AudioStream {
             device.name
         );
 
-        // Create Core Audio capture
         info!("🔊 Stream: Calling CoreAudioCapture::new()...");
         let capture_impl = CoreAudioCapture::new().map_err(|e| {
             error!("❌ Stream: CoreAudioCapture::new() failed: {}", e);
@@ -186,19 +177,15 @@ impl AudioStream {
             sample_rate
         );
 
-        // Create audio capture processor for pipeline integration
-        // CRITICAL: Core Audio tap is MONO (with_mono_global_tap_excluding_processes)
         let capture = AudioCapture::new(
             device.clone(),
             state.clone(),
             sample_rate,
-            1, // Core Audio tap is MONO (not stereo!)
+            1,
             device_type,
             recording_sender,
         );
 
-        // Spawn task to process Core Audio stream samples
-        // The stream needs to be polled continuously to produce samples
         let device_name = device.name.clone();
         info!("🔊 Stream: Spawning tokio task to poll Core Audio stream...");
         let task = tokio::spawn({
@@ -210,7 +197,7 @@ impl AudioStream {
 
                 let mut buffer = Vec::new();
                 let mut frame_count = 0;
-                let frames_per_chunk = 1024; // Process in chunks of 1024 samples
+                let frames_per_chunk = 1024;
 
                 info!(
                     "✅ Stream: Core Audio processing task started for {}",
@@ -220,14 +207,9 @@ impl AudioStream {
                 let mut _sample_count = 0u64;
                 while let Some(sample) = stream.next().await {
                     _sample_count += 1;
-                    // if _sample_count % 48000 == 0 {
-                    //     info!("📊 Stream: Received {} samples from Core Audio stream", _sample_count);
-                    // }
-
                     buffer.push(sample);
                     frame_count += 1;
 
-                    // Process when we have enough samples
                     if frame_count >= frames_per_chunk {
                         capture.process_audio_data(&buffer);
                         buffer.clear();
@@ -235,7 +217,6 @@ impl AudioStream {
                     }
                 }
 
-                // Process any remaining samples
                 if !buffer.is_empty() {
                     capture.process_audio_data(&buffer);
                 }
@@ -353,9 +334,6 @@ impl AudioStream {
 
         match self.backend {
             StreamBackend::Cpal(stream) => {
-                // CRITICAL: Pause the stream first to stop callbacks immediately
-                // This ensures closures stop executing before we drop the stream,
-                // allowing Arc references captured in callbacks to be released
                 if let Err(e) = stream.pause() {
                     warn!("Failed to pause stream before drop: {}", e);
                 }
@@ -364,19 +342,15 @@ impl AudioStream {
             }
             #[cfg(target_os = "macos")]
             StreamBackend::CoreAudio { task } => {
-                // Abort the processing task and wait briefly for cleanup
                 if let Some(task_handle) = task {
                     info!("Aborting Core Audio task...");
                     task_handle.abort();
-                    // Give the runtime a moment to clean up the aborted task
-                    // This helps ensure Arc references in the closure are dropped
                     std::thread::sleep(std::time::Duration::from_millis(50));
                     info!("Core Audio task aborted");
                 }
             }
         }
 
-        // Explicitly drop self.device Arc reference
         drop(self.device);
         info!("Audio stream stopped and device reference dropped");
         Ok(())
@@ -413,7 +387,6 @@ impl AudioStreamManager {
         let backend = get_current_backend();
         info!("🎙️ Starting audio streams with backend: {:?}", backend);
 
-        // Start microphone stream
         if let Some(mic_device) = microphone_device {
             info!(
                 "🎤 Creating microphone stream: {} (always uses CPAL)",
@@ -441,7 +414,6 @@ impl AudioStreamManager {
             info!("ℹ️ No microphone device specified, skipping microphone stream");
         }
 
-        // Start system audio stream
         if let Some(sys_device) = system_device {
             info!(
                 "🔊 Creating system audio stream: {} (backend: {:?})",
@@ -462,14 +434,12 @@ impl AudioStreamManager {
                 }
                 Err(e) => {
                     warn!("⚠️ Failed to create system audio stream: {}", e);
-                    // Don't fail if only system audio fails
                 }
             }
         } else {
             info!("ℹ️ No system device specified, skipping system audio stream");
         }
 
-        // Ensure at least one stream was created
         if self.microphone_stream.is_none() && self.system_stream.is_none() {
             return Err(anyhow::anyhow!("No audio streams could be created"));
         }
@@ -483,7 +453,6 @@ impl AudioStreamManager {
 
         let mut errors = Vec::new();
 
-        // Stop microphone stream
         if let Some(mic_stream) = self.microphone_stream.take() {
             if let Err(e) = mic_stream.stop() {
                 error!("Failed to stop microphone stream: {}", e);
@@ -491,7 +460,6 @@ impl AudioStreamManager {
             }
         }
 
-        // Stop system stream
         if let Some(sys_stream) = self.system_stream.take() {
             if let Err(e) = sys_stream.stop() {
                 error!("Failed to stop system stream: {}", e);

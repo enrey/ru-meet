@@ -44,7 +44,6 @@ export function useSummaryProgress(isGenerating: boolean): SummaryProgress | nul
       });
     })
       .then((fn) => {
-        // The run can finish before the listener is registered.
         if (cancelled) {
           fn();
           return;

@@ -85,8 +85,6 @@ pub(crate) fn summary_to_markdown(summary: &Value) -> Option<String> {
         }
     }
 
-    // Older summaries are stored as named sections containing `blocks` with
-    // textual `content`. Keep those meetings exportable as well.
     let mut sections = Vec::new();
     for (key, section) in object {
         if matches!(key.as_str(), "MeetingName" | "_section_order") {
@@ -157,8 +155,6 @@ fn collect_text(value: &Value) -> String {
 
 fn render_html_document(meeting_title: &str, markdown: &str) -> String {
     let parser = Parser::new_ext(markdown, Options::all()).map(|event| match event {
-        // Summaries can contain model-produced markup. Display it as text instead
-        // of allowing active HTML in the exported local document.
         Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
         other => other,
     });

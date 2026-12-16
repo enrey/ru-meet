@@ -1,5 +1,3 @@
-// Retranscription module - allows re-processing stored audio with different settings
-
 use super::common::{create_transcript_segments, write_transcripts_json};
 use super::constants::AUDIO_EXTENSIONS;
 use crate::database::repositories::transcript::{Replaced, TranscriptsRepository};
@@ -52,7 +50,7 @@ const VAD_REDEMPTION_TIME_MS: u32 = crate::background_worker::VAD_REDEMPTION_TIM
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetranscriptionProgress {
     pub meeting_id: String,
-    pub stage: String, // "decoding", "transcribing", "saving"
+    pub stage: String,
     pub progress_percentage: u32,
     pub message: String,
 }
@@ -170,10 +168,8 @@ async fn start_retranscription_job<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<RetranscriptionResult> {
-    // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = RetranscriptionGuard::acquire().map_err(|e| anyhow!(e))?;
 
-    // Reset cancellation flag
     RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
 
     let result = run_retranscription(
@@ -185,9 +181,6 @@ async fn start_retranscription_job<R: Runtime>(
         provider,
     )
     .await;
-
-    // Guard will automatically clear flag on drop
-    // No need for manual: RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
 
     match &result {
         Ok(res) => {
@@ -238,7 +231,6 @@ pub(crate) fn find_audio_file(folder: &Path) -> Result<PathBuf> {
         }
     }
 
-    // Fallback: scan folder for any file with an audio extension
     if let Ok(entries) = std::fs::read_dir(folder) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -311,10 +303,8 @@ async fn run_retranscription<R: Runtime>(
         meeting_id, language, model, provider
     );
 
-    // Emit progress: decoding
     emit_progress(&app, &meeting_id, "decoding", 5, "Decoding audio file...");
 
-    // Check for cancellation
     if RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst) {
         return Err(anyhow!("Retranscription cancelled"));
     }
@@ -344,14 +334,12 @@ async fn run_retranscription<R: Runtime>(
 
     emit_progress(&app, &meeting_id, "saving", 80, "Saving transcripts...");
 
-    // Create transcript segments with proper timestamps from VAD
     let mut segments = create_transcript_segments(&all_transcripts);
     for (segment, original) in segments.iter_mut().zip(provenance) {
         segment.recording_source = original.source;
         segment.term_corrections = original.corrections;
     }
 
-    // Delete, insert and update in one transaction to prevent data loss.
     let (segments_count, segments, read_back) = match TranscriptsRepository::replace_transcript(
         pool,
         &meeting_id,
@@ -377,7 +365,6 @@ async fn run_retranscription<R: Runtime>(
         segments_count, meeting_id
     );
 
-    // Write updated transcripts.json and metadata.json to the meeting folder
     emit_progress(
         &app,
         &meeting_id,
@@ -395,7 +382,6 @@ async fn run_retranscription<R: Runtime>(
         warn!("Failed to write transcripts.json: {}", e);
     }
 
-    // Find audio filename for metadata
     let audio_filename = audio_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -454,7 +440,6 @@ fn write_retranscription_metadata(
     let temp_path = folder.join(".metadata.json.tmp");
     let now = chrono::Utc::now().to_rfc3339();
 
-    // Try to read existing metadata and update it
     let json = if metadata_path.exists() {
         let existing = std::fs::read_to_string(&metadata_path)?;
         let mut value: serde_json::Value = serde_json::from_str(&existing)?;
@@ -495,8 +480,6 @@ fn write_retranscription_metadata(
     Ok(())
 }
 
-// Tauri commands
-
 /// Response when retranscription is started
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetranscriptionStarted {
@@ -504,7 +487,6 @@ pub struct RetranscriptionStarted {
     pub message: String,
 }
 
-// Start retranscription (Beta gated using configContext.betaFeatures)
 #[tauri::command]
 pub async fn start_retranscription_command<R: Runtime>(
     app: AppHandle<R>,
@@ -514,17 +496,12 @@ pub async fn start_retranscription_command<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<RetranscriptionStarted, String> {
-    // Check if retranscription is already in progress (guard will be acquired in start_retranscription)
     if RETRANSCRIPTION_IN_PROGRESS.load(Ordering::SeqCst) {
         return Err("Retranscription already in progress".to_string());
     }
 
-    // Clone values for the spawned task
     let meeting_id_clone = meeting_id.clone();
 
-    // The manual run is the same post-processing as after a recording:
-    // transcript, then speakers (with short-reply recovery and same-voice
-    // merging) and the automatic summary when those are enabled.
     tauri::async_runtime::spawn(async move {
         let result = start_with_followup(
             app,
@@ -537,8 +514,6 @@ pub async fn start_retranscription_command<R: Runtime>(
         )
         .await;
 
-        // Errors are already emitted as events in start_retranscription
-        // so we just log here for debugging
         if let Err(e) = result {
             error!("Retranscription failed: {}", e);
         }
@@ -573,7 +548,7 @@ mod tests {
     #[test]
     fn test_create_transcript_segments_single() {
         let transcripts = vec![
-            ("Hello world".to_string(), 0.0, 1500.0, Vec::new()), // 0-1.5 seconds
+            ("Hello world".to_string(), 0.0, 1500.0, Vec::new()),
         ];
         let segments = create_transcript_segments(&transcripts);
 
@@ -587,27 +562,24 @@ mod tests {
     #[test]
     fn test_create_transcript_segments_multiple() {
         let transcripts = vec![
-            ("First segment".to_string(), 0.0, 2000.0, Vec::new()), // 0-2 seconds
-            ("Second segment".to_string(), 3000.0, 5000.0, Vec::new()), // 3-5 seconds
-            ("Third segment".to_string(), 6500.0, 8000.0, Vec::new()), // 6.5-8 seconds
+            ("First segment".to_string(), 0.0, 2000.0, Vec::new()),
+            ("Second segment".to_string(), 3000.0, 5000.0, Vec::new()),
+            ("Third segment".to_string(), 6500.0, 8000.0, Vec::new()),
         ];
         let segments = create_transcript_segments(&transcripts);
 
         assert_eq!(segments.len(), 3);
 
-        // First segment
         assert_eq!(segments[0].text, "First segment");
         assert_eq!(segments[0].audio_start_time, Some(0.0));
         assert_eq!(segments[0].audio_end_time, Some(2.0));
         assert_eq!(segments[0].duration, Some(2.0));
 
-        // Second segment
         assert_eq!(segments[1].text, "Second segment");
         assert_eq!(segments[1].audio_start_time, Some(3.0));
         assert_eq!(segments[1].audio_end_time, Some(5.0));
         assert_eq!(segments[1].duration, Some(2.0));
 
-        // Third segment
         assert_eq!(segments[2].text, "Third segment");
         assert_eq!(segments[2].audio_start_time, Some(6.5));
         assert_eq!(segments[2].audio_end_time, Some(8.0));
@@ -639,23 +611,19 @@ mod tests {
 
     #[test]
     fn test_cancellation_flag() {
-        // Reset flag to known state
         RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
         RETRANSCRIPTION_IN_PROGRESS.store(false, Ordering::SeqCst);
 
         assert!(!is_retranscription_in_progress());
 
-        // Test cancellation
         cancel_retranscription();
         assert!(RETRANSCRIPTION_CANCELLED.load(Ordering::SeqCst));
 
-        // Reset for other tests
         RETRANSCRIPTION_CANCELLED.store(false, Ordering::SeqCst);
     }
 
     #[test]
     fn test_vad_redemption_time_constant() {
-        // Batch processing uses 2000ms to bridge natural pauses in full-file VAD
         assert_eq!(VAD_REDEMPTION_TIME_MS, 2000);
     }
 
@@ -663,10 +631,8 @@ mod tests {
     fn test_find_audio_file_common_candidates() {
         let dir = tempfile::tempdir().unwrap();
 
-        // No audio file → error
         assert!(find_audio_file(dir.path()).is_err());
 
-        // Create audio.mp4 — should be found first
         std::fs::write(dir.path().join("audio.mp4"), b"fake").unwrap();
         let found = find_audio_file(dir.path()).unwrap();
         assert_eq!(found.file_name().unwrap(), "audio.mp4");
@@ -676,7 +642,6 @@ mod tests {
     fn test_find_audio_file_non_mp4_extensions() {
         let dir = tempfile::tempdir().unwrap();
 
-        // Create audio.wav (imported as .wav, not .mp4)
         std::fs::write(dir.path().join("audio.wav"), b"fake").unwrap();
         let found = find_audio_file(dir.path()).unwrap();
         assert_eq!(found.file_name().unwrap(), "audio.wav");
@@ -686,9 +651,7 @@ mod tests {
     fn test_find_audio_file_fallback_scan() {
         let dir = tempfile::tempdir().unwrap();
 
-        // Create a file with an audio extension but non-standard name
         std::fs::write(dir.path().join("my_recording.flac"), b"fake").unwrap();
-        // Also add a non-audio file that should be ignored
         std::fs::write(dir.path().join("notes.txt"), b"text").unwrap();
 
         let found = find_audio_file(dir.path()).unwrap();
@@ -699,7 +662,6 @@ mod tests {
     fn test_find_audio_file_priority_order() {
         let dir = tempfile::tempdir().unwrap();
 
-        // Create both audio.m4a and audio.mp4 — mp4 should win (listed first in candidates)
         std::fs::write(dir.path().join("audio.m4a"), b"fake").unwrap();
         std::fs::write(dir.path().join("audio.mp4"), b"fake").unwrap();
         let found = find_audio_file(dir.path()).unwrap();
@@ -725,7 +687,6 @@ mod tests {
 
     #[test]
     fn test_audio_extensions_constant() {
-        // Verify all expected formats are covered
         assert!(AUDIO_EXTENSIONS.contains(&"mp4"));
         assert!(AUDIO_EXTENSIONS.contains(&"m4a"));
         assert!(AUDIO_EXTENSIONS.contains(&"wav"));
@@ -733,11 +694,9 @@ mod tests {
         assert!(AUDIO_EXTENSIONS.contains(&"flac"));
         assert!(AUDIO_EXTENSIONS.contains(&"ogg"));
         assert!(AUDIO_EXTENSIONS.contains(&"aac"));
-        // FFmpeg-backed formats
         assert!(AUDIO_EXTENSIONS.contains(&"mkv"));
         assert!(AUDIO_EXTENSIONS.contains(&"webm"));
         assert!(AUDIO_EXTENSIONS.contains(&"wma"));
-        // Non-audio formats
         assert!(!AUDIO_EXTENSIONS.contains(&"txt"));
         assert!(!AUDIO_EXTENSIONS.contains(&"pdf"));
     }

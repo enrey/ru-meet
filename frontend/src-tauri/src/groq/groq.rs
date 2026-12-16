@@ -54,7 +54,6 @@ fn get_fallback_models() -> Vec<GroqModel> {
 /// Check if model is a chat-capable model (filter out whisper, etc.)
 fn is_chat_model(model_id: &str) -> bool {
     let id = model_id.to_lowercase();
-    // Exclude whisper, tool-use specific models, and embedding models
     !id.contains("whisper")
         && !id.contains("embed")
         && !id.contains("guard")
@@ -70,7 +69,6 @@ fn is_chat_model(model_id: &str) -> bool {
 /// Vector of available models, or fallback models on error
 #[command]
 pub async fn get_groq_models(api_key: Option<String>) -> Result<Vec<GroqModel>, String> {
-    // Return fallback if no API key provided
     let api_key = match api_key {
         Some(key) if !key.trim().is_empty() => key.trim().to_string(),
         _ => {
@@ -79,7 +77,6 @@ pub async fn get_groq_models(api_key: Option<String>) -> Result<Vec<GroqModel>, 
         }
     };
 
-    // Check cache first
     {
         let cache = MODELS_CACHE.read().map_err(|e| e.to_string())?;
         if let Some(entry) = cache.as_ref() {
@@ -93,7 +90,6 @@ pub async fn get_groq_models(api_key: Option<String>) -> Result<Vec<GroqModel>, 
         }
     }
 
-    // Fetch from API
     log::info!("Fetching Groq models from API...");
     let client = reqwest::Client::new();
 
@@ -128,7 +124,6 @@ pub async fn get_groq_models(api_key: Option<String>) -> Result<Vec<GroqModel>, 
         }
     };
 
-    // Filter to only chat models and map to our struct
     let models: Vec<GroqModel> = api_response
         .data
         .into_iter()
@@ -139,7 +134,6 @@ pub async fn get_groq_models(api_key: Option<String>) -> Result<Vec<GroqModel>, 
         })
         .collect();
 
-    // If no models returned, use fallback
     if models.is_empty() {
         log::warn!("No chat models returned from Groq API. Using fallback.");
         return Ok(get_fallback_models());
@@ -147,7 +141,6 @@ pub async fn get_groq_models(api_key: Option<String>) -> Result<Vec<GroqModel>, 
 
     log::info!("Fetched {} Groq models from API", models.len());
 
-    // Update cache
     {
         let mut cache = MODELS_CACHE.write().map_err(|e| e.to_string())?;
         *cache = Some(CacheEntry {

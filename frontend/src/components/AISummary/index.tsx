@@ -26,11 +26,9 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   };
 
   const ensureUniqueBlockIds = (summary: Summary): Summary => {
-    // Deep clone to avoid mutating readonly props
     const updatedSummary: Summary = {};
 
     Object.entries(summary).forEach(([sectionKey, section]) => {
-      // Ensure section has blocks array before mapping
       if (section && Array.isArray(section.blocks)) {
         updatedSummary[sectionKey] = {
           ...section,
@@ -40,7 +38,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
           }))
         };
       } else {
-        // Initialize empty blocks array if missing or invalid
         updatedSummary[sectionKey] = {
           title: section?.title || sectionKey,
           blocks: []
@@ -70,14 +67,12 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   const [dragStartBlock, setDragStartBlock] = useState<string | null>(null);
   const hiddenInputRef = useRef<HTMLTextAreaElement>(null);
 
-  // History management
   const [history, setHistory] = useState<Summary[]>([currentSummary]);
   const [currentHistoryIndex, setCurrentHistoryIndex] = useState(0);
   const [isUndoRedoing, setIsUndoRedoing] = useState(false);
 
-  // Add to history when summary changes
   useEffect(() => {
-    if (!isUndoRedoing && summary) {  // Only update history if summary is not null
+    if (!isUndoRedoing && summary) {
       const newHistory = history.slice(0, currentHistoryIndex + 1);
       newHistory.push(summary);
       setHistory(newHistory);
@@ -194,7 +189,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   };
 
   const handleBlockTypeChange = (blockId: string, newType: Block['type']) => {
-    // Find the section key for this block
     let blockSectionKey: string | null = null;
     for (const [sectionKey, section] of Object.entries(currentSummary)) {
       if (section.blocks.some(b => b.id === blockId)) {
@@ -231,14 +225,12 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
 
   const handleKeyDown = (e: React.KeyboardEvent, blockId: string) => {
     if ((e.key === 'Delete' || e.key === 'Backspace') && selectedBlocks.length > 1) {
-      // Handle multi-block deletion
       e.preventDefault();
       handleDeleteSelectedBlocks();
     }
   };
 
   const handleCreateNewBlock = (blockId: string, newBlockContent: string, blockType: Block['type'], currentBlockContent?: string) => {
-    // Find the section key for this block
     let blockSectionKey: string | null = null;
     let currentBlockIndex = -1;
     
@@ -257,13 +249,10 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
     
     const newId = generateUniqueId(blockSectionKey);
     
-    // Update the blocks array for the specific section
     const updatedBlocks = [...currentSummary[blockSectionKey].blocks];
     
-    // Get the type of the new block (inherit from current block for bullets)
     const newBlockType = blockType === 'bullet' ? 'bullet' : 'text';
     
-    // Update the current block's content if provided
     if (currentBlockContent !== undefined) {
       updatedBlocks[currentBlockIndex] = {
         ...currentBlock,
@@ -271,7 +260,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
       };
     }
     
-    // Insert new block after current block
     updatedBlocks.splice(currentBlockIndex + 1, 0, {
       id: newId,
       type: newBlockType,
@@ -287,11 +275,9 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
       }
     });
     
-    // Focus and select the new block
     setSelectedBlocks([newId]);
     setLastSelectedBlock(newId);
     
-    // Use setTimeout to ensure the textarea is mounted
     setTimeout(() => {
       const newTextarea = document.querySelector(`[data-block-id="${newId}"]`) as HTMLTextAreaElement;
       if (newTextarea) {
@@ -302,7 +288,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   };
 
   const handleBlockDelete = (blockId: string, mergeContent?: string) => {
-    // Find the section key for this block
     let blockSectionKey: string | null = null;
     let currentBlockIndex = -1;
 
@@ -318,19 +303,16 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
 
     const updatedBlocks = [...currentSummary[blockSectionKey].blocks];
     
-    // If there's content to merge and a previous block exists
     if (mergeContent && currentBlockIndex > 0) {
       const previousBlock = updatedBlocks[currentBlockIndex - 1];
       const previousContent = previousBlock.content;
       const cursorPosition = previousContent.length;
       
-      // Update previous block with merged content
       updatedBlocks[currentBlockIndex - 1] = {
         ...previousBlock,
         content: previousContent + mergeContent
       };
       
-      // Remove current block
       updatedBlocks.splice(currentBlockIndex, 1);
       
       onSummaryChange({
@@ -341,11 +323,9 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
         }
       });
 
-      // Select the previous block and set cursor at merge point
       setSelectedBlocks([previousBlock.id]);
       setLastSelectedBlock(previousBlock.id);
       
-      // Use setTimeout to ensure the textarea is mounted
       setTimeout(() => {
         const textarea = document.querySelector(`[data-block-id="${previousBlock.id}"]`) as HTMLTextAreaElement;
         if (textarea) {
@@ -354,7 +334,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
         }
       }, 0);
     } else {
-      // Just remove the block if no content to merge
       updatedBlocks.splice(currentBlockIndex, 1);
       
       onSummaryChange({
@@ -365,7 +344,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
         }
       });
 
-      // Select the previous block if it exists, otherwise the next block
       if (updatedBlocks.length > 0) {
         const newSelectedBlock = updatedBlocks[Math.max(0, currentBlockIndex - 1)];
         setSelectedBlocks([newSelectedBlock.id]);
@@ -442,7 +420,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
   }, [selectedBlocks, currentSummary, handleUndo, handleRedo]);
 
   const handleDeleteSelectedBlocks = () => {
-    // Group selected blocks by section
     const blocksBySection = new Map<string, string[]>();
     selectedBlocks.forEach(blockId => {
       Object.entries(currentSummary).forEach(([sectionKey, section]) => {
@@ -454,7 +431,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
       });
     });
 
-    // Create new summary with blocks removed
     const newSummary = { ...currentSummary };
     blocksBySection.forEach((blockIds, sectionKey) => {
       newSummary[sectionKey] = {
@@ -468,14 +444,12 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
     setLastSelectedBlock(null);
   };
 
-  // Context menu state
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     visible: boolean;
   }>({ x: 0, y: 0, visible: false });
 
-  // Close context menu when clicking outside
   useEffect(() => {
     const handleClickOutside = () => {
       setContextMenu(prev => ({ ...prev, visible: false }));
@@ -488,27 +462,23 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
     e.preventDefault();
     
     const menuWidth = 160;
-    const menuHeight = 80; // Approximate height for 2 items
+    const menuHeight = 80;
     
     let x = e.clientX;
     let y = e.clientY;
     
-    // Check right boundary
     if (x + menuWidth > window.innerWidth) {
       x = window.innerWidth - menuWidth - 10;
     }
     
-    // Check bottom boundary
     if (y + menuHeight > window.innerHeight) {
       y = window.innerHeight - menuHeight - 10;
     }
     
-    // Check left boundary
     if (x < 10) {
       x = 10;
     }
     
-    // Check top boundary
     if (y < 10) {
       y = 10;
     }
@@ -554,7 +524,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
     };
     onSummaryChange(newSummary);
     
-    // Select the new block
     setSelectedBlocks([newBlockId]);
     setLastSelectedBlock(newBlockId);
   };
@@ -584,7 +553,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
               markdown += `${block.content}\n\n`;
           }
         });
-        // Add an extra newline after bullet lists
         if (section.blocks.some(block => block.type === 'bullet')) {
           markdown += '\n';
         }
@@ -671,7 +639,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
         />
       )}
       
-      {/* Context Menu */}
       {contextMenu.visible && selectedBlocks.length > 0 && (
         <div
           className="fixed z-50 bg-white shadow-lg rounded-lg py-1 min-w-[160px] border border-slate-200
@@ -698,99 +665,6 @@ export const AISummary = ({ summary, status, error, onSummaryChange, onRegenerat
           </button>
         </div>
       )}
-
-      {/* <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center space-x-2">
-          <span className="text-2xl">✨</span>
-          <h2 className="text-2xl font-semibold bg-gradient-to-r from-purple-600 to-indigo-500 bg-clip-text text-transparent">
-            AI Enhanced Summary
-          </h2>
-        </div>
-        <div className="flex items-center space-x-2">
-          <button
-            onClick={handleUndo}
-            disabled={currentHistoryIndex === 0}
-            className="p-2 hover:bg-slate-100 rounded disabled:opacity-50"
-            title="Undo"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M3 7v6h6" />
-              <path d="M21 17a9 9 0 00-9-9 9 9 0 00-6 2.3L3 13" />
-            </svg>
-          </button>
-          <button
-            onClick={handleRedo}
-            disabled={currentHistoryIndex === history.length - 1}
-            className="p-2 hover:bg-slate-100 rounded disabled:opacity-50"
-            title="Redo"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M21 7v6h-6" />
-              <path d="M3 17a9 9 0 019-9 9 9 0 016 2.3l3 2.7" />
-            </svg>
-          </button>
-          <button
-            onClick={handleAddSection}
-            className="p-2 hover:bg-slate-100 rounded"
-            title="Add new section"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M12 5v14" />
-              <path d="M5 12h14" />
-            </svg>
-          </button>
-          <button
-            onClick={() => {
-              const markdown = convertToMarkdown();
-              navigator.clipboard.writeText(markdown);
-            }}
-            className="px-2 py-1 text-sm bg-slate-100 hover:bg-slate-200 rounded-md flex items-center space-x-1"
-          >
-            <span>📋</span>
-            <span>Copy</span>
-          </button>
-          <button
-            onClick={onRegenerateSummary}
-            className="px-2 py-1 text-sm bg-slate-100 hover:bg-slate-200 rounded-md flex items-center space-x-1"
-            title="Regenerate Summary"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-            </svg>
-            <span className="ml-1">Regenerate</span>
-          </button>
-        </div>
-      </div> */}
 
       {Object.keys(currentSummary)
         .filter(key => currentSummary[key]?.blocks?.length > 0)

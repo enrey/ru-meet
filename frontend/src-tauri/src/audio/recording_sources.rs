@@ -20,7 +20,7 @@ pub fn current() -> RecordingSourceMutes {
 }
 
 pub fn initialize<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    let store = app.store(crate::portable::store_path("recording_preferences.json"))
+    let store = app.store(crate::paths::store_path("recording_preferences.json"))
         .map_err(|error| error.to_string())?;
     if let Some(value) = store.get("source_mutes") {
         let mutes = serde_json::from_value(value).map_err(|error| error.to_string())?;
@@ -37,7 +37,7 @@ pub fn set<R: Runtime>(app: &AppHandle<R>, source: &str, muted: bool) -> Result<
         "system" => next.system = muted,
         _ => return Err(format!("Unknown recording source: {source}")),
     }
-    let store = app.store(crate::portable::store_path("recording_preferences.json"))
+    let store = app.store(crate::paths::store_path("recording_preferences.json"))
         .map_err(|error| error.to_string())?;
     store.set("source_mutes", serde_json::to_value(next).map_err(|error| error.to_string())?);
     if let Err(error) = store.save() {

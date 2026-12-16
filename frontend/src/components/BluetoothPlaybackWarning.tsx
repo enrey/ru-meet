@@ -39,25 +39,21 @@ export function BluetoothPlaybackWarning({
           setDeviceName(outputInfo.device_name);
         } else {
           setIsBluetoothActive(false);
-          setIsDismissed(false); // Reset dismissal when switching to non-BT device
+          setIsDismissed(false);
         }
       } catch (error) {
         console.error('Failed to check audio output device:', error);
-        // Fail silently - don't show warning if we can't detect device
         setIsBluetoothActive(false);
       }
     };
 
-    // Check immediately on mount
     checkAudioOutput();
 
-    // Set up periodic checks
     const interval = setInterval(checkAudioOutput, checkInterval);
 
     return () => clearInterval(interval);
   }, [checkInterval, enabled]);
 
-  // Don't show warning if Bluetooth not active, already dismissed, or not enabled
   if (!enabled || !isBluetoothActive || isDismissed) {
     return null;
   }

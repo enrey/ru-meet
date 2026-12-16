@@ -33,31 +33,27 @@ where
         let processor_clone = Arc::clone(&processor);
         let results_clone = Arc::clone(&results);
 
-        // Spawn background task to process batches
         tokio::spawn(async move {
             let mut batch = Vec::with_capacity(batch_size);
             let mut last_process = Instant::now();
 
             loop {
                 tokio::select! {
-                    // Receive new items
                     item = receiver.recv() => {
                         match item {
                             Some(item) => {
                                 batch.push(item);
 
-                                // Process batch if full
                                 if batch.len() >= batch_size {
                                     let result = processor_clone(std::mem::take(&mut batch));
                                     results_clone.write().await.push(result);
                                     last_process = Instant::now();
                                 }
                             }
-                            None => break, // Channel closed
+                            None => break,
                         }
                     }
 
-                    // Timeout to process partial batches
                     _ = sleep(timeout) => {
                         if !batch.is_empty() && last_process.elapsed() >= timeout {
                             let result = processor_clone(std::mem::take(&mut batch));
@@ -68,7 +64,6 @@ where
                 }
             }
 
-            // Process any remaining items on shutdown
             if !batch.is_empty() {
                 let result = processor_clone(batch);
                 results_clone.write().await.push(result);
@@ -129,8 +124,8 @@ impl AudioMetricsBatcher {
     /// Create a new audio metrics batcher
     pub fn new() -> Self {
         let processor = BatchProcessor::new(
-            50,                     // Batch size: process every 50 chunks
-            Duration::from_secs(5), // Timeout: process every 5 seconds
+            50,
+            Duration::from_secs(5),
             |metrics: Vec<AudioMetric>| {
                 if metrics.is_empty() {
                     return AudioMetricsSummary {

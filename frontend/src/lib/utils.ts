@@ -15,7 +15,6 @@ export function isOllamaNotInstalledError(errorMessage: string): boolean {
 
   const lowerError = errorMessage.toLowerCase();
 
-  // Check for common patterns that indicate Ollama is not installed or not running
   const patterns = [
     'cannot connect',
     'connection refused',

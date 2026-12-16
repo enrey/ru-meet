@@ -33,7 +33,7 @@ pub struct ReleaseNotesEntry {
 }
 
 fn cache_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    crate::portable::app_data_dir(app)
+    crate::paths::app_data_dir(app)
         .map(|dir| dir.join(CACHE_FILE))
         .map_err(|e| format!("Failed to resolve app data dir: {e}"))
 }

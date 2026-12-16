@@ -1,15 +1,3 @@
-// FFmpeg-Style Adaptive Audio Mixer
-//
-// This mixer implements Cap's adaptive buffering strategy with per-source buffering,
-// gap detection, and device-aware timeout management for optimal Bluetooth support.
-//
-// Key Features:
-// 1. Per-source buffering (not shared ring buffer)
-// 2. Adaptive timeouts based on device type (Wired: 20-50ms, Bluetooth: 80-200ms)
-// 3. Gap detection and silence insertion for Bluetooth jitter
-// 4. Timestamp-aware mixing to maintain sync
-// 5. Professional audio mixing with RMS-based ducking
-
 use log::{debug, info, warn};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -104,10 +92,8 @@ struct SourceBuffer {
 
 impl SourceBuffer {
     fn new(device_name: String, device_kind: InputDeviceKind, sample_rate: u32) -> Self {
-        // Get adaptive timeout based on device type
         let (min_timeout, max_timeout) = device_kind.buffer_timeout();
 
-        // Use max timeout for initial conservative approach
         let buffer_timeout = max_timeout;
 
         info!(
@@ -140,13 +126,11 @@ impl SourceBuffer {
     fn push(&mut self, samples: Vec<f32>) {
         let chunk = TimestampedChunk::new(samples, self.sample_rate);
 
-        // Detect gaps (significant delay between chunks)
         if let Some(last_time) = self.last_chunk_time {
             let gap_duration = last_time.elapsed();
             let expected_duration =
                 Duration::from_secs_f64(chunk.samples.len() as f64 / self.sample_rate as f64);
 
-            // Gap threshold: 2x expected chunk duration
             if gap_duration > expected_duration.mul_f32(2.0) {
                 self.gaps_detected += 1;
 
@@ -176,7 +160,6 @@ impl SourceBuffer {
     /// Check if buffer has data ready (timeout-aware)
     fn has_data(&self) -> bool {
         if let Some(oldest_chunk) = self.chunks.front() {
-            // Data is ready if oldest chunk has exceeded timeout
             oldest_chunk.age() >= self.buffer_timeout
         } else {
             false
@@ -197,19 +180,16 @@ impl SourceBuffer {
                 let available = chunk.samples.len();
 
                 if available <= remaining {
-                    // Consume entire chunk
                     result.extend_from_slice(&chunk.samples);
                     self.total_samples -= chunk.samples.len();
                     self.chunks.pop_front();
                 } else {
-                    // Consume partial chunk
                     result.extend_from_slice(&chunk.samples[..remaining]);
                     chunk.samples.drain(..remaining);
                     self.total_samples -= remaining;
                     break;
                 }
             } else {
-                // No more chunks - insert silence for gap
                 let silence_count = sample_count - result.len();
                 result.resize(sample_count, 0.0);
                 self.silence_inserted_samples += silence_count as u64;
@@ -278,8 +258,8 @@ struct AudioMixer {
 impl AudioMixer {
     fn new(adaptive_ducking: bool) -> Self {
         Self {
-            mic_ducking: 1.0,     // Full volume by default
-            system_ducking: 0.60, // System audio at 40% when mic is active
+            mic_ducking: 1.0,
+            system_ducking: 0.60,
             adaptive_ducking,
         }
     }
@@ -300,32 +280,25 @@ impl AudioMixer {
         let mut result = Vec::with_capacity(mic.len());
 
         if self.adaptive_ducking {
-            // Calculate RMS for mic to detect speech
             let mic_rms = calculate_rms(mic);
 
-            // Speech detection threshold (calibrated for meetings)
             const SPEECH_THRESHOLD: f32 = 0.01;
 
             let is_speech = mic_rms > SPEECH_THRESHOLD;
 
-            // Adjust ducking based on speech detection
             let system_gain = if is_speech {
-                self.system_ducking // Duck system audio when mic has speech
+                self.system_ducking
             } else {
-                1.0 // Full system audio when mic is silent
+                1.0
             };
 
-            // Mix with ducking
             for (m, s) in mic.iter().zip(system.iter()) {
                 let mixed = (m * self.mic_ducking) + (s * system_gain);
-                // Prevent clipping
                 result.push(mixed.clamp(-1.0, 1.0));
             }
         } else {
-            // Simple mixing without ducking
             for (m, s) in mic.iter().zip(system.iter()) {
                 let mixed = m + s;
-                // Prevent clipping
                 result.push(mixed.clamp(-1.0, 1.0));
             }
         }
@@ -345,10 +318,8 @@ pub struct FFmpegAudioMixer {
     #[allow(dead_code)]
     sample_rate: u32,
 
-    // Mixing window size (50ms by default, matching Cap)
     mixing_window_samples: usize,
 
-    // Statistics
     windows_mixed: u64,
 }
 
@@ -379,7 +350,6 @@ impl FFmpegAudioMixer {
         );
         info!("   Sample Rate: {} Hz", sample_rate);
 
-        // 50ms mixing window (same as Cap)
         let mixing_window_samples = ((sample_rate as f64 * 0.050) as usize).max(1);
         info!(
             "   Mixing Window: {:.1}ms ({} samples)",
@@ -390,7 +360,7 @@ impl FFmpegAudioMixer {
         Self {
             mic_buffer: SourceBuffer::new(mic_device_name, mic_device_kind, sample_rate),
             system_buffer: SourceBuffer::new(system_device_name, system_device_kind, sample_rate),
-            mixer: AudioMixer::new(true), // Enable adaptive ducking
+            mixer: AudioMixer::new(true),
             sample_rate,
             mixing_window_samples,
             windows_mixed: 0,
@@ -420,18 +390,14 @@ impl FFmpegAudioMixer {
             return None;
         }
 
-        // Pop mixing window from both sources
         let mic_samples = self.mic_buffer.pop_samples(self.mixing_window_samples)?;
         let system_samples = self.system_buffer.pop_samples(self.mixing_window_samples)?;
 
-        // Mix the samples
         let mixed = self.mixer.mix(&mic_samples, &system_samples);
 
         self.windows_mixed += 1;
 
-        // Log statistics periodically
         if self.windows_mixed % 200 == 0 {
-            // Every ~10 seconds at 50ms windows
             self.log_stats();
         }
 
@@ -490,7 +456,6 @@ mod tests {
     fn test_source_buffer_basic() {
         let mut buffer = SourceBuffer::new("Test Mic".to_string(), InputDeviceKind::Wired, 48000);
 
-        // Push some samples
         buffer.push(vec![0.1, 0.2, 0.3, 0.4]);
 
         assert_eq!(buffer.buffer_size(), 4);
@@ -508,7 +473,7 @@ mod tests {
         );
 
         assert_eq!(mixer.sample_rate, 48000);
-        assert_eq!(mixer.mixing_window_samples, 2400); // 50ms at 48kHz
+        assert_eq!(mixer.mixing_window_samples, 2400);
     }
 
     #[test]
@@ -522,13 +487,11 @@ mod tests {
     fn test_audio_mixer_clipping_prevention() {
         let mut mixer = AudioMixer::new(false);
 
-        // Test clipping prevention with extreme values
         let mic = vec![0.8, 0.8, 0.8, 0.8];
         let system = vec![0.8, 0.8, 0.8, 0.8];
 
         let mixed = mixer.mix(&mic, &system);
 
-        // All values should be clamped to 1.0
         for sample in mixed {
             assert!(sample <= 1.0 && sample >= -1.0);
         }

@@ -64,7 +64,6 @@ function estimateSeconds(tasks: BackgroundTask[], now: number): number | null {
     const average = averageOf(task.kind);
     if (average === null) return null;
     const spent = task.status !== 'queued' && task.startedAt ? (now - Date.parse(task.startedAt)) / 1000 : 0;
-    // A task running longer than usual still needs a moment.
     seconds += Math.max(average - spent, Math.min(average, 5));
   }
   return seconds;

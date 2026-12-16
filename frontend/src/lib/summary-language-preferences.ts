@@ -46,7 +46,6 @@ export function writePinnedSummaryLanguageDefault(value: string | null): void {
     if (value) window.localStorage.setItem(SUMMARY_LANGUAGE_DEFAULT_KEY, value);
     else window.localStorage.removeItem(SUMMARY_LANGUAGE_DEFAULT_KEY);
   } catch {
-    // Preference writes are non-critical; meeting-specific persistence happens separately.
   }
 }
 

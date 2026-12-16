@@ -1,4 +1,3 @@
-// src/audio/mod.rs
 pub mod audio_processing;
 pub mod decoder;
 pub mod diarization;
@@ -7,23 +6,20 @@ pub mod encode;
 pub mod ffmpeg;
 pub mod vad;
 
-// Modularized device management
 pub mod capture;
 pub mod devices;
 pub mod permissions;
 
-// NEW: Device detection and diagnostics for adaptive buffering
 pub mod device_detection;
 pub mod diagnostics;
-pub mod ffmpeg_mixer; // NEW: FFmpeg-style adaptive audio mixer
+pub mod ffmpeg_mixer;
 
-// New simplified audio system
 pub mod async_logger;
 pub mod batch_processor;
 pub mod buffer_pool;
-pub mod device_monitor; // NEW: Device disconnect/reconnect monitoring
+pub mod device_monitor;
 pub mod hardware_detector;
-pub mod incremental_saver; // NEW: Incremental audio saving with checkpoints
+pub mod incremental_saver;
 pub mod level_monitor;
 pub mod pipeline;
 pub mod playback_monitor;
@@ -40,27 +36,20 @@ pub mod recording_sources;
 pub mod simple_level_monitor;
 pub mod stream;
 
-// Transcription module (provider abstraction, engine management, worker pool)
 pub mod transcription;
 
-// Offline speech synthesis for reading summaries aloud
 pub mod tts;
 
-// Shared utilities for import and retranscription
 pub(crate) mod common;
 pub mod word_timing;
 pub mod voiceprint;
 
-// Markdown transcript exports written next to transcripts.json
 pub mod transcript_export;
 
-// Shared constants
 pub mod constants;
 
-// Retranscription module (re-process stored audio with different settings)
 pub mod retranscription;
 
-// Import module (import external audio files as new meetings)
 pub mod import;
 
 pub use devices::{
@@ -69,13 +58,11 @@ pub use devices::{
     DeviceControl, DeviceType, LAST_AUDIO_CAPTURE,
 };
 
-// Export system audio capture functionality
 pub use capture::{
     check_system_audio_permissions, list_system_audio_devices, start_system_audio_capture,
     SystemAudioCapture, SystemAudioStream,
 };
 
-// Export new simplified components
 pub use buffer_pool::{AudioBufferPool, PooledBuffer};
 pub use device_monitor::{AudioDeviceMonitor, DeviceEvent, DeviceMonitorType};
 pub use encode::{encode_single_audio, AudioInput};
@@ -92,20 +79,16 @@ pub use recording_state::{
 };
 pub use stream::AudioStreamManager;
 
-// Export device detection and diagnostics
 pub use device_detection::{calculate_buffer_timeout, InputDeviceKind};
 pub use diagnostics::{
     log_buffer_health, log_detection_summary, log_device_capabilities, log_mixer_status,
     log_performance_summary,
 };
 
-// Export FFmpeg mixer
 pub use ffmpeg_mixer::{BufferStats, FFmpegAudioMixer, RNNOISE_APPLY_ENABLED};
 
 pub use vad::extract_speech_16k;
 
-// Export decoder for retranscription
 pub use decoder::{decode_audio_file, DecodedAudio};
 
-// Export audio constants
 pub use constants::AUDIO_EXTENSIONS;

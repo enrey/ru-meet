@@ -15,10 +15,10 @@ use super::audio_processing::audio_to_mono;
 #[derive(Debug, Serialize, Clone)]
 pub struct AudioLevelData {
     pub device_name: String,
-    pub device_type: String, // "input" or "output"
-    pub rms_level: f32,      // RMS level (0.0 to 1.0)
-    pub peak_level: f32,     // Peak level (0.0 to 1.0)
-    pub is_active: bool,     // Whether audio is being detected
+    pub device_type: String,
+    pub rms_level: f32,
+    pub peak_level: f32,
+    pub is_active: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -54,7 +54,6 @@ impl AudioLevelMonitor {
 
         *self.monitored_devices.lock().unwrap() = device_names.clone();
 
-        // Clear existing streams
         {
             let mut streams = self.streams.lock().unwrap();
             streams.clear();
@@ -64,7 +63,6 @@ impl AudioLevelMonitor {
         let level_data = Arc::new(Mutex::new(Vec::<AudioLevelData>::new()));
         let vad_sender = crate::automation::preview_vad::start(generation)?;
 
-        // Create audio streams for each device
         for device_name in &device_names {
             if let Ok(device) = self.find_device_by_name(&host, device_name) {
                 if let Ok(stream) =
@@ -80,7 +78,6 @@ impl AudioLevelMonitor {
             }
         }
 
-        // Start emission task
         let app_handle_clone = app_handle.clone();
         let level_data_clone = level_data.clone();
 
@@ -93,7 +90,7 @@ impl AudioLevelMonitor {
                 let levels = {
                     let mut data = level_data_clone.lock().unwrap();
                     let current_levels = data.clone();
-                    data.clear(); // Reset for next interval
+                    data.clear();
                     current_levels
                 };
 
@@ -120,10 +117,9 @@ impl AudioLevelMonitor {
     pub fn stop_monitoring(&self) -> Result<()> {
         info!("Stopping audio level monitoring");
 
-        // Stop all streams
         {
             let mut streams = self.streams.lock().unwrap();
-            streams.clear(); // Dropping streams stops them
+            streams.clear();
         }
 
         self.monitored_devices.lock().unwrap().clear();
@@ -138,7 +134,6 @@ impl AudioLevelMonitor {
 
     /// Find a CPAL device by name
     fn find_device_by_name(&self, host: &cpal::Host, device_name: &str) -> Result<cpal::Device> {
-        // Try input devices first
         if let Ok(input_devices) = host.input_devices() {
             for device in input_devices {
                 if let Ok(name) = device.name() {
@@ -149,7 +144,6 @@ impl AudioLevelMonitor {
             }
         }
 
-        // Try output devices
         if let Ok(output_devices) = host.output_devices() {
             for device in output_devices {
                 if let Ok(name) = device.name() {
@@ -173,7 +167,6 @@ impl AudioLevelMonitor {
     ) -> Result<cpal::Stream> {
         let device_name = device_name.to_string();
 
-        // Determine if this is an input or output device and get appropriate config
         let (config, is_input) = if let Ok(input_config) = device.default_input_config() {
             (input_config, true)
         } else if let Ok(output_config) = device.default_output_config() {
@@ -194,12 +187,8 @@ impl AudioLevelMonitor {
             device_name, sample_rate, channels, sample_format, is_input
         );
 
-        // On Windows CPAL turns an output endpoint used with an input stream
-        // into a WASAPI loopback capture.  This is exactly the signal users
-        // need to validate before a meeting: it is not a playback meter.
         let device_type = if is_input { "input" } else { "output" };
 
-        // Create stream config
         let stream_config = StreamConfig {
             channels,
             sample_rate: SampleRate(sample_rate),
@@ -317,24 +306,20 @@ fn process_audio_levels(
         return;
     }
 
-    // Convert to mono if needed
     let mono_data = if channels > 1 {
         audio_to_mono(data, channels)
     } else {
         data.to_vec()
     };
 
-    // Calculate RMS level
     let rms = if !mono_data.is_empty() {
         (mono_data.iter().map(|&x| x * x).sum::<f32>() / mono_data.len() as f32).sqrt()
     } else {
         0.0
     };
 
-    // Calculate peak level
     let peak = mono_data.iter().map(|&x| x.abs()).fold(0.0, f32::max);
 
-    // Bounded, nonblocking submission. A slow VAD must never stall capture.
     let _ = vad_sender.try_send(PreviewAudio {
         device: device_name.to_string(),
         microphone: device_type == "input",
@@ -343,26 +328,21 @@ fn process_audio_levels(
         captured_at: std::time::Instant::now(),
     });
 
-    // Determine if audio is active (threshold for noise floor)
-    let is_active = rms > 0.001; // Adjust threshold as needed
+    let is_active = rms > 0.001;
 
     let level_data_entry = AudioLevelData {
         device_name: device_name.to_string(),
         device_type: device_type.to_string(),
-        rms_level: rms.min(1.0), // Clamp to 0-1 range
+        rms_level: rms.min(1.0),
         peak_level: peak.min(1.0),
         is_active,
     };
 
-    // Update level data (non-blocking)
     if let Ok(mut levels) = level_data.try_lock() {
-        // Remove old entry for this device if exists
         levels.retain(|l| l.device_name != device_name);
         levels.push(level_data_entry);
     }
 }
-
-// Global state for audio level monitoring
 
 struct AudioLevelState {
     is_monitoring: AtomicBool,

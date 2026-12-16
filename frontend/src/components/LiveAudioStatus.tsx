@@ -53,8 +53,6 @@ export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVis
   const mic = activeDevices?.microphone || stripAudioDeviceSuffix(devices?.micDevice);
   const system = activeDevices?.system || stripAudioDeviceSuffix(devices?.systemDevice);
 
-  // A loopback endpoint that nothing plays through delivers zeros or no
-  // packets at all, so "no sound" is measured from the last audible peak.
   useEffect(() => {
     const level = system ? levels.get(system) : undefined;
     if (level && level.peak_level > SYSTEM_SIGNAL_PEAK) {
@@ -82,7 +80,6 @@ export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVis
     let cancelled = false;
     let started = false;
     let unlisten: (() => void) | undefined;
-    // Serialize cleanup and setup so a late preview cannot stop the live meter.
     monitoringQueue.current = monitoringQueue.current.then(async () => {
       if (cancelled) return;
       let active: ActiveDevices;
@@ -141,7 +138,6 @@ export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVis
         const status = await invoke<ActiveProviderStatus>('gigaam_get_active_provider');
         if (!disposed) setProviderStatus(status);
       } catch {
-        // Model startup and provider detection happen asynchronously; retry below.
       }
     };
 
@@ -179,9 +175,6 @@ export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVis
       } else {
         await invoke('switch_recording_system_audio', { systemDeviceName: nextName });
       }
-      // The backend may fall back to a default endpoint if Windows loses a
-      // device mid-switch. Reflect what is actually capturing, not the value
-      // the dropdown requested.
       const next = await invoke<ActiveDevices>('get_active_recording_devices');
       setActiveDevices(next);
       const selected = normalizeAudioDevicePreferences({
@@ -288,9 +281,6 @@ export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVis
   };
   const inputs = availableDevices.filter((device) => device.device_type === 'Input');
   const outputs = availableDevices.filter((device) => device.device_type === 'Output');
-  // The settings badge can intentionally show the last run. Here the user
-  // asked for the current recording mode, so do not present a stale provider
-  // while GigaAM is still starting up.
   const providerLabel = providerStatus?.is_live ? providerStatus.label : null;
   const providerAssignments = providerStatus?.provider_assignments
     .map(({ provider, node_count }) => t('{provider}: {count} operations', { provider, count: node_count }))

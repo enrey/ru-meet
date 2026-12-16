@@ -24,7 +24,6 @@ interface UsePaginatedTranscriptsReturn {
     loadedCount: number;
     error: string | null;
 
-    // Actions
     loadMore: () => Promise<void>;
     loadPrevious: () => Promise<void>;
     jumpToSpeakerTime: (speaker: string, time: number) => Promise<string | null>;
@@ -68,14 +67,13 @@ export function usePaginatedTranscripts({
     const requestIdRef = useRef(0);
     const jumpRequestRef = useRef(0);
     const isLoadingRef = useRef(false);
-    const lastLoadTimeRef = useRef(0); // Debounce protection
+    const lastLoadTimeRef = useRef(0);
 
     const isCurrentRequest = useCallback((requestId: number) =>
         requestIdRef.current === requestId && activeMeetingIdRef.current === meetingId,
         [meetingId]
     );
 
-    // Reset invalidates pending reads, including same-meeting refetches.
     const reset = useCallback(() => {
         requestIdRef.current += 1;
         jumpRequestRef.current += 1;
@@ -93,7 +91,6 @@ export function usePaginatedTranscripts({
         offsetRef.current = 0;
     }, []);
 
-    // Load meeting metadata
     const loadMetadata = useCallback(async (requestId: number): Promise<MeetingMetadata | null> => {
         if (!meetingId || !isCurrentRequest(requestId)) return null;
 
@@ -112,7 +109,6 @@ export function usePaginatedTranscripts({
         }
     }, [meetingId, isCurrentRequest]);
 
-    // Load transcripts at specific offset
     const loadTranscriptsAtOffset = useCallback(async (
         requestId: number,
         offset: number,
@@ -136,10 +132,8 @@ export function usePaginatedTranscripts({
             if (append) {
                 setTranscripts(prev => {
                     if (!isCurrentRequest(requestId)) return prev;
-                    // Deduplicate by id
                     const existingIds = new Set(prev.map(t => t.id));
                     const uniqueNew = newTranscripts.filter(t => !existingIds.has(t.id));
-                    // Sort by audio_start_time
                     return [...prev, ...uniqueNew].sort((a, b) =>
                         (a.audio_start_time ?? 0) - (b.audio_start_time ?? 0)
                     );
@@ -161,12 +155,10 @@ export function usePaginatedTranscripts({
         }
     }, [meetingId, isCurrentRequest]);
 
-    // Load next page with debounce protection
     const loadMore = useCallback(async () => {
         const requestId = requestIdRef.current;
         if (!isCurrentRequest(requestId)) return;
         const now = Date.now();
-        // Debounce: require at least 100ms between calls
         if (now - lastLoadTimeRef.current < 100) {
             return;
         }
@@ -217,8 +209,6 @@ export function usePaginatedTranscripts({
         if (!meetingId || activeMeetingIdRef.current !== meetingId) return null;
         const jumpRequest = ++jumpRequestRef.current;
         if (transcripts.some((item) => item.id === id)) return id;
-        // A jump replaces the loaded window, so invalidate any in-flight
-        // infinite-scroll request before it can append an unrelated page.
         const requestId = ++requestIdRef.current;
         isLoadingRef.current = false;
         setIsLoadingMore(false);
@@ -252,7 +242,6 @@ export function usePaginatedTranscripts({
         ));
     }, []);
 
-    // Force refetch of data (e.g., after retranscription)
     const refetch = useCallback(async () => {
         if (!meetingId || activeMeetingIdRef.current !== meetingId) return;
 
@@ -266,7 +255,6 @@ export function usePaginatedTranscripts({
         }
     }, [meetingId, reset, loadMetadata, loadTranscriptsAtOffset, isCurrentRequest]);
 
-    // A new meeting or effect lifetime owns its own requests.
     useEffect(() => {
         activeMeetingIdRef.current = meetingId;
         if (meetingId) {
@@ -281,9 +269,6 @@ export function usePaginatedTranscripts({
         };
     }, [meetingId, reset, refetch]);
 
-    // Speaker labels can be repaired in the backend (a meeting whose diarization
-    // turns never reached its transcript rows); reload so the transcript shows
-    // the same speakers as the timeline.
     useEffect(() => {
         if (!meetingId) return;
         let cancelled = false;
@@ -300,7 +285,6 @@ export function usePaginatedTranscripts({
         };
     }, [meetingId, refetch]);
 
-    // Deferred transcription can finish while this meeting is already open.
     useEffect(() => {
         if (!meetingId) return;
         let cancelled = false;
@@ -311,7 +295,6 @@ export function usePaginatedTranscripts({
         return () => { cancelled = true; unlisten?.(); };
     }, [meetingId, refetch]);
 
-    // Convert to segments (memoized)
     const segments = useMemo(() =>
         convertTranscriptsToSegments(transcripts),
         [transcripts]

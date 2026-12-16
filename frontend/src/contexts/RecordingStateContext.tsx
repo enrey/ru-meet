@@ -15,35 +15,31 @@ import { listen } from '@tauri-apps/api/event';
  * 3. Comprehensive state for future features (reconnection, etc.)
  */
 
-// Recording lifecycle status enum
 export enum RecordingStatus {
-  IDLE = 'idle',                          // Not recording
-  STARTING = 'starting',                  // Initiating recording
-  RECORDING = 'recording',                // Active recording
-  STOPPING = 'stopping',                  // Stop initiated, waiting for backend
-  PROCESSING_TRANSCRIPTS = 'processing',  // Transcription completion wait
-  SAVING = 'saving',                      // Saving to database
-  COMPLETED = 'completed',                // Successfully saved
-  ERROR = 'error'                         // Error occurred
+  IDLE = 'idle',
+  STARTING = 'starting',
+  RECORDING = 'recording',
+  STOPPING = 'stopping',
+  PROCESSING_TRANSCRIPTS = 'processing',
+  SAVING = 'saving',
+  COMPLETED = 'completed',
+  ERROR = 'error'
 }
 
 interface RecordingState {
-  isRecording: boolean;           // Is a recording session active
-  isPaused: boolean;              // Is the recording paused
-  isActive: boolean;              // Is actively recording (recording && !paused)
-  recordingDuration: number | null;  // Total duration including pauses
-  activeDuration: number | null;     // Active recording time (excluding pauses)
+  isRecording: boolean;
+  isPaused: boolean;
+  isActive: boolean;
+  recordingDuration: number | null;
+  activeDuration: number | null;
 
-  // NEW: Lifecycle status
   status: RecordingStatus;
-  statusMessage?: string;  // Optional message for current status
+  statusMessage?: string;
 }
 
 interface RecordingStateContextType extends RecordingState {
-  // NEW: Setters for status management
   setStatus: (status: RecordingStatus, message?: string) => void;
 
-  // Computed helpers (derived from status)
   isStopping: boolean;
   isProcessing: boolean;
   isSaving: boolean;
@@ -67,13 +63,12 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     isActive: false,
     recordingDuration: null,
     activeDuration: null,
-    status: RecordingStatus.IDLE,  // NEW: Initialize with IDLE status
-    statusMessage: undefined,       // NEW: No message initially
+    status: RecordingStatus.IDLE,
+    statusMessage: undefined,
   });
 
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // NEW: Status setter with logging
   const setStatus = useCallback((status: RecordingStatus, message?: string) => {
     console.log(`[RecordingState] Status: ${state.status} → ${status}`, message || '');
 
@@ -100,14 +95,11 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         recordingDuration: backendState.recording_duration,
         activeDuration: backendState.active_duration,
       }));
-      // A reload during a recording misses recording-started; without this
-      // the timer would freeze at the value read on mount.
       if (backendState.is_recording && !pollingIntervalRef.current) startPolling();
 
       console.log('[RecordingStateContext] Synced with backend:', backendState);
     } catch (error) {
       console.error('[RecordingStateContext] Failed to sync with backend:', error);
-      // Don't update state on error - keep current state
     }
   };
 
@@ -143,7 +135,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
 
     const setupListeners = async () => {
       try {
-        // Recording started
         const unlistenStarted = await recordingService.onRecordingStarted(() => {
           console.log('[RecordingStateContext] Recording started event');
           setState(prev => ({
@@ -151,13 +142,12 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
             isRecording: true,
             isPaused: false,
             isActive: true,
-            status: RecordingStatus.RECORDING,  // NEW: Set status to RECORDING
+            status: RecordingStatus.RECORDING,
           }));
           startPolling();
         });
         unsubscribers.push(unlistenStarted);
 
-        // Recording starting (startup in progress)
         const unlistenStarting = await recordingService.onRecordingStarting(() => {
           console.log('[RecordingStateContext] Recording starting event');
           setState(prev => prev.status === RecordingStatus.RECORDING
@@ -166,19 +156,16 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         });
         unsubscribers.push(unlistenStarting);
 
-        // Recording stopped
         const unlistenStopped = await recordingService.onRecordingStopped((payload) => {
           console.log('[RecordingStateContext] Recording stopped event:', payload);
           setState(prev => {
-            // Set status to STOPPING if not already in stop flow
-            // This ensures smooth UI transition for tray/keyboard stops
             const newStatus = [
               RecordingStatus.STOPPING,
               RecordingStatus.PROCESSING_TRANSCRIPTS,
               RecordingStatus.SAVING
             ].includes(prev.status)
-              ? prev.status  // Already in stop flow
-              : RecordingStatus.STOPPING;  // New stop, transition smoothly
+              ? prev.status
+              : RecordingStatus.STOPPING;
 
             return {
               ...prev,
@@ -213,13 +200,11 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         });
         unsubscribers.push(unlistenDiscarded);
 
-        // The state itself follows recording-stopped; this only says why.
         const unlistenSilenceStop = await listen<number>('recording-stopped-for-silence', ({ payload }) => {
           toast.info(translate('Recording stopped after {minutes} min without speech.', { minutes: payload }));
         });
         unsubscribers.push(unlistenSilenceStop);
 
-        // The core keeps retrying; this only tells the user audio is at risk.
         const unlistenSaveError = await listen<string>('recording-save-error', ({ payload }) => {
           toast.error(translate('Recording audio could not be saved to disk'), {
             description: payload,
@@ -249,7 +234,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         });
         unsubscribers.push(unlistenAutomaticError);
 
-        // Recording paused
         const unlistenPaused = await recordingService.onRecordingPaused(() => {
           console.log('[RecordingStateContext] Recording paused event');
           setState(prev => ({
@@ -260,7 +244,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         });
         unsubscribers.push(unlistenPaused);
 
-        // Recording resumed
         const unlistenResumed = await recordingService.onRecordingResumed(() => {
           console.log('[RecordingStateContext] Recording resumed event');
           setState(prev => ({
@@ -299,17 +282,12 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
    * user is on. Pure UI feedback — no state mutation, no persisted-preference
    * writes.
    */
-  // Ref tracks latest isRecording for the mount-once listener below — the
-  // effect has [] deps so it can't read state directly (it would capture the
-  // initial value). Kept current by this small sync effect.
   const isRecordingRef = useRef(false);
   useEffect(() => {
     isRecordingRef.current = state.isRecording;
   }, [state.isRecording]);
 
   useEffect(() => {
-    // `cancelled` guard prevents leaking a listener when StrictMode/HMR runs
-    // cleanup before the async listen(...) registration resolves.
     let cancelled = false;
     let unlistenSwitched: (() => void) | undefined;
     let unlistenFailed: (() => void) | undefined;
@@ -320,9 +298,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
       try {
         const fnSwitched = await recordingService.onMicDeviceSwitched(({ device_name }) => {
           console.log('[RecordingStateContext] mic-device-switched →', device_name);
-          // Fires for both cases: a mic that disconnects mid-recording, and a
-          // selected mic that wasn't available at start (backend fell back to
-          // the default). Copy is worded to be accurate for both.
           toast.info(
             translate('Microphone switched to {device} for this meeting.', { device: device_name }),
             { duration: 6000 }
@@ -333,9 +308,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
 
         const fnFailed = await recordingService.onMicSwapFailed(({ error, device_name }) => {
           console.error('[RecordingStateContext] mic-swap-failed →', device_name, error);
-          // Only alarm the user if recording is still active. A Stop clicked
-          // during a hot-swap race fails with "Recording manager not
-          // available" — expected, not an error worth a toast.
           if (isRecordingRef.current) {
             toast.error(
               translate('Microphone fallback failed for {device}: {error}', { device: device_name, error: String(error) }),
@@ -348,8 +320,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
 
         const fnUnavailable = await recordingService.onMicUnavailable(() => {
           console.log('[RecordingStateContext] mic-unavailable');
-          // Fires at recording start, before isRecording flips true, so this
-          // is intentionally NOT gated by isRecordingRef.
           toast.error(
             translate('No microphone available — recording system audio only.'),
             { duration: 8000 }
@@ -360,8 +330,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
 
         const fnExhausted = await recordingService.onMicRecoveryExhausted(({ device_name }) => {
           console.error('[RecordingStateContext] mic-recovery-exhausted →', device_name);
-          // Fires mid-recording only — gate on the recording ref like
-          // mic-swap-failed so a stale event after Stop doesn't alarm the user.
           if (isRecordingRef.current) {
             toast.error(
               translate("Microphone '{device}' could not be recovered — recording continues without a microphone. Stop and restart to fix.", { device: device_name }),
@@ -396,7 +364,6 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     syncWithBackend();
   }, []);
 
-  // NEW: Computed helpers from status
   const contextValue = useMemo(() => ({
     ...state,
     setStatus,

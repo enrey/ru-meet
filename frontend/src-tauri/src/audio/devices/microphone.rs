@@ -25,35 +25,28 @@ pub fn default_input_device() -> Result<AudioDevice> {
 pub fn find_builtin_input_device() -> Result<Option<AudioDevice>> {
     let host = cpal::default_host();
 
-    // Built-in microphone name patterns (platform-specific)
     let builtin_patterns = [
-        // macOS patterns
         "macbook",
         "built-in microphone",
         "internal microphone",
-        // Windows patterns
         "microphone array",
         "realtek",
         "conexant",
-        // Linux patterns
         "hda intel",
         "built-in audio",
     ];
 
-    // Search all input devices for built-in pattern matches
     for device in host.input_devices()? {
         if let Ok(name) = device.name() {
             let name_lower = name.to_lowercase();
 
-            // Check if this is a built-in device
             for pattern in &builtin_patterns {
                 if name_lower.contains(pattern) {
-                    // Additional filter: exclude Bluetooth/wireless devices
                     if name_lower.contains("bluetooth")
                         || name_lower.contains("airpods")
                         || name_lower.contains("wireless")
                     {
-                        continue; // Skip Bluetooth devices
+                        continue;
                     }
 
                     info!("🎤 Found built-in microphone: '{}'", name);

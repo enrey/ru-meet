@@ -49,7 +49,7 @@ impl PostProcessor {
                         let response = PostProcessResponse {
                             sequence_id: request.sequence_id,
                             processed_text,
-                            confidence: if request.is_partial { 0.8 } else { 0.95 }, // Processed text has higher confidence
+                            confidence: if request.is_partial { 0.8 } else { 0.95 },
                             is_partial: request.is_partial,
                             timestamp: request.timestamp,
                             processing_time_ms: processing_time,
@@ -72,11 +72,10 @@ impl PostProcessor {
                             "Post-processing failed for sequence {}: {}",
                             request.sequence_id, e
                         );
-                        // Send original text as fallback
                         let response = PostProcessResponse {
                             sequence_id: request.sequence_id,
                             processed_text: request.raw_text.clone(),
-                            confidence: 0.5, // Lower confidence for failed processing
+                            confidence: 0.5,
                             is_partial: request.is_partial,
                             timestamp: request.timestamp,
                             processing_time_ms: start_time.elapsed().as_millis() as u64,
@@ -123,21 +122,16 @@ impl PostProcessor {
     async fn process_text(request: &PostProcessRequest) -> Result<String> {
         let text = &request.raw_text;
 
-        // Skip processing for empty or very short text
         if text.trim().len() < 3 {
             return Ok(text.clone());
         }
 
-        // Step 1: Clean repetitive text (most expensive operation)
         let deduplicated = Self::clean_repetitive_text(text);
 
-        // Step 2: Remove common transcription artifacts
         let cleaned = Self::remove_artifacts(&deduplicated);
 
-        // Step 3: Normalize whitespace and punctuation
         let normalized = Self::normalize_text(&cleaned);
 
-        // Step 4: Apply contextual improvements (if not partial)
         let final_text = if !request.is_partial {
             Self::apply_contextual_improvements(&normalized)
         } else {
@@ -160,24 +154,20 @@ impl PostProcessor {
         while i < words.len() {
             let current_word = words[i];
 
-            // Check for immediate repetitions (same word repeated)
             if i + 1 < words.len() && words[i + 1] == current_word {
                 result.push(current_word);
-                // Skip repeated instances
                 while i + 1 < words.len() && words[i + 1] == current_word {
                     i += 1;
                 }
             }
-            // Check for phrase repetitions
             else if i + 3 < words.len() {
                 let phrase = &words[i..i + 2];
                 let next_phrase = &words[i + 2..i + 4];
 
                 if phrase == next_phrase {
                     result.extend_from_slice(phrase);
-                    i += 4; // Skip both phrases
+                    i += 4;
 
-                    // Skip additional repetitions of the same phrase
                     while i + 1 < words.len() && i + 1 < words.len() - 1 {
                         let check_phrase = &words[i..std::cmp::min(i + 2, words.len())];
                         if check_phrase == phrase && check_phrase.len() == 2 {
@@ -202,7 +192,6 @@ impl PostProcessor {
     fn remove_artifacts(text: &str) -> String {
         let mut words: Vec<String> = text.split_whitespace().map(|w| w.to_string()).collect();
 
-        // Remove common filler words and sounds
         let fillers = [
             "uh", "um", "er", "ah", "oh", "hm", "hmm", "uhh", "umm", "err", "ahh", "ohh",
         ];
@@ -220,18 +209,15 @@ impl PostProcessor {
     fn normalize_text(text: &str) -> String {
         let mut normalized = text.trim().to_string();
 
-        // Fix spacing around punctuation
         normalized = normalized.replace(" .", ".");
         normalized = normalized.replace(" ,", ",");
         normalized = normalized.replace(" ?", "?");
         normalized = normalized.replace(" !", "!");
 
-        // Ensure single space after sentence endings
         normalized = normalized.replace(".  ", ". ");
         normalized = normalized.replace("?  ", "? ");
         normalized = normalized.replace("!  ", "! ");
 
-        // Capitalize first letter of sentences
         if let Some(first_char) = normalized.chars().next() {
             if first_char.is_lowercase() {
                 normalized = first_char.to_uppercase().collect::<String>() + &normalized[1..];
@@ -245,7 +231,6 @@ impl PostProcessor {
     fn apply_contextual_improvements(text: &str) -> String {
         let mut improved = text.to_string();
 
-        // Common word corrections (could be expanded with a dictionary)
         let corrections = [
             ("cant", "can't"),
             ("wont", "won't"),

@@ -70,11 +70,9 @@ impl ModelMetadataCache {
     ) -> Result<ModelMetadata, String> {
         let cache_key = format!("{}::{}", model_name, endpoint.unwrap_or("default"));
 
-        // Check cache first
         {
             let cache = self.cache.read().await;
             if let Some(entry) = cache.get(&cache_key) {
-                // Check if entry is still valid (within TTL)
                 if entry.fetched_at.elapsed() < self.ttl {
                     tracing::debug!(
                         "Cache hit for model {}: context_size={}",
@@ -86,11 +84,9 @@ impl ModelMetadataCache {
             }
         }
 
-        // Cache miss or expired - fetch from API
         tracing::info!("Fetching metadata for model: {}", model_name);
         let metadata = fetch_model_info(model_name, endpoint).await?;
 
-        // Store in cache
         {
             let mut cache = self.cache.write().await;
             cache.insert(
@@ -173,7 +169,6 @@ async fn fetch_model_info(
         })?;
 
     if !response.status().is_success() {
-        // Try fallback based on model name
         return Ok(get_fallback_metadata(model_name));
     }
 
@@ -182,16 +177,13 @@ async fn fetch_model_info(
         .await
         .map_err(|e| format!("Failed to parse API response: {}", e))?;
 
-    // Try to get context size from model_info (verbose mode) first
     let mut context_size =
         extract_context_from_model_info(&show_response.model_info, &show_response.details.family);
 
-    // If not found in model_info, try parsing modelfile
     if context_size == ULTIMATE_FALLBACK {
         context_size = parse_num_ctx_from_modelfile(&show_response.modelfile);
     }
 
-    // If still not found, try family-based fallback
     if context_size == ULTIMATE_FALLBACK {
         let family = if !show_response.details.family.is_empty() {
             &show_response.details.family
@@ -199,7 +191,6 @@ async fn fetch_model_info(
             model_name
         };
 
-        // Check if this model family has a known context size
         if let Some((_, size)) = DEFAULT_CONTEXT_SIZES
             .iter()
             .find(|(fam, _)| family.to_lowercase().contains(fam))
@@ -233,8 +224,6 @@ fn extract_context_from_model_info(
     model_info: &std::collections::HashMap<String, serde_json::Value>,
     family: &str,
 ) -> usize {
-    // Try to find context_length key with family prefix
-    // Examples: "gemma3.context_length", "llama.context_length", etc.
     let possible_keys = vec![
         format!("{}.context_length", family),
         format!("{}.context_size", family),
@@ -262,7 +251,6 @@ fn extract_context_from_model_info(
 /// # Returns
 /// Context size in tokens, defaults to 4000 if not found
 fn parse_num_ctx_from_modelfile(modelfile: &str) -> usize {
-    // Regex to match: PARAMETER num_ctx <number>
     static RE: Lazy<Regex> =
         Lazy::new(|| Regex::new(r"PARAMETER\s+num_ctx\s+(\d+)").expect("Invalid regex pattern"));
 
@@ -288,14 +276,12 @@ fn parse_num_ctx_from_modelfile(modelfile: &str) -> usize {
 fn get_fallback_metadata(model_name: &str) -> ModelMetadata {
     let model_lower = model_name.to_lowercase();
 
-    // Try to match against known model families
     let context_size = DEFAULT_CONTEXT_SIZES
         .iter()
         .find(|(family, _)| model_lower.contains(family))
         .map(|(_, size)| *size)
         .unwrap_or(ULTIMATE_FALLBACK);
 
-    // Extract family name from model name (first part before colon or hyphen)
     let family = model_name
         .split(':')
         .next()

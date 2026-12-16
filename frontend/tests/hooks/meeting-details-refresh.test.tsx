@@ -54,7 +54,6 @@ const { SidebarProvider } = await import('../../src/components/Sidebar/SidebarPr
 const { useSummaryGeneration } = await import('../../src/hooks/meeting-details/useSummaryGeneration');
 const { useMeetingData } = await import('../../src/hooks/meeting-details/useMeetingData');
 
-// Use a lightweight content view around the actual route, transcript loader, state hooks and polling provider.
 let summaryState: ReturnType<typeof useSummaryGeneration>;
 let refresh: () => Promise<void>;
 let mounts = 0;

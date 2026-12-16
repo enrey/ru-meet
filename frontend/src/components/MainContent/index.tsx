@@ -19,7 +19,6 @@ const MainContent: React.FC<MainContentProps> = ({ children }) => {
         isCollapsed ? 'ml-16' : 'ml-64'
       }`}
     >
-      {/* The meeting player outlives its page, so it is owned here. */}
       <MeetingPlayerProvider>
         <RecordingActivityBar />
         <DockedMeetingPlayer />

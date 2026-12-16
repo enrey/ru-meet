@@ -1,7 +1,3 @@
-// Audio file decoder for retranscription feature
-// Uses Symphonia to decode MP4/AAC audio files, with ffmpeg fallback for
-// formats Symphonia can't handle (MKV, WebM, WMA)
-
 use anyhow::{anyhow, Result};
 use log::{debug, error, info, warn};
 use std::borrow::Cow;
@@ -53,7 +49,6 @@ impl DecodedAudio {
         &self,
         progress_callback: Option<ProgressCallback>,
     ) -> Vec<f32> {
-        // Step 1: Convert to mono if needed
         let mono_samples = if self.channels > 1 {
             info!(
                 "Converting {} channels to mono ({} samples)",
@@ -65,18 +60,10 @@ impl DecodedAudio {
             self.samples.clone()
         };
 
-        // Step 1.5: Normalize samples to valid range (-1.0 to 1.0)
-        // Some audio files may have samples slightly outside this range
         let mono_samples = normalize_audio_samples(mono_samples);
 
-        // Step 2: Resample to 16kHz if needed
         const WHISPER_SAMPLE_RATE: u32 = 16000;
         if self.sample_rate != WHISPER_SAMPLE_RATE {
-            // Large files are processed in chunks through the sinc resampler
-            // to keep memory bounded while preserving audio quality.
-            // Linear interpolation (fast_resample) was removed because it lacks
-            // an anti-aliasing filter, causing aliasing artifacts that make VAD
-            // miss ~99% of speech in long recordings.
             const LARGE_FILE_THRESHOLD: usize = 14_400_000;
 
             let mut resampled = if mono_samples.len() > LARGE_FILE_THRESHOLD {
@@ -102,9 +89,6 @@ impl DecodedAudio {
                 resample_audio(&mono_samples, self.sample_rate, WHISPER_SAMPLE_RATE)
             };
 
-            // Clamp after resampling: the sinc resampler can overshoot
-            // slightly beyond [-1.0, 1.0] (Gibbs phenomenon), which causes
-            // VAD to reject samples with "Float sample must be in the range -1.0 to 1.0"
             for s in &mut resampled {
                 *s = s.clamp(-1.0, 1.0);
             }
@@ -171,7 +155,6 @@ fn convert_to_wav_with_ffmpeg(
         )
     })?;
 
-    // Create temp file in the same directory as the input to avoid cross-device issues
     let parent_dir = input_path.parent().unwrap_or_else(|| Path::new("."));
     let temp_file = tempfile::Builder::new()
         .prefix(".meetily_decode_")
@@ -207,17 +190,16 @@ fn convert_to_wav_with_ffmpeg(
         .args([
             "-i",
             input_str,
-            "-vn", // Strip video tracks
+            "-vn",
             "-acodec",
-            "pcm_s16le", // Output PCM WAV (Symphonia handles natively)
-            "-y",        // Overwrite without prompt
+            "pcm_s16le",
+            "-y",
             output_str,
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    // Hide console window on Windows
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -251,7 +233,6 @@ fn convert_to_wav_with_ffmpeg(
         ));
     }
 
-    // Verify output file exists and has content
     let output_meta = std::fs::metadata(&temp_path)
         .map_err(|e| anyhow!("FFmpeg output file not found: {}", e))?;
 
@@ -354,11 +335,6 @@ fn decode_audio_track(
 ) -> Result<DecodedAudio> {
     info!("Decoding audio file: {} (audio track {})", path.display(), index);
 
-    // FFmpeg pre-conversion for unsupported formats (MKV, WebM, WMA).
-    // If the file is in a format Symphonia can't decode, use ffmpeg to convert
-    // it to a temporary WAV file first, then decode the WAV with Symphonia.
-    // The _temp_wav_guard keeps the temp file alive until decoding completes,
-    // then auto-deletes it when dropped (even on error/panic).
     let (_temp_wav_guard, decode_path): (Option<tempfile::TempPath>, Cow<'_, Path>) =
         if needs_ffmpeg_conversion(path) {
             info!(
@@ -374,7 +350,6 @@ fn decode_audio_track(
             (None, Cow::Borrowed(path))
         };
 
-    // Open the file (use decode_path which may be the temp WAV)
     let file = std::fs::File::open(decode_path.as_ref()).map_err(|e| {
         anyhow!(
             "Failed to open audio file '{}': {}",
@@ -385,13 +360,11 @@ fn decode_audio_track(
 
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
-    // Set up format hint based on file extension
     let mut hint = Hint::new();
     if let Some(ext) = decode_path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
 
-    // Probe the file format
     let probed = symphonia::default::get_probe()
         .format(
             &hint,
@@ -403,7 +376,6 @@ fn decode_audio_track(
 
     let mut format = probed.format;
 
-    // Find the requested audio track
     let track = format
         .tracks()
         .iter()
@@ -413,7 +385,6 @@ fn decode_audio_track(
 
     let track_id = track.id;
 
-    // Get audio parameters
     let mut sample_rate = track
         .codec_params
         .sample_rate
@@ -430,16 +401,13 @@ fn decode_audio_track(
         sample_rate, channels
     );
 
-    // Create the decoder
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| anyhow!("Failed to create decoder: {}", e))?;
 
-    // Decode all packets
     let mut all_samples: Vec<f32> = Vec::new();
     let mut sample_buf: Option<SampleBuffer<f32>> = None;
 
-    // Calculate expected samples for progress tracking
     let expected_duration = track
         .codec_params
         .n_frames
@@ -448,24 +416,15 @@ fn decode_audio_track(
         expected_duration.map(|dur| (dur * sample_rate as f64 * channels as f64) as usize);
 
     let mut last_progress = 0u32;
-    // Recordings are 30-second AAC checkpoints joined without re-encoding.
-    // At each joint the container shortens two packets to drop the encoder's
-    // priming and padding (1792 samples), but the decoder still returns full
-    // 1024-sample frames. Players follow the timestamps; counting decoded
-    // samples instead put transcripts and speaker turns 37 ms later per
-    // joint, almost 5 s after an hour. Each packet therefore starts at its
-    // timestamp, measured from the first packet.
     let time_base = track.codec_params.time_base;
     let mut first_ts = None;
 
     loop {
-        // Get the next packet
         let packet = match format.next_packet() {
             Ok(packet) => packet,
             Err(symphonia::core::errors::Error::IoError(ref e))
                 if e.kind() == std::io::ErrorKind::UnexpectedEof =>
             {
-                // End of file
                 break;
             }
             Err(e) => {
@@ -474,19 +433,15 @@ fn decode_audio_track(
             }
         };
 
-        // Skip packets from other tracks
         if packet.track_id() != track_id {
             continue;
         }
 
-        // Decode the packet
         match decoder.decode(&packet) {
             Ok(decoded) => {
-                // Initialize sample buffer if needed
                 if sample_buf.is_none() {
                     let spec = *decoded.spec();
                     let duration = decoded.capacity() as u64;
-                    // Detect actual channel count from decoded audio (metadata may be wrong/missing)
                     let actual_channels = spec.channels.count() as u16;
                     if actual_channels != channels {
                         info!(
@@ -495,11 +450,6 @@ fn decode_audio_track(
                         );
                         channels = actual_channels;
                     }
-                    // Detect actual sample rate from decoded audio. The container can
-                    // declare a different rate than the decoder produces: HE-AAC (SBR)
-                    // files declare e.g. 48000 Hz, but Symphonia has no SBR support and
-                    // decodes the AAC-LC core at half that rate. Trusting the container
-                    // rate makes the audio play at 2x speed and halves the duration.
                     let actual_rate = spec.rate;
                     if actual_rate != sample_rate {
                         info!(
@@ -511,7 +461,6 @@ fn decode_audio_track(
                     sample_buf = Some(SampleBuffer::<f32>::new(duration, spec));
                 }
 
-                // Copy samples to buffer, placed at the packet's timestamp.
                 if let Some(ref mut buf) = sample_buf {
                     if let Some(time_base) = time_base {
                         let first = *first_ts.get_or_insert(packet.ts());
@@ -523,7 +472,6 @@ fn decode_audio_track(
                     all_samples.extend_from_slice(buf.samples());
                 }
 
-                // Emit progress updates (every 10%)
                 if let (Some(callback), Some(expected)) = (&progress_callback, expected_samples) {
                     let current_progress =
                         ((all_samples.len() as f64 / expected as f64) * 100.0) as u32;
@@ -543,7 +491,6 @@ fn decode_audio_track(
         }
     }
 
-    // Ensure we report 100% completion
     if let Some(callback) = &progress_callback {
         callback(100, "Decoding complete");
     }
@@ -577,11 +524,6 @@ mod tests {
 
     #[test]
     fn test_decode_he_aac_uses_decoded_rate_not_container_rate() {
-        // HE-AAC (SBR) fixture: the container declares 48 kHz stereo, but
-        // Symphonia has no SBR support and decodes only the AAC-LC core at
-        // 24 kHz. Trusting the container rate halves the duration and makes
-        // the audio play at 2x speed, which truncated long imported
-        // recordings to half their length.
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/he_aac_48k_5s.m4a");
         let decoded = decode_audio_file(&path).expect("failed to decode HE-AAC fixture");
@@ -596,7 +538,6 @@ mod tests {
             decoded.duration_seconds
         );
 
-        // The 16 kHz conversion must preserve the real duration as well.
         let whisper_samples = decoded.to_whisper_format();
         let duration_16k = whisper_samples.len() as f64 / 16000.0;
         assert!(
@@ -608,7 +549,6 @@ mod tests {
 
     #[test]
     fn test_to_whisper_format_mono_16k() {
-        // Already in correct format
         let audio = DecodedAudio {
             samples: vec![0.1, 0.2, 0.3],
             sample_rate: 16000,
@@ -622,36 +562,29 @@ mod tests {
 
     #[test]
     fn test_to_whisper_format_stereo_to_mono() {
-        // Stereo input
         let audio = DecodedAudio {
-            samples: vec![0.2, 0.4, 0.6, 0.8], // 2 stereo frames
+            samples: vec![0.2, 0.4, 0.6, 0.8],
             sample_rate: 16000,
             channels: 2,
             duration_seconds: 0.000125,
         };
 
         let result = audio.to_whisper_format();
-        assert_eq!(result.len(), 2); // Should be mono now
-                                     // Average of (0.2, 0.4) = 0.3 and (0.6, 0.8) = 0.7
+        assert_eq!(result.len(), 2);
         assert!((result[0] - 0.3).abs() < 0.001);
         assert!((result[1] - 0.7).abs() < 0.001);
     }
 
     #[test]
     fn test_to_whisper_format_resamples_48k_to_16k() {
-        // 48kHz mono input - should be downsampled to 16kHz
-        // Use a larger sample to ensure resampler works correctly
-        // 48000 samples at 48kHz = 1 second → 16000 samples at 16kHz
         let audio = DecodedAudio {
-            samples: vec![0.5; 4800], // 0.1 seconds at 48kHz
+            samples: vec![0.5; 4800],
             sample_rate: 48000,
             channels: 1,
             duration_seconds: 4800.0 / 48000.0,
         };
 
         let result = audio.to_whisper_format();
-        // Output length should be approximately input_len / 3 (16000/48000 ratio)
-        // 4800 / 3 = 1600
         assert!(!result.is_empty(), "Result should not be empty");
         assert!(
             result.len() > 1000 && result.len() < 2000,
@@ -663,10 +596,8 @@ mod tests {
     #[test]
     fn packets_are_placed_at_their_timestamps() {
         let mut samples = vec![1.0; 1024];
-        // The container shortened the previous packet to 1 sample.
         align_to_timestamp(&mut samples, 1);
         assert_eq!(samples, [1.0]);
-        // A gap in the stream is silence.
         align_to_timestamp(&mut samples, 4);
         assert_eq!(samples, [1.0, 0.0, 0.0, 0.0]);
     }
@@ -674,13 +605,12 @@ mod tests {
     #[test]
     fn test_decoded_audio_duration_calculation() {
         let audio = DecodedAudio {
-            samples: vec![0.0; 48000], // 1 second at 48kHz mono
+            samples: vec![0.0; 48000],
             sample_rate: 48000,
             channels: 1,
             duration_seconds: 1.0,
         };
 
-        // Duration should be samples / sample_rate for mono
         let calculated_duration = audio.samples.len() as f64 / audio.sample_rate as f64;
         assert!((calculated_duration - audio.duration_seconds).abs() < 0.001);
     }
@@ -688,13 +618,12 @@ mod tests {
     #[test]
     fn test_decoded_audio_stereo_duration() {
         let audio = DecodedAudio {
-            samples: vec![0.0; 96000], // 1 second at 48kHz stereo (2 channels)
+            samples: vec![0.0; 96000],
             sample_rate: 48000,
             channels: 2,
             duration_seconds: 1.0,
         };
 
-        // Duration should be samples / (sample_rate * channels) for stereo
         let frames = audio.samples.len() / audio.channels as usize;
         let calculated_duration = frames as f64 / audio.sample_rate as f64;
         assert!((calculated_duration - audio.duration_seconds).abs() < 0.001);
@@ -702,20 +631,16 @@ mod tests {
 
     #[test]
     fn test_to_whisper_format_handles_large_file_threshold() {
-        // Test that large files use chunked sinc resampling path
-        // LARGE_FILE_THRESHOLD is 14_400_000 samples
-        // We'll test with a smaller sample to verify the path selection logic works
         let audio = DecodedAudio {
-            samples: vec![0.5; 1000], // Small file
+            samples: vec![0.5; 1000],
             sample_rate: 48000,
             channels: 1,
             duration_seconds: 1000.0 / 48000.0,
         };
 
         let result = audio.to_whisper_format();
-        // Should complete without error and produce valid output
         assert!(!result.is_empty());
-        assert!(result.len() < 1000); // Downsampled
+        assert!(result.len() < 1000);
     }
 
     #[test]
@@ -723,11 +648,9 @@ mod tests {
         assert!(needs_ffmpeg_conversion(Path::new("video.mkv")));
         assert!(needs_ffmpeg_conversion(Path::new("audio.webm")));
         assert!(needs_ffmpeg_conversion(Path::new("audio.wma")));
-        // Case insensitive
         assert!(needs_ffmpeg_conversion(Path::new("meeting.MKV")));
         assert!(needs_ffmpeg_conversion(Path::new("audio.WMA")));
         assert!(needs_ffmpeg_conversion(Path::new("audio.WebM")));
-        // Symphonia-native formats should NOT need ffmpeg
         assert!(!needs_ffmpeg_conversion(Path::new("audio.mp4")));
         assert!(!needs_ffmpeg_conversion(Path::new("audio.wav")));
         assert!(!needs_ffmpeg_conversion(Path::new("audio.mp3")));
@@ -735,7 +658,6 @@ mod tests {
         assert!(!needs_ffmpeg_conversion(Path::new("audio.ogg")));
         assert!(!needs_ffmpeg_conversion(Path::new("audio.aac")));
         assert!(!needs_ffmpeg_conversion(Path::new("audio.m4a")));
-        // No extension
         assert!(!needs_ffmpeg_conversion(Path::new("noext")));
     }
 }

@@ -24,14 +24,8 @@ export interface FinalizedRecording {
   diarizationStatus: 'completed' | 'failed' | 'skipped' | 'pending' | 'queued';
 }
 
-// Bound the start invoke: > ~40s Bluetooth mic cold-start and ~90s worst-case
-// Windows device enumeration, but still finite so a hung native start settles
-// the UI into ERROR instead of an eternal STARTING spinner.
 const START_TIMEOUT_MS = 120000;
 
-// ponytail: on timeout we only reject — no auto stop_recording. Calling stop
-// against a stuck start could itself block; the ERROR state lets the user
-// retry and the backend engine-lifecycle lock serializes that retry.
 function withStartTimeout<T>(promise: Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(
@@ -117,8 +111,6 @@ export class RecordingService {
   async resumeRecording(): Promise<void> {
     return invoke('resume_recording');
   }
-
-  // Event Listeners
 
   /**
    * Listen for recording-started event
@@ -234,5 +226,4 @@ export class RecordingService {
   }
 }
 
-// Export singleton instance
 export const recordingService = new RecordingService();

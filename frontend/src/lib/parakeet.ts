@@ -1,4 +1,3 @@
-// Types for Parakeet (NVIDIA NeMo) integration
 import { translate } from '@/lib/i18n';
 
 export interface ParakeetModelInfo {
@@ -44,7 +43,6 @@ export interface ParakeetEngineState {
   error: string | null;
 }
 
-// User-friendly model display configuration
 export interface ModelDisplayInfo {
   friendlyName: string;
   icon: string;
@@ -75,34 +73,30 @@ export const MODEL_DISPLAY_CONFIG: Record<string, ModelDisplayInfo> = {
   }
 };
 
-// Model configuration for Parakeet models (matching Rust implementation)
-// Supported models: parakeet-tdt-0.6b in v2 and v3 variants
-// Source: https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx
 export const PARAKEET_MODEL_CONFIGS: Record<string, Partial<ParakeetModelInfo>> = {
   'parakeet-tdt-0.6b-v3-int8': {
     description: 'Real time on M4 Max, optimized for speed',
-    size_mb: 670, // Actual download: 652MB encoder + 18.2MB decoder + 0.2MB extras
+    size_mb: 670,
     accuracy: 'High',
     speed: 'Ultra Fast',
     quantization: 'Int8'
   },
   'parakeet-tdt-0.6b-v2-int8': {
     description: '25x real-time, smaller size with good accuracy',
-    size_mb: 661, // Actual download: 652MB encoder + 9MB decoder + 0.15MB extras
+    size_mb: 661,
     accuracy: 'High',
     speed: 'Very Fast',
     quantization: 'Int8'
   },
   'parakeet-tdt-0.6b-v3-fp32': {
     description: '20x real-time on M4 Max, higher precision',
-    size_mb: 2554, // Actual download: 2.44GB + 41.8MB encoder + 72.5MB decoder + 0.2MB extras
+    size_mb: 2554,
     accuracy: 'High',
     speed: 'Fast',
     quantization: 'FP32'
   }
 };
 
-// Helper functions
 export function getModelIcon(accuracy: ModelAccuracy): string {
   switch (accuracy) {
     case 'High': return '🔥';
@@ -112,13 +106,11 @@ export function getModelIcon(accuracy: ModelAccuracy): string {
   }
 }
 
-// Get user-friendly display name for a model
 export function getModelDisplayName(modelName: string): string {
   const displayInfo = MODEL_DISPLAY_CONFIG[modelName];
   return displayInfo ? translate(displayInfo.friendlyName) : modelName;
 }
 
-// Get model display info (icon, tagline, etc.)
 export function getModelDisplayInfo(modelName: string): ModelDisplayInfo | null {
   return MODEL_DISPLAY_CONFIG[modelName] || null;
 }
@@ -138,12 +130,10 @@ export function formatFileSize(sizeMb: number): string {
   return `${sizeMb} ${translate('MB')}`;
 }
 
-// Helper function to check if model is quantized
 export function isQuantizedModel(modelName: string): boolean {
   return modelName.includes('int8');
 }
 
-// Helper function to get model performance badge
 export function getModelPerformanceBadge(quantization: QuantizationType): { label: string; color: string } {
   switch (quantization) {
     case 'FP32':
@@ -156,15 +146,11 @@ export function getModelPerformanceBadge(quantization: QuantizationType): { labe
 }
 
 export function getRecommendedModel(systemSpecs?: { ram: number; cores: number }): string {
-  // Default to Int8 quantized model (fastest)
   if (!systemSpecs) return 'parakeet-tdt-0.6b-v3-int8';
 
-  // For any system, prefer Int8 for speed
-  // FP32 can be used if user explicitly wants higher precision
   return 'parakeet-tdt-0.6b-v3-int8';
 }
 
-// Tauri command wrappers for Parakeet backend
 import { invoke } from '@tauri-apps/api/core';
 
 export class ParakeetAPI {

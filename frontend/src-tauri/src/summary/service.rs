@@ -357,7 +357,6 @@ impl SummaryService {
             meeting_id
         );
 
-        // Parse provider
         let provider = match LLMProvider::from_str(&model_provider) {
             Ok(p) => p,
             Err(e) => {
@@ -366,12 +365,10 @@ impl SummaryService {
             }
         };
 
-        // Validate and setup api_key, Flexible for Ollama, BuiltInAI, and CustomOpenAI
         let api_key = if provider == LLMProvider::Ollama
             || provider == LLMProvider::BuiltInAI
             || provider == LLMProvider::CustomOpenAI
         {
-            // These providers don't require API keys from the standard database column
             String::new()
         } else {
             match SettingsRepository::get_api_key(&pool, &model_provider).await {
@@ -390,7 +387,6 @@ impl SummaryService {
             }
         };
 
-        // Get Ollama endpoint if provider is Ollama
         let ollama_endpoint = if provider == LLMProvider::Ollama {
             match SettingsRepository::get_model_config(&pool).await {
                 Ok(Some(config)) => config.ollama_endpoint,
@@ -404,7 +400,6 @@ impl SummaryService {
             None
         };
 
-        // Get CustomOpenAI config if provider is CustomOpenAI
         let (
             custom_openai_endpoint,
             custom_openai_model,
@@ -441,21 +436,18 @@ impl SummaryService {
         };
         let model_name = custom_openai_model.unwrap_or(model_name);
 
-        // For CustomOpenAI, use its API key (if any) instead of the empty string
         let final_api_key = if provider == LLMProvider::CustomOpenAI {
             custom_openai_api_key.unwrap_or_default()
         } else {
             api_key
         };
 
-        // Dynamically fetch context size based on provider and model
         let token_threshold = if provider == LLMProvider::Ollama {
             match METADATA_CACHE
                 .get_or_fetch(&model_name, ollama_endpoint.as_deref())
                 .await
             {
                 Ok(metadata) => {
-                    // Reserve 300 tokens for prompt overhead
                     let optimal = metadata.context_size.saturating_sub(300);
                     info!(
                         "✓ Using dynamic context for {}: {} tokens (chunk size: {})",
@@ -468,20 +460,16 @@ impl SummaryService {
                         "Failed to fetch context for {}: {}. Using default 4000",
                         model_name, e
                     );
-                    4000 // Fallback to safe default
+                    4000
                 }
             }
         } else if provider == LLMProvider::BuiltInAI {
-            // Get model's context size from registry
             use crate::summary::summary_engine::models;
             let model = models::get_model_by_name(&model_name)
                 .ok_or_else(|| format!("Unknown model: {}", model_name));
 
             match model {
                 Ok(model_def) => {
-                    // Derived from the model's real context window, leaving
-                    // room for the generated report itself - see
-                    // models::single_pass_token_threshold.
                     let optimal = models::single_pass_token_threshold(model_def.max_context_size);
                     info!(
                         "✓ BuiltInAI model supports {} tokens of context; single-pass threshold: {}",
@@ -491,16 +479,14 @@ impl SummaryService {
                 }
                 Err(e) => {
                     warn!("{}, using default 2048", e);
-                    1748 // 2048 - 300 for overhead
+                    1748
                 }
             }
         } else {
-            // Cloud providers (OpenAI, Claude, Groq, CustomOpenAI) handle large contexts automatically
-            100000 // Effectively unlimited for single-pass processing
+            100000
         };
 
-        // Get app data directory for BuiltInAI provider
-        let app_data_dir = crate::portable::app_data_dir(&app).ok();
+        let app_data_dir = crate::paths::app_data_dir(&app).ok();
 
         if let Some(code) = &summary_language {
             info!("📝 Summary language preference: {}", code);
@@ -820,20 +806,16 @@ mod tests {
 
     #[test]
     fn test_strip_title_if_present_no_heading_preserved() {
-        // Distinct from strip_leading_title which returns "" — this preserves input.
         assert_eq!(strip_title_if_present("Just body text"), "Just body text");
     }
 
     #[test]
     fn test_strip_title_if_present_hash_no_space_preserved() {
-        // `#NoSpace` is not a markdown H1 — preserve.
         assert_eq!(strip_title_if_present("#NoSpace\nbody"), "#NoSpace\nbody");
     }
 
     #[test]
     fn test_strip_title_if_present_mid_document_h1_preserved() {
-        // H1 after body content must NOT be stripped — guards the asymmetry where
-        // extract_meeting_name_from_markdown scans every line for "# ".
         let input = "Some paragraph\n\n# H1 on line 3\n## Section\nbody";
         assert_eq!(strip_title_if_present(input), input);
     }

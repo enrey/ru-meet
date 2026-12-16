@@ -73,8 +73,6 @@ function meetingActivity(meeting: MeetingListItem, tasks: BackgroundTask[], t: T
         : null;
       return state ? [{ label: t(TASK_KIND_LABELS[task.kind]), state }] : [];
     });
-  // Steps the backend reports as running, e.g. transcription after recording,
-  // when no queued task stands for them already.
   for (const { key, label } of STAGES) {
     if (meeting.stages?.[key]?.state !== 'running') continue;
     const text = t(label.running);
@@ -327,7 +325,6 @@ function SpeakerFilter({
               key={name}
               role="option"
               aria-selected={index === active}
-              // Keeps the input focused, so its blur does not close the list first.
               onMouseDown={(event) => { event.preventDefault(); pin(name); }}
               onMouseEnter={() => setHighlight(index)}
               className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm ${index === active ? 'bg-indigo-50 text-indigo-800' : 'text-slate-700'}`}
@@ -358,7 +355,6 @@ function SpeakersCell({
   t: TranslateFn;
 }) {
   const confirmed = meeting.speakerNames ?? [];
-  // Two speakers of one meeting can both sound like the same person.
   const suggested = (meeting.suggestedSpeakerNames ?? [])
     .filter((name, index, all) => !confirmed.some((known) => sameName(known, name))
       && all.findIndex((other) => sameName(other, name)) === index);
@@ -386,8 +382,6 @@ function SpeakersCell({
       {shown.map((name, index) => {
         const isPinned = pinned.some((pin) => sameName(pin, name));
         const isSuggested = index >= confirmed.length;
-        // A pinned name shows whether the meeting really has this person:
-        // confirmed in green, only suggested by the voice library in pale blue.
         const tone = isPinned
           ? isSuggested ? 'font-medium text-indigo-400' : 'font-semibold text-emerald-700'
           : isSuggested ? 'text-slate-400' : 'text-slate-700';
@@ -445,12 +439,10 @@ export default function MeetingsLibraryPage() {
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Summaries finish in the background, so statuses are refreshed on every visit.
   useEffect(() => {
     void refetchMeetings();
   }, [refetchMeetings]);
 
-  // ...and while any step is under way, until it is not.
   const anyRunning = meetings.some(isProcessing);
   useEffect(() => {
     if (!anyRunning) return;
@@ -458,8 +450,6 @@ export default function MeetingsLibraryPage() {
     return () => clearInterval(timer);
   }, [anyRunning, refetchMeetings]);
 
-  // Each meeting's matching task reports when it is through; the list shows
-  // the new suggestions as they come, at most once a second.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const schedule = () => {
@@ -499,7 +489,6 @@ export default function MeetingsLibraryPage() {
   useEffect(() => {
     const handle = setTimeout(() => void searchTranscripts(query), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(handle);
-    // searchTranscripts is recreated on every provider render; the query is the trigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
 
@@ -521,7 +510,6 @@ export default function MeetingsLibraryPage() {
     [searchResults, trimmedQuery],
   );
 
-  // Known names, the most frequent first, for the speaker field's suggestions.
   const knownSpeakers = useMemo(() => {
     const counts = new Map<string, { name: string; count: number }>();
     for (const meeting of meetings) {
@@ -574,12 +562,10 @@ export default function MeetingsLibraryPage() {
 
   const openMeeting = useCallback((meeting: MeetingListItem) => {
     setCurrentMeeting({ id: meeting.id, title: meeting.title });
-    // A transcript match opens the meeting searched for the same text.
     const search = matchContexts.has(meeting.id) ? `&q=${encodeURIComponent(trimmedQuery)}` : '';
     router.push(`/meeting-details?id=${meeting.id}${search}`);
   }, [router, setCurrentMeeting, matchContexts, trimmedQuery]);
 
-  // Runs in the backend; the row shows its progress through `stages`.
   const processMeeting = async (meetingId: string) => {
     try {
       await invoke('process_meeting', { meetingId });
@@ -854,8 +840,6 @@ export default function MeetingsLibraryPage() {
                           aria-pressed={meeting.isFavorite}
                           aria-label={meeting.isFavorite ? t('Remove from favorites') : t('Add to favorites')}
                           title={meeting.isFavorite ? t('Remove from favorites') : t('Add to favorites')}
-                          // A mouse click must not leave focus in the row: the
-                          // row's hover actions also show on focus-within.
                           onMouseDown={(event) => event.preventDefault()}
                           onClick={(event) => {
                             event.stopPropagation();

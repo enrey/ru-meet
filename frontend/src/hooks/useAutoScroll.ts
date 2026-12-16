@@ -13,7 +13,6 @@ interface UseAutoScrollProps {
     disableAutoScroll?: boolean;
 }
 
-// Allow a small rounding/touch tolerance without pulling readers back down.
 const SCROLL_THRESHOLD = 24;
 
 export function useAutoScroll({
@@ -41,7 +40,6 @@ export function useAutoScroll({
     const followBottom = useCallback(() => {
         const container = scrollRef.current;
         if (!container) return;
-        // Include the listening indicator and measured virtual rows.
         container.scrollTop = container.scrollHeight;
         lastScrollTopRef.current = container.scrollTop;
     }, [scrollRef]);
@@ -61,7 +59,6 @@ export function useAutoScroll({
             if (nearBottom) {
                 setAutoScroll(true);
             } else if (container.scrollTop < lastScrollTopRef.current) {
-                // Update immediately so incoming phrases cannot beat a debounce.
                 setAutoScroll(false);
             }
             lastScrollTopRef.current = container.scrollTop;
@@ -70,14 +67,11 @@ export function useAutoScroll({
         return () => container.removeEventListener("scroll", handleScroll);
     }, [scrollRef, setAutoScroll, disableAutoScroll]);
 
-    // Preserve the position BEFORE content grows: a long new phrase must not
-    // be mistaken for the user scrolling away from the bottom.
     useLayoutEffect(() => {
         if (segments.length === 0) setAutoScroll(true);
         if (followingEnabled && autoScrollRef.current) followBottom();
     }, [segments, followingEnabled, followBottom, setAutoScroll]);
 
-    // Streaming text and measured virtual rows can grow without new segments.
     useEffect(() => {
         const container = scrollRef.current;
         const content = contentRef?.current;

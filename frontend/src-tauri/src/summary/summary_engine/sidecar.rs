@@ -1,6 +1,3 @@
-// Sidecar process lifecycle management for llama-helper
-// Handles spawning, health checking, keep-alive, and graceful shutdown
-
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -14,10 +11,6 @@ use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::{Mutex, RwLock};
 
 use super::models;
-
-// ============================================================================
-// Generation Progress
-// ============================================================================
 
 /// A progress line emitted by the sidecar while a generation is in flight.
 ///
@@ -41,10 +34,6 @@ impl GenerationProgress {
 
 /// Invoked for each progress line while waiting on a generation.
 pub type ProgressCallback = dyn Fn(GenerationProgress) + Send + Sync;
-
-// ============================================================================
-// Sidecar State Management
-// ============================================================================
 
 /// Sidecar process manager with keep-alive and health monitoring
 pub struct SidecarManager {
@@ -103,7 +92,6 @@ impl SidecarManager {
     pub fn new(_app_data_dir: PathBuf) -> Result<Self> {
         let helper_binary_path = Self::resolve_helper_binary()?;
 
-        // Get idle timeout from env var or use default
         let idle_timeout_secs = std::env::var("LLAMA_IDLE_TIMEOUT")
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
@@ -131,7 +119,6 @@ impl SidecarManager {
 
     /// Resolve the path to llama-helper binary
     fn resolve_helper_binary() -> Result<PathBuf> {
-        // 1. Check environment variable (dev mode or manual override)
         if let Ok(env_path) = std::env::var("MEETILY_LLAMA_HELPER") {
             if !env_path.is_empty() {
                 let path = PathBuf::from(env_path);
@@ -145,8 +132,6 @@ impl SidecarManager {
             }
         }
 
-        // In production, Tauri bundles the binary with target triple suffix
-        // 2. Check relative to current executable (most reliable for AppImage/bundled apps)
         if let Ok(exe_path) = std::env::current_exe() {
             if let Some(exe_dir) = exe_path.parent() {
                 log::info!(
@@ -154,7 +139,6 @@ impl SidecarManager {
                     exe_dir.display()
                 );
 
-                // Get the target triple (same logic as before)
                 let target_triple = std::env::var("TARGET").unwrap_or_else(|_| {
                     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                     {
@@ -205,7 +189,6 @@ impl SidecarManager {
                     format!("llama-helper-{}", target_triple)
                 };
 
-                // Try exact match in exe dir
                 let bundled = exe_dir.join(&binary_name);
                 if bundled.exists() {
                     log::info!(
@@ -215,7 +198,6 @@ impl SidecarManager {
                     return Ok(bundled);
                 }
 
-                // Fuzzy match in exe dir
                 log::info!("Attempting fuzzy match in exe dir: {}", exe_dir.display());
                 if let Ok(entries) = std::fs::read_dir(exe_dir) {
                     for entry in entries.flatten() {
@@ -234,20 +216,17 @@ impl SidecarManager {
             }
         }
 
-        // 3. Check bundled resources (RESOURCE_DIR) - Fallback
         if let Ok(resource_dir) = std::env::var("RESOURCE_DIR") {
             log::info!(
                 "Searching for llama-helper in RESOURCE_DIR: {}",
                 resource_dir
             );
             let resource_path = PathBuf::from(&resource_dir);
-            // Get the target triple again (or we could have shared it, but code duplication is safer for this tool usage)
             let target_triple = std::env::var("TARGET").unwrap_or_else(|_| {
                 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                 {
                     "x86_64-unknown-linux-gnu".to_string()
                 }
-                // ... (abbreviated for brevity in thought, but must be full in tool)
                 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
                 {
                     "aarch64-unknown-linux-gnu".to_string()
@@ -299,7 +278,6 @@ impl SidecarManager {
                 return Ok(bundled);
             }
 
-            // Fuzzy match in RESOURCE_DIR
             if let Ok(entries) = std::fs::read_dir(&resource_path) {
                 for entry in entries.flatten() {
                     let path = entry.path();
@@ -315,7 +293,6 @@ impl SidecarManager {
             log::warn!("RESOURCE_DIR environment variable not set");
         }
 
-        // 3. Fallback for dev: try relative paths from workspace (no target triple in dev builds)
         if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
             let project_root = PathBuf::from(&manifest_dir)
                 .parent()
@@ -345,7 +322,6 @@ impl SidecarManager {
 
     /// Ensure sidecar is running, spawn if needed
     pub async fn ensure_running(&self, model_path: PathBuf) -> Result<()> {
-        // Check if already running with correct model
         {
             let current_model = self.current_model_path.read().await;
             if current_model.as_ref() == Some(&model_path) && self.is_healthy() {
@@ -355,13 +331,11 @@ impl SidecarManager {
             }
         }
 
-        // Need to spawn or restart
         self.spawn(model_path).await
     }
 
     /// Spawn the sidecar process
     async fn spawn(&self, model_path: PathBuf) -> Result<()> {
-        // Shutdown existing process if running
         self.shutdown().await?;
 
         log::info!("Spawning llama-helper sidecar");
@@ -379,7 +353,7 @@ impl SidecarManager {
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit()) // Log stderr to main process
+            .stderr(Stdio::inherit())
             .env("LLAMA_IDLE_TIMEOUT", self.idle_timeout_secs.to_string());
 
         #[cfg(target_os = "windows")]
@@ -406,7 +380,6 @@ impl SidecarManager {
             .take()
             .ok_or_else(|| anyhow!("Failed to get stdout"))?;
 
-        // Store handles
         {
             let mut child_lock = self.child_process.lock().await;
             *child_lock = Some(child);
@@ -422,7 +395,6 @@ impl SidecarManager {
             *stdout_lock = Some(BufReader::new(stdout));
         }
 
-        // Update state
         {
             let mut current_model = self.current_model_path.write().await;
             *current_model = Some(model_path);
@@ -434,7 +406,6 @@ impl SidecarManager {
 
         log::info!("Sidecar spawned successfully");
 
-        // Start background tasks
         self.start_health_check_loop();
         self.start_idle_check_loop();
 
@@ -452,10 +423,8 @@ impl SidecarManager {
         timeout: Duration,
         on_progress: Option<&ProgressCallback>,
     ) -> Result<String> {
-        // Track active request
         let _guard = RequestGuard::new(self.active_request_count.clone());
 
-        // Write request to stdin
         {
             let mut stdin_lock = self.stdin_writer.lock().await;
             let stdin = stdin_lock
@@ -473,7 +442,6 @@ impl SidecarManager {
             stdin.flush().await.context("Failed to flush stdin")?;
         }
 
-        // Read response from stdout with timeout
         match tokio::time::timeout(timeout, self.read_response(on_progress)).await {
             Ok(Ok(response)) => {
                 self.update_activity().await;
@@ -481,7 +449,6 @@ impl SidecarManager {
             }
             Ok(Err(e)) => Err(e),
             Err(_) => {
-                // Timeout reached - shutdown sidecar to stop generation
                 log::error!("Request timeout after {:?}, shutting down sidecar", timeout);
                 if let Err(shutdown_err) = self.shutdown().await {
                     log::error!("Failed to shutdown sidecar after timeout: {}", shutdown_err);
@@ -531,10 +498,6 @@ impl SidecarManager {
         let request = serde_json::json!({"type": "ping"}).to_string();
         let timeout = Duration::from_secs(5);
 
-        // Note: We don't use send_request here to avoid incrementing active_request_count
-        // for internal health checks, as that would prevent graceful shutdown
-
-        // Write request
         {
             let mut stdin_lock = self.stdin_writer.lock().await;
             if let Some(stdin) = stdin_lock.as_mut() {
@@ -546,7 +509,6 @@ impl SidecarManager {
             }
         }
 
-        // Read response
         let response = tokio::time::timeout(timeout, self.read_response(None)).await??;
 
         let resp: serde_json::Value = serde_json::from_str(&response)?;
@@ -562,13 +524,10 @@ impl SidecarManager {
     pub async fn shutdown_gracefully(&self) -> Result<()> {
         log::info!("Initiating graceful shutdown of sidecar");
 
-        // Set shutdown flag to prevent new internal tasks
         self.should_shutdown.store(true, Ordering::SeqCst);
 
-        // Wait for active requests to complete
-        // We poll every 500ms
         let start = Instant::now();
-        let max_wait = Duration::from_secs(600); // Wait up to 10 minutes for long generations
+        let max_wait = Duration::from_secs(600);
 
         loop {
             let count = self.active_request_count.load(Ordering::SeqCst);
@@ -594,16 +553,12 @@ impl SidecarManager {
 
     /// Force shutdown the sidecar
     pub async fn shutdown(&self) -> Result<()> {
-        // Set shutdown flag
         self.should_shutdown.store(true, Ordering::SeqCst);
 
-        // Send shutdown command
         if self.is_healthy() {
             let request = serde_json::json!({"type": "shutdown"}).to_string();
             let _timeout = Duration::from_secs(5);
 
-            // Try to send shutdown command, but ignore errors
-            // We don't use send_request to avoid incrementing counter
             let _ = async {
                 let mut stdin_lock = self.stdin_writer.lock().await;
                 if let Some(stdin) = stdin_lock.as_mut() {
@@ -616,7 +571,6 @@ impl SidecarManager {
             .await;
         }
 
-        // Kill process if still running
         {
             let mut child_lock = self.child_process.lock().await;
             if let Some(mut child) = child_lock.take() {
@@ -635,7 +589,6 @@ impl SidecarManager {
             }
         }
 
-        // Clear handles
         {
             let mut stdin_lock = self.stdin_writer.lock().await;
             *stdin_lock = None;
@@ -706,7 +659,6 @@ impl SidecarManager {
                     continue;
                 }
 
-                // Don't ping if we are busy with a request
                 if manager.active_request_count.load(Ordering::SeqCst) > 0 {
                     continue;
                 }
@@ -749,9 +701,7 @@ impl SidecarManager {
                     break;
                 }
 
-                // Don't shutdown if we are busy
                 if manager.active_request_count.load(Ordering::SeqCst) > 0 {
-                    // Update activity to prevent timeout immediately after request finishes
                     manager.update_activity().await;
                     continue;
                 }
@@ -781,11 +731,8 @@ impl SidecarManager {
 
 impl Drop for SidecarManager {
     fn drop(&mut self) {
-        // Set shutdown flag
         self.should_shutdown.store(true, Ordering::SeqCst);
 
-        // Note: Actual cleanup happens in shutdown() method
-        // We can't do async work in Drop, so this is best-effort
         log::debug!("SidecarManager dropped");
     }
 }

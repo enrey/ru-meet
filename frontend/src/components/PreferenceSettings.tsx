@@ -144,15 +144,12 @@ export function PreferenceSettings() {
     }
   };
 
-  // Lazy load preferences on mount (only loads if not already cached)
   useEffect(() => {
     loadPreferences();
   }, [loadPreferences]);
 
-  // Update notificationsEnabled when notificationSettings are loaded from global state
   useEffect(() => {
     if (notificationSettings) {
-      // Notification enabled means both started and stopped notifications are enabled
       const enabled =
         notificationSettings.notification_preferences.show_recording_started &&
         notificationSettings.notification_preferences.show_recording_stopped;
@@ -162,7 +159,6 @@ export function PreferenceSettings() {
         setIsInitialLoad(false);
       }
     } else if (!isLoadingPreferences) {
-      // If not loading and no settings, use default
       setNotificationsEnabled(true);
       if (isInitialLoad) {
         setPreviousNotificationsEnabled(true);
@@ -172,7 +168,6 @@ export function PreferenceSettings() {
   }, [notificationSettings, isLoadingPreferences, isInitialLoad])
 
   useEffect(() => {
-    // Skip update on initial load or if value hasn't actually changed
     if (isInitialLoad || notificationsEnabled === null || notificationsEnabled === previousNotificationsEnabled) return;
     if (!notificationSettings) return;
 
@@ -180,7 +175,6 @@ export function PreferenceSettings() {
       console.log("Updating notification settings to:", notificationsEnabled);
 
       try {
-        // Update the notification preferences
         const updatedSettings: NotificationSettings = {
           ...notificationSettings,
           notification_preferences: {
@@ -220,22 +214,18 @@ export function PreferenceSettings() {
     }
   };
 
-  // Show loading only if we're actually loading and don't have cached data
   if (isLoadingPreferences && !notificationSettings && !storageLocations) {
     return <div className="max-w-2xl mx-auto p-6">{t('Loading preferences...')}</div>
   }
 
-  // Show loading if notificationsEnabled hasn't been determined yet
   if (notificationsEnabled === null && !isLoadingPreferences) {
     return <div className="max-w-2xl mx-auto p-6">{t('Loading preferences...')}</div>
   }
 
-  // Ensure we have a boolean value for the Switch component
   const notificationsEnabledValue = notificationsEnabled ?? false;
 
   return (
     <div className="space-y-6">
-      {/* Interface Language Section */}
       <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
         <div className="flex items-center justify-between gap-6">
           <div>
@@ -258,7 +248,6 @@ export function PreferenceSettings() {
         </div>
       </div>
 
-      {/* Notifications Section */}
       <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
         <div className="flex items-center justify-between">
           <div>
@@ -366,7 +355,6 @@ export function PreferenceSettings() {
         {automationError && <p role="alert" className="text-sm text-red-600">{t('Could not load automation settings.')}</p>}
       </div>
 
-      {/* Data Storage Locations Section */}
       <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
         <h3 className="text-lg font-semibold text-slate-900 mb-4">{t('Data Storage Locations')}</h3>
         <p className="text-sm text-slate-600 mb-6">
@@ -374,37 +362,7 @@ export function PreferenceSettings() {
         </p>
 
         <div className="space-y-4">
-          {/* Database Location */}
-          {/* <div className="p-4 border rounded-lg bg-slate-50">
-            <div className="font-medium mb-2">Database</div>
-            <div className="text-sm text-slate-600 mb-3 break-all font-mono text-xs">
-              {storageLocations?.database || 'Loading...'}
-            </div>
-            <button
-              onClick={() => handleOpenFolder('database')}
-              className="flex items-center gap-2 px-3 py-2 text-sm border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
-            >
-              <FolderOpen className="w-4 h-4" />
-              Open Folder
-            </button>
-          </div> */}
 
-          {/* Models Location */}
-          {/* <div className="p-4 border rounded-lg bg-slate-50">
-            <div className="font-medium mb-2">Whisper Models</div>
-            <div className="text-sm text-slate-600 mb-3 break-all font-mono text-xs">
-              {storageLocations?.models || 'Loading...'}
-            </div>
-            <button
-              onClick={() => handleOpenFolder('models')}
-              className="flex items-center gap-2 px-3 py-2 text-sm border border-slate-300 rounded-md hover:bg-slate-100 transition-colors"
-            >
-              <FolderOpen className="w-4 h-4" />
-              Open Folder
-            </button>
-          </div> */}
-
-          {/* Recordings Location */}
           <div className="p-4 border rounded-lg bg-slate-50">
             <div className="font-medium mb-2">{t('Meeting Recordings')}</div>
             <div className="text-sm text-slate-600 mb-3 break-all font-mono text-xs">

@@ -18,7 +18,6 @@ export function DockedMeetingPlayer() {
   const session = player?.session;
   const page = player?.visiblePage;
   const sessionPageId = session?.recapBlock?.recapId ?? session?.meetingId;
-  // A recap's page plays the blocks of the voiceover it shows; another one's stay docked.
   const sameVoiceover = !page?.voiceoverId || !session?.recapBlock?.voiceoverId || page.voiceoverId === session.recapBlock.voiceoverId;
   const hasPagePlayer = page?.id === sessionPageId && sameVoiceover && (page?.kind === 'meeting' || session?.track === 'summary');
   const visible = Boolean(session && player.started && !hasPagePlayer);

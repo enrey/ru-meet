@@ -1,8 +1,3 @@
-// audio/recording_commands.rs
-//
-// Slim Tauri command layer for recording functionality.
-// Delegates to transcription and recording modules for actual implementation.
-
 use anyhow::Result;
 use log::{debug, error, info, warn};
 use serde::Serialize;
@@ -11,17 +6,15 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use super::device_monitor::{DeviceEvent, DeviceMonitorType};
 use super::{
-    default_input_device,  // Get default microphone
-    default_output_device, // Get default system audio
+    default_input_device,
+    default_output_device,
     parse_audio_device,
     recording_manager::RecordingStartError,
     RecordingManager,
 };
 
-// Import transcription modules
 use super::transcription;
 
-// Re-export TranscriptUpdate for backward compatibility
 pub use super::transcription::TranscriptUpdate;
 
 fn recording_live() -> bool {
@@ -42,10 +35,6 @@ fn session_live(s: &Arc<super::RecordingState>) -> bool {
 
 const TRANSCRIPTION_RUNTIME_START_ERROR_CODE: &str = "TRANSCRIPTION_RUNTIME_INITIALIZATION_FAILED";
 const TRANSCRIPTION_RUNTIME_USER_MESSAGE: &str = "Speech recognition could not initialize. Restart Ru-Meet. If the problem continues, repair or reinstall the app.";
-
-// ============================================================================
-// PUBLIC TYPES
-// ============================================================================
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -136,10 +125,6 @@ pub(crate) fn map_recording_start_error<R: Runtime>(
     }
 }
 
-// ============================================================================
-// DEVICE RESOLUTION
-// ============================================================================
-
 /// Resolve the microphone to record with: requested device (if it actually
 /// enumerates) → system default → none (system-audio-only recording).
 ///
@@ -200,9 +185,6 @@ pub(crate) fn resolve_mic_or_default<R: Runtime>(
         Ok(device) => {
             info!("✅ Using default microphone: '{}'", device.name);
             if requested_specific {
-                // Tell the user their selected mic wasn't available and which
-                // mic is actually recording. Reuses the mic-device-switched
-                // listener the disconnect path wires up.
                 let _ = app.emit(
                     "mic-device-switched",
                     serde_json::json!({ "device_name": device.name }),
@@ -360,10 +342,6 @@ pub(crate) async fn prepare_audio_for_recording(
     }
     Ok(())
 }
-
-// ============================================================================
-// RECORDING COMMANDS
-// ============================================================================
 
 /// Change capture endpoints without restarting the meeting. New streams are
 /// opened before old ones are retired, so a failed device open leaves the
@@ -553,7 +531,6 @@ pub async fn pause_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), String
 
     super::recording_session::RECORDING_SESSION.set_paused(true)?;
 
-    // Emit pause event to frontend
     app.emit(
         "recording-paused",
         serde_json::json!({
@@ -562,7 +539,6 @@ pub async fn pause_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), String
     )
     .map_err(|e| e.to_string())?;
 
-    // Update tray menu to reflect paused state
     crate::tray::update_tray_menu(&app);
 
     info!("Recording paused successfully");
@@ -576,7 +552,6 @@ pub async fn resume_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), Strin
 
     super::recording_session::RECORDING_SESSION.set_paused(false)?;
 
-    // Emit resume event to frontend
     app.emit(
         "recording-resumed",
         serde_json::json!({
@@ -585,7 +560,6 @@ pub async fn resume_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), Strin
     )
     .map_err(|e| e.to_string())?;
 
-    // Update tray menu to reflect resumed state
     crate::tray::update_tray_menu(&app);
 
     info!("Recording resumed successfully");
@@ -687,8 +661,6 @@ pub async fn get_meeting_audio_path<R: tauri::Runtime>(
         return Ok(None);
     };
 
-    // Same candidate list the diarization re-run uses, so both agree on which
-    // file is "the recording".
     let folder = std::path::PathBuf::from(folder);
     let Some(audio_path) = [
         "audio.mp4",
@@ -705,9 +677,6 @@ pub async fn get_meeting_audio_path<R: tauri::Runtime>(
         return Ok(None);
     };
 
-    // Older recordings keep the MP4 index at the end, which WebKit on macOS
-    // cannot play; fix the file once, losslessly. A failure only leaves it
-    // as it was. Temporary: remove after April 2027, see docs/backlog.md.
     let remux_path = audio_path.clone();
     match tokio::task::spawn_blocking(move || super::edge_trim::ensure_faststart(&remux_path)).await {
         Ok(Err(error)) => log::warn!("Could not move the index of {audio_path:?} to the front: {error}"),
@@ -740,10 +709,6 @@ pub async fn get_recording_meeting_name() -> Result<Option<String>, String> {
         .unwrap_or(None))
 }
 
-// ============================================================================
-// DEVICE MONITORING COMMANDS (AirPods/Bluetooth disconnect/reconnect support)
-// ============================================================================
-
 /// Get information about the active audio output device
 /// Used to warn users about Bluetooth playback issues
 #[tauri::command]
@@ -753,18 +718,9 @@ pub async fn get_active_audio_output() -> Result<super::playback_monitor::AudioO
         .map_err(|e| format!("Failed to get audio output info: {}", e))
 }
 
-// ============================================================================
-// MIC HOT-SWAP (disconnect recovery)
-// ============================================================================
-
-// Guard against concurrent mic hot-swap tasks. Only used by the disconnect
-// fallback path (trigger_mic_fallback_to_default) — the "chase the new
-// default" auto-swap has been removed.
 static MIC_SWAP_IN_PROGRESS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-// Bounded retry budget for the disconnect fallback (P1 #2). Counts COMPLETED
-// failed attempts; MIC_SWAP_IN_PROGRESS still prevents overlapping swaps.
 pub(crate) static MIC_FALLBACK_FAILED_ATTEMPTS: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 const MAX_MIC_FALLBACK_ATTEMPTS: u32 = 3;
@@ -831,7 +787,6 @@ async fn do_mic_swap(
     device_name: &str,
     session: &Arc<super::RecordingState>,
 ) -> Result<(), String> {
-    // Phase 1: Lock briefly — verify identity, take old stream OUT (no teardown under lock)
     let old_mic = super::recording_session::RECORDING_SESSION.with_manager_mut(|manager| {
         if !manager.is_recording() {
             return Err("Recording stopped — aborting mic hot-swap".to_string());
@@ -842,11 +797,6 @@ async fn do_mic_swap(
         Ok(manager.take_mic_stream_for_swap())
     })??;
 
-    // Tear down the dead mic OUTSIDE the lock — cpal stop()/drop on a
-    // disconnected BT device can stall on the CoreAudio HAL lock; doing it
-    // while holding session state would freeze stop_recording.
-    // Non-fatal: the replacement stream is created next regardless, so a
-    // teardown error/stall on the already-dead device must not abort the swap.
     if let Some(s) = old_mic {
         if let Err(e) = s.stop() {
             warn!(
@@ -856,16 +806,8 @@ async fn do_mic_swap(
         }
     }
 
-    // Phase 2: Async I/O WITHOUT lock — may be slow, that's OK
     tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
-    // Build the AudioDevice directly from the name — the caller
-    // (trigger_mic_fallback_to_default) already resolved it via
-    // default_input_device(). Skipping list_audio_devices() here avoids a
-    // full cpal enumeration on the exact BT-transition hot path where it's
-    // known to hang 100+ s (see H2 in PR-175 review). The real device
-    // validation happens inside AudioStream::create → get_device_and_config
-    // which does a targeted host.input_devices() lookup by name.
     let device_arc = std::sync::Arc::new(super::AudioDevice::new(
         device_name.to_string(),
         super::DeviceType::Input,
@@ -884,11 +826,8 @@ async fn do_mic_swap(
     .await
     .map_err(|e| format!("Failed to create mic stream: {}", e))?;
 
-    // Resolve the current default output OUTSIDE the lock — a CoreAudio stall here
-    // must not block stop_recording (which needs the session state).
     let system_name = default_output_device().ok().map(|d| d.name);
 
-    // Phase 3: Lock briefly — install ONLY if still the same session
     super::recording_session::RECORDING_SESSION.with_manager_mut(|manager| {
         if !Arc::ptr_eq(manager.get_state(), session) {
             return Err(
@@ -927,7 +866,6 @@ pub(crate) fn spawn_device_event_processor<R: Runtime>(
         info!("[DEVICE_EVENTS] Background event processor started");
 
         while let Some(event) = receiver.recv().await {
-            // Skip if recording has stopped
             if !recording_live() {
                 info!(
                     "[DEVICE_EVENTS] Recording stopped — ignoring event: {:?}",
@@ -945,10 +883,6 @@ pub(crate) fn spawn_device_event_processor<R: Runtime>(
                         "[DEVICE_EVENTS] Device disconnected: '{}' ({:?})",
                         device_name, device_type
                     );
-                    // The only automatic mid-recording mic change allowed:
-                    // when the active microphone dies, fall back to the
-                    // system default input. Triggered after the device
-                    // monitor's polling threshold fires.
                     if matches!(device_type, DeviceMonitorType::Microphone) {
                         let name = device_name.clone();
                         let app_clone = app.clone();
@@ -962,9 +896,6 @@ pub(crate) fn spawn_device_event_processor<R: Runtime>(
                     ref device_name,
                     ref device_type,
                 } => {
-                    // Per product decision: once we have fallen back to the
-                    // built-in mic we stay there for the rest of the meeting.
-                    // This is intentional — just log and do nothing.
                     info!("[DEVICE_EVENTS] Device reconnected: '{}' ({:?}) — staying on current mic (fallback is sticky)", device_name, device_type);
                 }
                 DeviceEvent::DeviceListChanged => {
@@ -1021,8 +952,6 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         return;
     }
 
-    // Guard that clears MIC_SWAP_IN_PROGRESS on any return path below so a
-    // panic or early return can't leave the flag stuck.
     struct SwapGuard;
     impl Drop for SwapGuard {
         fn drop(&mut self) {
@@ -1036,14 +965,8 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         disconnected_name
     );
 
-    // Let macOS finish swapping the system default input away from the dead
-    // device. 150ms is enough in practice for the built-in mic to become the
-    // default when an explicitly-selected BT device disconnects.
     tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
 
-    // A Stop-A/Start-B during the sleep swapped our session out. Bail silently —
-    // emitting or spending the recovery budget here would fire against B with
-    // A's device. Covers the default_input_device() error branch below.
     if !session_live(&session) {
         info!(
             "[MIC_FALLBACK] Session no longer live after wait — aborting fallback for '{}'",
@@ -1052,9 +975,6 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         return;
     }
 
-    // Query the current system default input. If it still reports the
-    // disconnected device, back off once more and re-query — this handles
-    // the edge case where the OS hasn't propagated the change yet.
     let fallback_name = match default_input_device() {
         Ok(dev) => dev.name,
         Err(e) => {
@@ -1141,28 +1061,8 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         disconnected_name, fallback_name
     );
 
-    // macOS Core Audio pre-wake for the hot-swap path — before we call the
-    // rebuild path (which internally calls `AudioDeviceStart` on the new
-    // mic), play 150ms of digital silence through the current system
-    // output device to force the Core Audio hardware unit out of its idle
-    // power state. Without this, `AudioDeviceStart` can return `noErr` but
-    // the IO proc will not fire for 10-30 seconds until some other audio
-    // nudges the hardware awake — the "backend idle until you play YouTube"
-    // symptom from earlier testing.
-    //
-    // `wake_audio_connection_for_swap` has a built-in fallback: if the
-    // current system device name doesn't enumerate (e.g. the BT output just
-    // disappeared), it plays through `default_output_device()` instead,
-    // which on macOS will now be the built-in speakers — exactly the
-    // hardware unit we want to wake for the fallback mic.
-    //
-    // Non-fatal: on error we log and proceed to the swap anyway. A failed
-    // wake is strictly better than no wake.
     #[cfg(target_os = "macos")]
     {
-        // Read from the captured session directly (no manager lock) — this
-        // stays correct even if the global manager has since been swapped by
-        // a Stop/Start of a different session.
         let sys_device_name = session.get_system_device().map(|d| d.name.clone());
         if let Some(name) = sys_device_name {
             match super::recording_manager::wake_audio_connection_for_swap(&name).await {
@@ -1177,8 +1077,6 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         }
     }
 
-    // Stop may have started during the sleeps above — bail before touching
-    // the (possibly already taken) manager.
     if !session_live(&session) {
         info!(
             "[MIC_FALLBACK] Recording stopping — aborting fallback for '{}'",
@@ -1187,9 +1085,6 @@ async fn trigger_mic_fallback_to_default<R: Runtime>(
         return;
     }
 
-    // perform_mic_hot_swap_task performs its own retry-once logic on failure
-    // and emits the mic-device-switched / mic-swap-failed events, so we can
-    // just delegate here. It does NOT touch MIC_SWAP_IN_PROGRESS internally.
     match perform_mic_hot_swap_task(fallback_name.clone(), &session, app.clone()).await {
         Ok(()) => {
             info!(

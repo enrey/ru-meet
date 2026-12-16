@@ -84,9 +84,6 @@ export function ImportAudioDialog({
   const [showLog, setShowLog] = useState(false);
   const [completedResult, setCompletedResult] = useState<ImportResult | null>(null);
 
-  // When unchecked, the dialog stays open after the import finishes so the log
-  // can be read. Read through a ref inside the completion handler, which the
-  // hook invokes from an event listener registered once.
   const [closeOnFinish, setCloseOnFinish] = useState(true);
   const closeOnFinishRef = useRef(closeOnFinish);
   useEffect(() => {
@@ -95,12 +92,8 @@ export function ImportAudioDialog({
 
   const logTextareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Always start as false — represents "dialog has not yet been opened".
-  // Do NOT initialize from the `open` prop: if the component mounts with open=true
-  // (e.g. drag-drop path), we still need the initialization effect to run.
   const prevOpenRef = useRef(false);
 
-  // Use centralized model fetching hook
   const {
     availableModels,
     selectedModelKey,
@@ -114,8 +107,6 @@ export function ImportAudioDialog({
     toast.success(translate('Import complete! {count} segments created.', { count: result.segments_count }));
     setCompletedResult(result);
 
-    // Refresh the meetings list either way — the meeting exists now, whether or
-    // not the dialog stays open for its log to be read.
     refetchMeetings();
     onComplete?.();
 
@@ -147,13 +138,10 @@ export function ImportAudioDialog({
     onError: handleImportError,
   });
 
-  // Reset state only when dialog transitions from closed to open
-  // This prevents re-initialization when config changes while dialog is already open (Bug #4 & #5)
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = open;
 
-    // Only initialize when transitioning from closed (false) to open (true)
     if (open && !wasOpen) {
       reset();
       resetSelection();
@@ -165,7 +153,6 @@ export function ImportAudioDialog({
       setCloseOnFinish(true);
       setCompletedResult(null);
 
-      // Validate preselected file if provided
       if (preselectedFile) {
         validateFile(preselectedFile).then((info) => {
           if (info) {
@@ -174,12 +161,10 @@ export function ImportAudioDialog({
         });
       }
 
-      // Fetch available models using centralized hook
       fetchModels();
     }
   }, [open, preselectedFile, selectedLanguage, transcriptModelConfig, reset, resetSelection, validateFile, fetchModels]);
 
-  // Update title when fileInfo changes
   useEffect(() => {
     if (fileInfo && !title && !titleModifiedByUser) {
       setTitle(fileInfo.filename);
@@ -219,8 +204,6 @@ export function ImportAudioDialog({
     [logs]
   );
 
-  // Follow the tail, but leave the view alone once the user has scrolled up to
-  // read something — otherwise the log is unreadable while the import runs.
   useEffect(() => {
     const element = logTextareaRef.current;
     if (!element || !showLog) return;
@@ -266,7 +249,6 @@ export function ImportAudioDialog({
     onOpenChange(false);
   };
 
-  // Prevent closing during processing
   const handleOpenChange = (newOpen: boolean) => {
     if (!newOpen && isProcessing) {
       return;
@@ -329,7 +311,6 @@ export function ImportAudioDialog({
         </DialogHeader>
 
         <div className="space-y-4 py-4">
-          {/* File selection / info */}
           {!isProcessing && !error && !isComplete && (
             <>
               {fileInfo ? (
@@ -352,7 +333,6 @@ export function ImportAudioDialog({
                     </div>
                   </div>
 
-                  {/* Editable title */}
                   <div className="space-y-1">
                     <label className="text-sm font-medium text-slate-700">{t('Meeting Title')}</label>
                     <Input
@@ -389,7 +369,6 @@ export function ImportAudioDialog({
                 </div>
               )}
 
-              {/* Advanced options (collapsible) */}
               {fileInfo && (
                 <div className="border rounded-lg">
                   <button
@@ -406,7 +385,6 @@ export function ImportAudioDialog({
 
                   {showAdvanced && (
                     <div className="p-3 pt-0 space-y-4 border-t">
-                      {/* Language selector */}
                       {!hasFixedLanguage ? (
                         <div className="space-y-2">
                           <div className="flex items-center gap-2">
@@ -438,7 +416,6 @@ export function ImportAudioDialog({
                         </div>
                       )}
 
-                      {/* Model selector */}
                       {availableModels.length > 0 && (
                         <div className="space-y-2">
                           <div className="flex items-center gap-2">
@@ -473,7 +450,6 @@ export function ImportAudioDialog({
             </>
           )}
 
-          {/* Progress display */}
           {isProcessing && progress && (
             <div className="space-y-2">
               <div className="relative">
@@ -492,7 +468,6 @@ export function ImportAudioDialog({
             </div>
           )}
 
-          {/* Completion summary (only reached when "Close on finish" is off) */}
           {isComplete && completedResult && (
             <div className="bg-green-50 border border-green-200 rounded-lg p-3">
               <p className="text-sm text-green-800">
@@ -505,7 +480,6 @@ export function ImportAudioDialog({
             </div>
           )}
 
-          {/* Detailed log (collapsed by default) + close-on-finish toggle */}
           {hasLog && (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-4">
@@ -552,7 +526,6 @@ export function ImportAudioDialog({
             </div>
           )}
 
-          {/* Error display */}
           {error && (
             <div className="bg-red-50 border border-red-200 rounded-lg p-3">
               <p className="text-sm text-red-800">{error}</p>

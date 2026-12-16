@@ -8,10 +8,9 @@ interface ProgressIndicatorProps {
 }
 
 const stepIcons = [
-  Lock,         // 1. Welcome
-  BrainCircuit, // 2. Setup Overview
-  Download,     // 3. Download Progress
-  // Step 4 (Permissions) doesn't need icon - auto-skipped on non-macOS
+  Lock,
+  BrainCircuit,
+  Download,
 ];
 
 export function ProgressIndicator({ current, total, onStepClick }: ProgressIndicatorProps) {
@@ -28,7 +27,6 @@ export function ProgressIndicator({ current, total, onStepClick }: ProgressIndic
 
           return (
             <React.Fragment key={step}>
-              {/* Step Circle */}
               <button
                 onClick={() => isClickable && onStepClick(step)}
                 disabled={!isClickable}
@@ -51,7 +49,6 @@ export function ProgressIndicator({ current, total, onStepClick }: ProgressIndic
                 )}
               </button>
 
-              {/* Connector Line */}
               {index < visibleSteps.length - 1 && (
                 <div
                   className={`h-0.5 w-6 transition-all duration-300 ${

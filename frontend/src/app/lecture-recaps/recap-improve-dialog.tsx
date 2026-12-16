@@ -54,7 +54,6 @@ export function RecapImproveDialog({
     try {
       window.localStorage.setItem(OPTIONS_KEY, JSON.stringify(next));
     } catch {
-      // Storage unavailable: the choice lasts for this session.
     }
   }
 

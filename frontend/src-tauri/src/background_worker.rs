@@ -215,12 +215,12 @@ async fn run<R: Runtime>(
     keep_running: impl Fn() -> bool,
     on_progress: impl Fn(Progress),
 ) -> Result<Output> {
-    let root = crate::portable::app_data_dir(app)?.join("worker-jobs");
+    let root = crate::paths::app_data_dir(app)?.join("worker-jobs");
     std::fs::create_dir_all(&root)?;
     let work = tempfile::tempdir_in(root)?;
     let envelope = Envelope {
         request,
-        models: crate::portable::app_data_dir(app)?.join("models"),
+        models: crate::paths::app_data_dir(app)?.join("models"),
         diarization_models: crate::audio::diarization::models_root()?,
         runtime: app
             .path()
@@ -285,7 +285,6 @@ async fn execute(
                     }
                 }
             })?;
-        // Assignment to the process group and stop registration precede any work.
         if !interrupted.is_cancelled() {
             if let Err(error) = process.send(&input) {
                 if !interrupted.is_cancelled() {
@@ -312,8 +311,7 @@ async fn execute(
                         bail!("Background processing cancelled");
                     }
                     if let Some(status) = process.try_wait()? {
-                        process.stopped().await; // no orphaned helpers between attempts
-                        // A completed attempt cannot be committed after recording preempted it.
+                        process.stopped().await;
                         if interrupted.is_cancelled() { break None; }
                         let output: Result<Output, String> = std::fs::read(&envelope.result)
                             .with_context(|| format!("Background worker exited with {status} without a result"))
@@ -357,7 +355,6 @@ fn serve() -> Result<()> {
     let mut line = String::new();
     stdin.read_line(&mut line)?;
     let envelope: Envelope = serde_json::from_str(&line).context("Invalid worker request")?;
-    // Parent death closes stdin. Also stop any decoder descendants on Unix.
     std::thread::spawn(move || {
         let mut remaining = String::new();
         use std::io::Read;
@@ -473,7 +470,6 @@ async fn compute(request: Request, models: PathBuf) -> Result<Output> {
                 collapse,
                 system_track,
             )?;
-            // Diarization of the system track (old recordings) has no mix here.
             let replies = match replies.filter(|_| !system_track) {
                 Some(replies) => {
                     let gaps = crate::audio::diarization::interjection_gaps(&turns, &replies.rows);
@@ -491,7 +487,6 @@ async fn compute(request: Request, models: PathBuf) -> Result<Output> {
         }
         Request::Voiceprints { path, clips } => {
             progress("decoding", 5, "Decoding audio for voiceprints");
-            // The extractor model may still need a (blocking) download.
             let embeddings = tokio::task::block_in_place(|| {
                 crate::audio::voiceprint::embed_in_worker(&path, &clips)
             })?;
@@ -517,9 +512,6 @@ async fn compute(request: Request, models: PathBuf) -> Result<Output> {
             } else {
                 path
             };
-            // The transcript is always built from the mix: one ordered
-            // timeline that diarization splits by speaker. Source tracks are
-            // only consulted to refine doubtful words, never to add rows.
             let (duration_seconds, inputs) = {
                 let decoded = crate::audio::decoder::decode_audio_file_with_progress(
                     &path,
@@ -613,8 +605,6 @@ async fn compute(request: Request, models: PathBuf) -> Result<Output> {
                     }
                 }
                 let utterances = crate::audio::common::rejoin_split_utterances(transcripts);
-                // Source tracks only refine doubtful words; decode them only
-                // when the transcript actually has one.
                 let tracks = match &post_recording {
                     Some(post)
                         if post.source_tracks
@@ -788,7 +778,6 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::time::{timeout, Instant};
-    // Production admits one heavyweight process; keep fixtures serial too.
     static CHILD_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     fn fixture_command() -> Result<Command> {
         let mut command = Command::new(std::env::current_exe()?);
@@ -1093,7 +1082,6 @@ mod tests {
             start.elapsed() < Duration::from_millis(150),
             "recording waited for native computation"
         );
-        // Descendant would write its marker while recording if only its parent died.
         tokio::time::sleep(Duration::from_millis(1300)).await;
         assert!(
             !descendant.exists(),
@@ -1242,7 +1230,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let scheduler = Arc::new(crate::background_work::Scheduler::default());
         for (filename, post_recording, source_tracks, expected) in [
-            // Three-stream recordings: one timeline from stream 0, the mix.
             ("separate.mp4", true, true, vec![Some(RecordingSource::Mix)]),
             ("mix.mp4", true, true, vec![Some(RecordingSource::Mix)]),
             (
@@ -1303,7 +1290,7 @@ pub(crate) async fn pack_speech<R: Runtime>(
 )> {
     std::fs::create_dir_all(folder)?;
     let work = tempfile::tempdir_in(folder)?;
-    let data = crate::portable::app_data_dir(app)?;
+    let data = crate::paths::app_data_dir(app)?;
     let input = Envelope {
         request: Request::PackSpeech {
             folder: work.path().into(),

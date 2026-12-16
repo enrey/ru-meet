@@ -117,7 +117,6 @@ export function usePlaybackFrames(
   const updateRef = useRef(update);
   updateRef.current = update;
   const isPlaying = Boolean(playback?.isPlaying);
-  // While playing, frames read the position themselves.
   const pausedAt = isPlaying ? -1 : playback?.currentTime ?? 0;
   const getTime = playback?.getTime;
 

@@ -1,4 +1,4 @@
-use super::ffmpeg::find_ffmpeg_path; // Correct path to encode module
+use super::ffmpeg::find_ffmpeg_path;
 use super::AudioDevice;
 use std::io::Write;
 use std::sync::Arc;
@@ -46,9 +46,9 @@ pub fn encode_single_audio(
             "-b:a",
             MIX_BITRATE,
             "-profile:a",
-            "aac_low", // Use AAC-LC profile for better compatibility
+            "aac_low",
             "-movflags",
-            "+faststart", // Optimize for web streaming
+            "+faststart",
             "-f",
             "mp4",
             &output,
@@ -96,7 +96,6 @@ pub fn encode_recording_streams(
             "3",
             "-i",
             "pipe:0",
-            // Select channels by index, independent of any channel layout.
             "-filter_complex",
             "[0:a]asplit=3[a][b][c];[a]pan=mono|c0=c0[mix];[b]pan=mono|c0=c1[microphone];[c]pan=mono|c0=c2[system]",
             "-map",
@@ -161,7 +160,6 @@ fn run_ffmpeg_on_stdin(data: &[u8], args: &[&str]) -> anyhow::Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    // Hide console window on Windows to prevent CMD popup during recording
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -178,8 +176,6 @@ fn run_ffmpeg_on_stdin(data: &[u8], args: &[&str]) -> anyhow::Result<()> {
         .take()
         .ok_or_else(|| anyhow::anyhow!("Failed to open FFmpeg stdin"))?;
 
-    // stderr is piped and read only after exit; at `-loglevel error` ffmpeg
-    // writes too little to fill the pipe while we feed stdin.
     let written = stdin.write_all(data);
     drop(stdin);
     let output = ffmpeg.wait_with_output()?;

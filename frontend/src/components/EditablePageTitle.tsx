@@ -29,7 +29,6 @@ export function EditablePageTitle({ title, renameLabel, onRename, level = 'page'
       await onRename(next);
       setDraft(null);
     } catch {
-      // The caller reported the error. Keep the entered title for another try.
     } finally {
       committing.current = false;
       setSaving(false);

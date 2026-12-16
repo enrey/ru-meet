@@ -7,10 +7,10 @@ use tauri::{AppHandle, Emitter, Runtime};
 #[derive(Debug, Serialize, Clone)]
 pub struct AudioLevelData {
     pub device_name: String,
-    pub device_type: String, // "input" or "output"
-    pub rms_level: f32,      // RMS level (0.0 to 1.0)
-    pub peak_level: f32,     // Peak level (0.0 to 1.0)
-    pub is_active: bool,     // Whether audio is being detected
+    pub device_type: String,
+    pub rms_level: f32,
+    pub peak_level: f32,
+    pub is_active: bool,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -19,7 +19,6 @@ pub struct AudioLevelUpdate {
     pub levels: Vec<AudioLevelData>,
 }
 
-// Simple global monitoring state
 static IS_MONITORING: AtomicBool = AtomicBool::new(false);
 
 /// Start audio level monitoring for specified devices
@@ -32,16 +31,12 @@ pub async fn start_monitoring<R: Runtime>(
         device_names
     );
 
-    // Stop any existing monitoring
     IS_MONITORING.store(false, Ordering::SeqCst);
 
-    // Wait a bit for any existing tasks to stop
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
-    // Start new monitoring
     IS_MONITORING.store(true, Ordering::SeqCst);
 
-    // For now, create fake level data to test the UI
     let app_handle_clone = app_handle.clone();
     tokio::spawn(async move {
         let mut counter: f32 = 0.0;
@@ -50,7 +45,7 @@ pub async fn start_monitoring<R: Runtime>(
             tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
             counter += 0.1;
-            let fake_level = (counter.sin().abs() * 0.8) as f32; // Simulate varying levels
+            let fake_level = (counter.sin().abs() * 0.8) as f32;
 
             let levels: Vec<AudioLevelData> = device_names
                 .iter()

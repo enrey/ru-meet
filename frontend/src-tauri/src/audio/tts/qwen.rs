@@ -170,12 +170,10 @@ impl QwenTts {
         if let Some(parent) = output.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        // Higgs reads U+0301 after the stressed vowel, as RU-Stress does.
         if let Some(paths) = &self.higgs {
             let reference = super::higgs::Reference { audio: &self.speaker, text: self.reference_text.as_deref() };
             return super::higgs::synthesize(paths, text, Some(reference), output, seed, &continue_work);
         }
-        // Only the stress fine-tune reads U+0301; the base checkpoints read worse with it.
         let unmarked;
         let text = if self.variant == Variant::RuStress {
             text
@@ -200,8 +198,6 @@ impl QwenTts {
             .arg(&self.model)
             .arg("-mm")
             .arg(&self.codec)
-            // Everything on the GPU: on CPU this model runs slower than the
-            // speech it produces, and the codec is the worst of it.
             .arg("-ngl")
             .arg("99")
             .arg("--mmproj-offload")

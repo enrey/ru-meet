@@ -78,15 +78,12 @@ async fn speech_texts<R: Runtime>(
     } else {
         texts
     };
-    // The pronunciation dictionary, before the stress marks: its `+` stay manual.
     let entries = super::pronunciation::load(app);
     let texts: Vec<String> = texts.iter().map(|text| super::pronunciation::apply(&entries, variant, text)).collect();
-    // RU-Stress was trained on U+0301 marks; Higgs Audio v3 follows them too (heard on homographs).
     let reads_marks = matches!(variant, Variant::RuStress | Variant::Higgs);
     let marks = super::stress::Marks {
         stress: options.stress && reads_marks,
         yo: options.yo,
-        // Higgs needs the marks to stress content words right, but says a marked function word too distinctly.
         content_only: variant == Variant::Higgs,
     };
     let Some(texts) = super::stress::stress_texts(app, texts, marks, download).await? else {
@@ -138,11 +135,9 @@ async fn stressed_transcript<R: Runtime>(app: &AppHandle<R>, voice: &str, option
 impl BlockSpeech {
     fn folder<R: Runtime>(&self, app: &AppHandle<R>, variant: Variant, options: SpeechOptions) -> Result<PathBuf> {
         let mut said = format!("{}{}", self.tags, self.spoken);
-        // Voiced against the stress-marked transcript: another reading than before.
         if stressed_reference(variant, options) {
             said.push_str("\u{0}stressed-reference");
         }
-        // Voiced against a reference prepared otherwise: other takes.
         if variant == Variant::Higgs {
             said.push_str(&format!("\u{0}reference-{}", super::higgs::TAKES_VERSION));
         }
@@ -447,7 +442,6 @@ pub async fn tts_recap_block_audio<R: Runtime>(
             if !engine_loaded(variant) {
                 let _ = on_audio.send(RecapBlockAudioEvent::Loading);
             }
-            // What each streamed sentence says, for its word times.
             let said: Vec<String> = text::summary_to_chunks(&block.spoken)
                 .into_iter()
                 .map(|(_, chunk)| text::spoken(&chunk))
@@ -589,7 +583,6 @@ pub async fn tts_recap_cached_audio<R: Runtime>(
 #[tauri::command]
 pub async fn pick_recap_audio_path<R: Runtime>(app: AppHandle<R>, title: String) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    // Characters Windows and macOS refuse in a file name.
     let name: String = title
         .chars()
         .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control() { '_' } else { c })
@@ -685,7 +678,6 @@ async fn export_recap_audio<R: Runtime>(
     let blocks = block_speech(app, texts, options, variant, true)
         .await?
         .ok_or_else(|| "Could not prepare the block text".to_string())?;
-    // Each voice the blocks use, prepared once as the block command does.
     let mut references = std::collections::HashMap::new();
     for block in &blocks {
         if references.contains_key(&block.voice) {
@@ -752,7 +744,6 @@ fn join_as_mp3(files: &[PathBuf], output: &Path) -> Result<()> {
     for file in files {
         command.arg("-i").arg(file);
     }
-    // Every file brought to one format, then a pause after all but the last.
     let mut filter = String::new();
     let mut parts = String::new();
     for index in 0..files.len() {
@@ -788,13 +779,11 @@ fn join_as_mp3(files: &[PathBuf], output: &Path) -> Result<()> {
 
 fn recap_block_root<R: Runtime>(app: &AppHandle<R>, variant: Variant, voice: &str) -> Result<PathBuf> {
     let root = data_root(app)?.join("recap-block-speech");
-    // Preserve access to the existing base-model audio.
     let root = if variant == Variant::RuStress {
         root.join(variant.id())
     } else {
         root
     };
-    // Another voice keeps its own audio; the bundled one keeps the folders it had.
     Ok(match super::voices::cache_tag(voice) {
         tag if tag.is_empty() => root,
         tag => root.join(format!("voice{tag}")),
@@ -838,7 +827,6 @@ fn build_audio<R: Runtime>(
         bail!("There is nothing to read in this summary");
     }
     let mut cache = format!("{}{}", variant.id(), super::voices::cache_tag(voicing.voice));
-    // Sentences said against the stress-marked transcript are other takes.
     if voicing.reference.is_some() {
         cache.push_str("+stressed-reference");
     }
@@ -875,8 +863,6 @@ fn build_audio<R: Runtime>(
         synthesized: &mut synthesized,
     };
     drop(preparation_permit);
-    // Stopped only between sentences: stopping one midway would end the
-    // resident speech process, and the next block would wait for its reload.
     let finish_sentence = || true;
     for (index, (_, chunk)) in chunks.iter().enumerate() {
         if !keep_running() {
@@ -889,7 +875,6 @@ fn build_audio<R: Runtime>(
         sentences.push(path);
     }
 
-    // Word times are shared over what is said, without the markup.
     let spoken_chunks: Vec<(usize, String)> = chunks
         .iter()
         .map(|(paragraph, chunk)| (*paragraph, text::spoken(chunk)))
@@ -940,7 +925,6 @@ struct Render<'a, R: Runtime> {
 impl<R: Runtime> Render<'_, R> {
     /// The model's audio of one utterance, synthesized when missing.
     fn say(&mut self, name: &str, text: &str, keep_running: &impl Fn() -> bool) -> Result<Option<PathBuf>> {
-        // Higgs reads the tags; the other models would read them out.
         let text = if self.variant == Variant::Higgs {
             expression::with_block_tags(&self.tags, text)
         } else {
@@ -963,7 +947,6 @@ impl<R: Runtime> Render<'_, R> {
             }
             std::fs::rename(&partial, &path)?;
             *self.synthesized += 1;
-            // The new take replaces the cached one, so the block rebuilt later keeps it.
             if self.regenerate {
                 replace_cached(&path, &sentence_path(self.app, &self.cache, text)?)?;
             }
@@ -994,7 +977,6 @@ impl<R: Runtime> Render<'_, R> {
                 return self.say(&index.to_string(), say, keep_running);
             }
         }
-        // The tempo this chunk starts with, which its cache key holds.
         let cached = self.made_path(chunk)?;
         let made = if self.regenerate {
             self.fresh.join(format!("{index}-made.wav"))
@@ -1167,7 +1149,7 @@ fn speech_span(samples: &[i16], rate: u32) -> (usize, usize) {
 /// Share `start..end` seconds between the words of `sentence` by length,
 /// leaving a pause after punctuation.
 fn word_times(sentence: &str, start: f32, end: f32) -> Vec<SpokenWord> {
-    let mut words: Vec<(String, f32, f32)> = Vec::new(); // text, weight, pause after
+    let mut words: Vec<(String, f32, f32)> = Vec::new();
     for token in sentence.split_whitespace() {
         let letters = token.chars().filter(|c| c.is_alphanumeric()).count();
         let pause = match token.chars().last() {
@@ -1176,7 +1158,6 @@ fn word_times(sentence: &str, start: f32, end: f32) -> Vec<SpokenWord> {
             _ => 0.0,
         };
         if letters == 0 {
-            // A dash or a stray mark: only a pause.
             if let Some(last) = words.last_mut() {
                 last.2 += 2.5;
             }
@@ -1247,8 +1228,8 @@ pub(super) fn write_wav(path: &Path, samples: &[i16], rate: u32) -> Result<()> {
     bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
     bytes.extend_from_slice(b"WAVEfmt ");
     bytes.extend_from_slice(&16u32.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
     bytes.extend_from_slice(&rate.to_le_bytes());
     bytes.extend_from_slice(&(rate * 2).to_le_bytes());
     bytes.extend_from_slice(&2u16.to_le_bytes());
@@ -1322,7 +1303,6 @@ mod tests {
         assert_eq!(words.len(), 2);
         assert_eq!(words[0].text, "Да,");
         assert!((words[0].start - 1.0).abs() < 1e-6);
-        // The comma's pause separates the words.
         assert!(words[1].start > words[0].end + 0.1);
         assert!(words[1].end <= 2.0 + 1e-6);
     }

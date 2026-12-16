@@ -26,7 +26,6 @@ export function ImportDialogProvider({ children, onOpen }: ImportDialogProviderP
   const { betaFeatures } = useConfig();
 
   const openImportDialog = useCallback((filePath?: string | null) => {
-    // Gate: Check beta feature flag before opening dialog
     if (!betaFeatures.importAudio) {
       toast.error(translate('Beta feature disabled'), {
         description: translate('Enable "Import Audio" in Settings > Beta to use this feature.')

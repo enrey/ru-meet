@@ -594,7 +594,6 @@ mod tests {
             accents: fst::Map::from_iter([("которого", 3), ("молоко", 5)]).unwrap(),
             ..rules()
         };
-        // «которого» and «замок» count as function words here, «молоко» does not.
         let function = |forms: &[String]| forms.iter().map(|f| matches!(f.as_str(), "которого" | "замок" | "кот+орого")).collect();
         let text = rules
             .annotate_with("Молоко которого замок.", &PickFirst, true, Some(&function))

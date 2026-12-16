@@ -86,7 +86,6 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
     return () => { cancelled = true; };
   }, [id, attempt, openVoiceovers, openVoiceover]);
 
-  // The stress dictionary downloads on the first voicing that needs it.
   useEffect(() => {
     const stop = listen<number>('stress-download-progress', (event) => {
       if (event.payload >= 100) toast.success(t('The stress dictionary is ready'), { id: 'stress-download' });
@@ -95,7 +94,6 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
     return () => void stop.then((unlisten) => unlisten());
   }, [t]);
 
-  // A source a voiceover pointed to stays marked for a moment.
   useEffect(() => {
     if (!highlighted) return;
     const timer = setTimeout(() => setHighlighted(null), 2400);

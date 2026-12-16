@@ -10,10 +10,9 @@ interface HomebrewDatabaseDetectorProps {
   onDecline: () => void;
 }
 
-// Homebrew paths differ between Intel and Apple Silicon Macs
 const HOMEBREW_PATHS = [
-  '/opt/homebrew/var/meetily/meeting_minutes.db',  // Apple Silicon (M1/M2/M3)
-  '/usr/local/var/meetily/meeting_minutes.db',      // Intel Macs
+  '/opt/homebrew/var/meetily/meeting_minutes.db',
+  '/usr/local/var/meetily/meeting_minutes.db',
 ];
 
 export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: HomebrewDatabaseDetectorProps) {
@@ -32,7 +31,6 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
     try {
       setIsChecking(true);
 
-      // Check all possible Homebrew locations
       for (const path of HOMEBREW_PATHS) {
         const result = await invoke<{ exists: boolean; size: number } | null>('check_homebrew_database', {
           path,
@@ -42,12 +40,11 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
           setHomebrewDbExists(true);
           setDbSize(result.size);
           setDetectedPath(path);
-          break; // Stop checking once we find a valid database
+          break;
         }
       }
     } catch (error) {
       console.error('Error checking homebrew database:', error);
-      // Silently fail - this is just auto-detection
     } finally {
       setIsChecking(false);
     }
@@ -63,7 +60,6 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
 
       toast.success('Database imported successfully! Reloading...');
 
-      // Wait 1 second for user to see success, then reload window to refresh all data
       setTimeout(() => {
         window.location.reload();
       }, 1000);
@@ -115,7 +111,6 @@ export function HomebrewDatabaseDetector({ onImportSuccess, onDecline }: Homebre
             Would you like to import your previous meetings, transcripts, and summaries?
           </p>
           
-          {/* Yes/No Buttons */}
           <div className="flex gap-2">
             <button
               onClick={handleYes}

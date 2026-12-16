@@ -32,7 +32,6 @@ export function UpdateCheckProvider({ children }: { children: React.ReactNode })
     checkOnMount: true,
     showNotification: true,
     onUpdateAvailable: (info) => {
-      // Show notification, dialog will be shown when user clicks notification
       showUpdateNotification(info, handleShowDialog);
     },
   });
@@ -46,7 +45,6 @@ export function UpdateCheckProvider({ children }: { children: React.ReactNode })
       }
       const sorted = [...history].sort((a, b) => compareVersions(b.version, a.version));
       const latest = sorted[0];
-      // Pretend the user is two releases behind so the dialog shows accumulated notes.
       const current = sorted[Math.min(2, sorted.length - 1)];
       setPreviewInfo({
         available: true,
@@ -62,17 +60,15 @@ export function UpdateCheckProvider({ children }: { children: React.ReactNode })
   }, []);
 
   useEffect(() => {
-    // Register the callback so UpdateNotification can trigger the dialog
     setUpdateDialogCallback(handleShowDialog);
     return () => {
       setUpdateDialogCallback(() => {});
     };
   }, [handleShowDialog]);
 
-  // Listen for tray menu events
   useEffect(() => {
     const handleTrayCheck = () => {
-      checkForUpdates(true); // Force check from tray
+      checkForUpdates(true);
       setShowDialog(true);
     };
 

@@ -64,7 +64,6 @@ export function SpeakersRail({ onSelectTime }: { onSelectTime?: (speaker: string
     onSelectTime?.(speaker, time);
   };
 
-  // Each click on a speaker moves to their next turn, wrapping to the first.
   const nextTurnOf = (speaker: string) => {
     const own = stats.turns.filter((turn) => turn.speaker === speaker);
     return own.find((turn) => turn.start > currentTime + 0.5) ?? own[0];
@@ -130,7 +129,6 @@ export function SpeakersRail({ onSelectTime }: { onSelectTime?: (speaker: string
       </div>
 
       <div className="mt-4 flex min-h-0 flex-1 gap-3">
-        {/* Vertical timeline: top is the start of the meeting, bottom its end. */}
         <div className="flex shrink-0 flex-col items-center gap-1 font-mono text-[10px] text-slate-400">
           <span>{formatPlaybackTime(0)}</span>
           <div
@@ -218,8 +216,6 @@ export function SpeakersRail({ onSelectTime }: { onSelectTime?: (speaker: string
             const recognised = confirmed && t('Recognised from the voice library: {name}', { name: confirmed.profileName });
             return (
               <li key={speaker} className="group rounded-lg transition-colors hover:bg-slate-50">
-              {/* The name has a line of its own, wrapping to a second one when
-                  long; time and actions share the line below it. */}
               <div className="relative">
                 <button
                   type="button"

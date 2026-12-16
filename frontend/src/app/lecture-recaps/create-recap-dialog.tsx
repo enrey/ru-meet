@@ -147,7 +147,6 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
     const fresh = files.filter((file, index) => !documentKeys.current.has(file.key)
       && files.findIndex((other) => other.key === file.key) === index);
     if (!fresh.length) return;
-    // An untitled recap takes the name of its first file.
     setTitle((current) => current.trim() ? current : fileStem(fresh[0].name));
     for (const { key } of fresh) documentKeys.current.add(key);
     setDocuments((current) => [...current, ...fresh.map(({ key, name }) => ({ key, name, state: 'reading' as const }))]);
@@ -165,20 +164,17 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
   const addPaths = useCallback((paths: string[]) => addDocuments(paths.map((path) => ({
     key: path,
     name: fileName(path),
-    // Audio and video are not read here: a task transcribes them once added.
     read: isMediaName(path)
       ? async () => ({ name: fileName(path), text: '', mediaPath: path })
       : () => invoke<RecapDocument>('read_recap_document', { path }),
   }))), [addDocuments, isMediaName]);
 
-  // The webview does not tell pasted files' paths: their bytes go to the backend.
   const addPastedFiles = useCallback((files: File[]) => addDocuments(files.map((file) => ({
     key: `paste:${file.name}:${file.size}:${file.lastModified}`,
     name: file.name,
     read: async () => {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const headers = { headers: { 'x-file-name': encodeURIComponent(file.name) } };
-      // Pasted audio and video are kept on disk until their transcription.
       if (isMediaName(file.name)) {
         const mediaPath = await invoke<string>('stash_recap_media', bytes, headers);
         return { name: file.name, text: '', mediaPath };
@@ -190,7 +186,6 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
-  // Files dropped onto the window or pasted with Ctrl+V while the dialog is open.
   useEffect(() => {
     if (!open) return;
     let disposed = false;

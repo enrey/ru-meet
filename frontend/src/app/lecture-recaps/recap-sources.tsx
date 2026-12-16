@@ -43,7 +43,6 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
   const [expanded, setExpanded] = useState(() => new Set<string>());
   /** The sources the scenario dialog writes from, while it is open. */
   const [scenarioFor, setScenarioFor] = useState<string[] | null>(null);
-  // Ticked at the start: the sources no voiceover is written from yet.
   const [picked, setPicked] = useState(() => new Set(sources
     .filter((source) => !voiceovers.some((voiceover) => voiceover.sourceIds.includes(source.id)))
     .map((source) => source.id)));
@@ -61,7 +60,6 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
     ? drag.order.flatMap((sourceId) => sources.filter((source) => source.id === sourceId))
     : sources;
 
-  // A task puts a transcript into its source while the page is open.
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   useEffect(() => {
@@ -136,7 +134,6 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
       if (y < bounds.top + SCROLL_EDGE) list.scrollBy(0, -12);
       else if (y > bounds.bottom - SCROLL_EDGE) list.scrollBy(0, 12);
     }
-    // The dragged source goes past every other whose middle the pointer has passed.
     const others = drag.order.filter((sourceId) => sourceId !== drag.id);
     const index = others.filter((sourceId) => {
       const rect = items.current.get(sourceId)?.getBoundingClientRect();
@@ -172,7 +169,6 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
         <AddRecapSourceDialog recapId={id} disabled={actionsDisabled} onAdded={(next) => {
-          // Sources added have no voiceover yet: they are ticked.
           const known = new Set(sources.map((source) => source.id));
           setPicked((current) => new Set([...current, ...next.filter((source) => !known.has(source.id)).map((source) => source.id)]));
           onChange(next);

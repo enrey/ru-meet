@@ -24,7 +24,6 @@ pub(crate) fn start(generation: u64) -> std::io::Result<SyncSender<PreviewAudio>
                 Err(RecvTimeoutError::Disconnected) => break,
             };
             if !crate::audio::level_monitor::is_current_generation(generation) { break; }
-            // Never turn delayed/stale PCM into a fresh recording trigger.
             if packet.captured_at.elapsed() > Duration::from_secs(1) {
                 processors.clear();
                 super::microphone_activity::clear_if_current(generation);

@@ -45,7 +45,6 @@ export function SettingsModals({
   const [diarizationEnabled, setDiarizationEnabled] = useState(false);
   const [diarizationEngine, setDiarizationEngine] = useState<string>(DEFAULT_DIARIZATION_ENGINE);
   const [isDownloadingDiarization, setIsDownloadingDiarization] = useState(false);
-  // Contexts
   const {
     modelConfig,
     setModelConfig,
@@ -75,7 +74,6 @@ export function SettingsModals({
   const saveDiarizationSettings = (enabled: boolean, engine = diarizationEngine) => {
     setDiarizationEnabled(enabled);
     setDiarizationEngine(engine);
-    // Re-read the stored settings so options this dialog does not show are kept.
     invoke<Record<string, unknown>>('get_diarization_settings')
       .then((current) => invoke('set_diarization_settings', { settings: { ...current, enabled, engine } }))
       .catch((error) => {
@@ -98,11 +96,9 @@ export function SettingsModals({
   };
 
   return <>
-    {/* Legacy Settings Modal */}
     {modals.modelSettings && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
         <div className="bg-white rounded-lg shadow-xl max-w-4xl w-full max-h-[90vh] overflow-hidden flex flex-col">
-          {/* Header */}
           <div className="flex justify-between items-center p-6 border-b">
             <h3 className="text-xl font-semibold text-slate-900">{t('Preferences')}</h3>
             <button
@@ -116,12 +112,9 @@ export function SettingsModals({
             </button>
           </div>
 
-          {/* Content - Scrollable */}
           <div className="flex-1 overflow-y-auto p-6 space-y-8">
-            {/* General Preferences Section */}
             <PreferenceSettings />
 
-            {/* Divider */}
             <div className="border-t pt-8">
               <h4 className="text-lg font-semibold text-slate-900 mb-4">{t('AI Model Configuration')}</h4>
               <div className="space-y-4">
@@ -191,7 +184,6 @@ export function SettingsModals({
             </div>
           </div>
 
-          {/* Footer */}
           <div className="border-t p-6 flex justify-end">
             <button
               onClick={() => onClose('modelSettings')}
@@ -204,7 +196,6 @@ export function SettingsModals({
       </div>
     )}
 
-    {/* Language Settings Modal */}
     {modals.languageSettings && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4 shadow-xl">
@@ -239,11 +230,9 @@ export function SettingsModals({
       </div>
     )}
 
-    {/* Model Selection Modal */}
     {modals.modelSelector && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <div className="bg-white rounded-lg max-w-4xl w-full mx-4 shadow-xl max-h-[90vh] flex flex-col">
-          {/* Fixed Header */}
           <div className="flex justify-between items-center p-6 pb-4 border-b border-slate-200">
             <h3 className="text-lg font-semibold text-slate-900">
               {messages.modelSelector ? t('Speech Recognition Setup Required') : t('Transcription Model Settings')}
@@ -258,7 +247,6 @@ export function SettingsModals({
             </button>
           </div>
 
-          {/* Scrollable Content */}
           <div className="flex-1 overflow-y-auto p-6 pt-4">
             <TranscriptSettings
               transcriptModelConfig={transcriptModelConfig}
@@ -267,7 +255,6 @@ export function SettingsModals({
             />
           </div>
 
-          {/* Fixed Footer */}
           <div className="p-6 pt-4 border-t border-slate-200 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <label className="relative inline-flex items-center cursor-pointer">
@@ -303,7 +290,6 @@ export function SettingsModals({
                 </button>
               </div>
             </div>
-            {/* Confidence Indicator Toggle */}
             <div className="flex items-center gap-3">
               <label className="relative inline-flex items-center cursor-pointer">
                 <input
@@ -331,7 +317,6 @@ export function SettingsModals({
       </div>
     )}
 
-    {/* Error Alert Modal */}
     {modals.errorAlert && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <Alert className="max-w-md mx-4 border-red-200 bg-white shadow-xl">
@@ -349,7 +334,6 @@ export function SettingsModals({
       </div>
     )}
 
-    {/* Chunk Drop Warning Modal */}
     {modals.chunkDropWarning && (
       <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
         <Alert className="max-w-lg mx-4 border-yellow-200 bg-white shadow-xl">

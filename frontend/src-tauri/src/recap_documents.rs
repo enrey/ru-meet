@@ -62,7 +62,6 @@ fn convert(name: &str, bytes: &[u8]) -> Result<String, String> {
             llm_client: None,
             llm_model: None,
         };
-        // Parsers of damaged files may panic rather than fail.
         std::panic::catch_unwind(|| markitdown::MarkItDown::new().convert_bytes(bytes, Some(options)))
             .map_err(|_| "Could not read the file")?
             .map_err(|error| {
@@ -145,7 +144,6 @@ pub async fn stash_recap_media<R: Runtime>(app: AppHandle<R>, request: tauri::ip
     if !is_media_name(&name) {
         return Err("This file type is not supported".into());
     }
-    // The file keeps its name, which the source shows, in a folder of its own.
     let folder = media_stash(&app)?.join(uuid::Uuid::new_v4().to_string());
     tokio::fs::create_dir_all(&folder).await.map_err(|error| error.to_string())?;
     let path = folder.join(Path::new(&name).file_name().ok_or("This file type is not supported")?);

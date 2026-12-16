@@ -65,7 +65,6 @@ export function DiarizationProgress({ meetingId, onLabelsSaved, onStatusChange }
       if (cancelled) next.forEach(unlisten => unlisten());
       else { listeners = next; void load(); }
     }).catch(error => { console.warn('Failed to listen for diarization status:', error); void load(); });
-    // Recover missed completion events when opening or revisiting a meeting.
     const timer = setInterval(() => void load(), 2000);
     return () => { cancelled = true; clearInterval(timer); listeners.forEach(unlisten => unlisten()); };
   }, [meetingId, onLabelsSaved]);

@@ -104,7 +104,6 @@ impl Action {
         let target = match self {
             Self::Import { source, .. } => source.clone(),
             Self::RecapMedia { recap_id, source_id, .. } => format!("{recap_id}/{source_id}"),
-            // One saving of a recap's audio at a time.
             Self::RecapAudio { recap_id, .. } => recap_id.clone(),
             _ => self.meeting_id().unwrap_or_default().to_owned(),
         };
@@ -175,7 +174,6 @@ pub(crate) struct Task(u64);
 impl Task {
     pub(crate) fn register(action: Action) -> Self {
         let mut queue = QUEUE.lock().unwrap_or_else(|error| error.into_inner());
-        // A fresh request supersedes a delayed retry of the same action.
         queue
             .entries
             .retain(|entry| !entry.scheduled || entry.key != action.key());
@@ -224,7 +222,6 @@ impl Task {
             }
             changed.await;
         }
-        // Avoid starting preprocessing while capture owns the machine.
         let permit = crate::background_work::acquire().await;
         drop(permit);
         set_status(self.0, Status::Running, None);
@@ -236,7 +233,6 @@ impl Task {
 
 impl Drop for Task {
     fn drop(&mut self) {
-        // A panic or a dropped future must not leave the rest of the queue stuck.
         finish(self.0, Status::Failed);
     }
 }
@@ -281,7 +277,6 @@ fn finish(id: u64, fallback: Status) {
             entry.action = None;
         }
     }
-    // Keep recent history, all pending work and every failure needing attention.
     let completed: Vec<u64> = queue
         .entries
         .iter()
@@ -629,7 +624,6 @@ mod tests {
         let second_active = active.clone();
         let (release, wait) = tokio::sync::oneshot::channel();
         let (started, observed) = tokio::sync::oneshot::channel();
-        // Poll the later task first: acquisition must follow enqueue order.
         let later = tokio::spawn(second.run(async move {
             assert_eq!(second_active.fetch_add(1, Ordering::SeqCst), 0);
             second_active.fetch_sub(1, Ordering::SeqCst);

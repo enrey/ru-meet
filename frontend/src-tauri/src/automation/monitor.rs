@@ -217,13 +217,11 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
             if let Some(current) = &owned {
                 if !RECORDING_SESSION.is_automatic_generation(current.generation) {
                     owned = None;
-                    // The user stopped our recording by hand.
                     detection.pause(Instant::now());
                 }
             }
             let in_person = settings.auto_record_meetings && settings.record_in_person;
             super::PREVIEW_SPEECH_ENABLED.store(in_person, Ordering::Relaxed);
-            // Speech detection must not depend on which page (if any) is open.
             preview.tick(&app, in_person).await;
 
             let holders = if settings.auto_record_meetings {
@@ -267,7 +265,6 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
 
             let now = Instant::now();
             let call_active = holders.as_ref().is_some_and(MicHolders::call_active);
-            // An enumeration failure is not evidence that a meeting ended.
             let call_unknown = holders.is_none();
             if call_active {
                 call_last_active = Some(now);
@@ -280,7 +277,6 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
             let microphone_speech = in_person && microphone_speech && !mutes.microphone;
             let output_speech = in_person && output_speech && !mutes.system;
             let playback = in_person && playback_active(&settings.excluded_apps).await;
-            // Our own player never starts a recording in the in-person mode.
             let in_person_start = !MEETING_PLAYBACK_ACTIVE.load(Ordering::Relaxed)
                 && super::microphone_activity::can_start(
                     playback,
@@ -291,7 +287,6 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
 
             let speech = recording_speech::snapshot();
             let active = if owned.is_some() {
-                // Keep an established meeting across natural speech pauses.
                 call_active
                     || call_unknown
                     || speech.speech_within(RECORDING_SPEECH_WINDOW, now)
@@ -369,14 +364,12 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
                 owned = None;
                 detection = Detection::default();
                 if reason.is_backstop() {
-                    // Wait until the app releases the microphone.
                     detection.pause(now);
                 }
             } else if detection.can_start(now)
                 && RECORDING_SESSION.phase() == SessionPhase::Idle
                 && retry_at.map_or(true, |at| now >= at)
             {
-                // Do not capture before the user's first-run setup is complete.
                 if !crate::onboarding::load_onboarding_status(&app)
                     .await
                     .map(|s| s.completed)
@@ -394,7 +387,6 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
                 {
                     continue;
                 }
-                // Named after the call app when a call started it.
                 let call_app = holders
                     .as_ref()
                     .and_then(|holders| holders.holders.iter().find(|holder| holder.call))
@@ -441,13 +433,9 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
                     }
                 }
             } else if RECORDING_SESSION.is_active() && owned.is_none() {
-                // A manual recording owns the session; after it stops the
-                // detector waits for the call to end like after a manual stop.
                 detection.pause(now);
             }
             if owned.is_none() && !active {
-                // A new call is a new episode: refusals during the last one
-                // say nothing about it.
                 start_failures = 0;
                 retry_at = None;
             }
@@ -485,11 +473,9 @@ mod tests {
         let mut detector = Detection::default();
         detector.observe(true, start);
         detector.pause(start);
-        // The call app still holding the microphone keeps the detector paused.
         detector.rearm_if_silent(true, start + Duration::from_secs(4));
         detector.rearm_if_silent(true, start + Duration::from_secs(60));
         assert!(!detector.can_start(start + Duration::from_secs(60)));
-        // Five free seconds re-arm it; the next call starts after the debounce.
         detector.observe(false, start + Duration::from_secs(62));
         detector.rearm_if_silent(false, start + Duration::from_secs(66));
         assert!(!detector.paused());
@@ -546,7 +532,6 @@ mod tests {
             ),
             Some(StopReason::Silence)
         );
-        // Silence from the very start counts too.
         assert_eq!(
             backstop(&recording, &speech(true, None), start + SILENCE_STOP),
             Some(StopReason::Silence)

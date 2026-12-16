@@ -220,14 +220,11 @@ pub fn has_active_playback(excluded_apps: &[String]) -> Result<bool, String> {
         let pids = active_session_pids(eRender)?;
         let table = process_table().map_err(|e| e.to_string())?;
         let own = own_processes(&table);
-        // Ru-Meet itself, also when one of its processes is not our descendant.
         let own_name = own_executable_name();
         for pid in pids {
             if own.contains(&pid) {
                 continue;
             }
-            // Fail closed for inaccessible processes: their exclusion
-            // status cannot be verified, so they must not trigger capture.
             let Ok(name) = executable_name(pid) else {
                 continue;
             };

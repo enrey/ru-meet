@@ -272,7 +272,6 @@ mod tests {
 
     #[tokio::test]
     async fn saved_failures_are_the_explicit_errors_of_existing_meetings() {
-        // One connection, so the summary of a deleted meeting can stay behind.
         let pool = sqlx::sqlite::SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")

@@ -72,8 +72,6 @@ impl Gender {
     }
 }
 
-// ── Таблицы ────────────────────────────────────────────────────────────────
-
 /// Предлог (или оборот) слева от числа → падеж числа (ru-normalizr `PREP_CASE`).
 const PREP_CASE: &[(&str, &str)] = &[
     ("в", "accs"), ("о", "loct"), ("об", "loct"), ("на", "accs"), ("за", "accs"), ("из", "gent"), ("с", "gent"),
@@ -216,8 +214,6 @@ fn unit_form(u: &Unit, count: Count, case: Case) -> String {
     if u.suffix.is_empty() { form } else { format!("{form} {}", u.suffix) }
 }
 
-// ── Числа ─────────────────────────────────────────────────────────────────
-
 fn parse_int(s: &str) -> Option<BigInt> {
     let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
     digits.parse().ok()
@@ -294,8 +290,6 @@ fn to_roman(mut n: u32) -> String {
     out
 }
 
-// ── Контекст ──────────────────────────────────────────────────────────────
-
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\-]+").expect("word"));
 
 /// Падеж числа по предлогу слева (до трёх слов: «в зависимости от»); `None` — предлога нет.
@@ -354,8 +348,6 @@ fn gender_from_next(n: &BigInt, case: Case, next: Option<&str>) -> (Gender, bool
     };
     (g, false)
 }
-
-// ── Замены ────────────────────────────────────────────────────────────────
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Change {

@@ -111,29 +111,21 @@ impl Eigh for (Array2<f64>, Array2<f64>) {
             ));
         }
 
-        // Reduce to a standard problem: with B = L Lᵀ, the eigenvalues of
-        // C = L⁻¹ A L⁻ᵀ are those of the pair, and x = L⁻ᵀ y recovers the
-        // generalized eigenvectors from C's orthonormal ones.
         let factor = right.cholesky().ok_or(LinalgError::NotPositiveDefinite)?.l();
         let half = factor
             .solve_lower_triangular(&left)
             .ok_or(LinalgError::Singular)?;
-        // C is symmetric, so L⁻¹ (L⁻¹ A)ᵀ is already C - no transpose needed
-        // afterwards, and both solves stay lower-triangular.
         let mut reduced = factor
             .solve_lower_triangular(&half.transpose())
             .ok_or(LinalgError::Singular)?;
         force_symmetry(&mut reduced);
 
         let eigen = SymmetricEigen::new(reduced);
-        // Because y is orthonormal, x = L⁻ᵀ y satisfies xᵀ B x = I, which is
-        // the normalization LAPACK's `dsygv` guarantees.
         let vectors = factor
             .transpose()
             .solve_upper_triangular(&eigen.eigenvectors)
             .ok_or(LinalgError::Singular)?;
 
-        // LAPACK orders eigenvalues ascending; nalgebra leaves them unsorted.
         let mut order: Vec<usize> = (0..eigen.eigenvalues.len()).collect();
         order.sort_by(|&left_idx, &right_idx| {
             eigen.eigenvalues[left_idx]
@@ -230,12 +222,10 @@ mod tests {
 
         let (values, (vectors, _)) = (a.clone(), b.clone()).eigh(UPLO::Lower).unwrap();
 
-        // Ascending order, like LAPACK's dsygv.
         assert!(values[0] <= values[1] && values[1] <= values[2]);
 
         for index in 0..3 {
             let vector = vectors.column(index).to_owned();
-            // A x = λ B x
             let left = a.dot(&vector);
             let right = b.dot(&vector).mapv(|value| value * values[index]);
             for row in 0..3 {
@@ -243,7 +233,6 @@ mod tests {
             }
         }
 
-        // B-orthonormal: xᵀ B x = I.
         let gram = vectors.t().dot(&b).dot(&vectors);
         for row in 0..3 {
             for col in 0..3 {
@@ -254,8 +243,6 @@ mod tests {
 
     #[test]
     fn only_the_requested_triangle_is_read() {
-        // The upper triangles disagree; reading the lower one must make both
-        // calls agree, the way LAPACK with UPLO='L' would.
         let clean = array![[2.0, 1.0], [1.0, 2.0]];
         let dirty = array![[2.0, 99.0], [1.0, 2.0]];
         let identity = array![[1.0, 0.0], [0.0, 1.0]];

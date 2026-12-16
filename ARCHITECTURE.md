@@ -12,7 +12,7 @@
 | Рабочее дерево | `frontend/src-tauri/Cargo.toml` помечен изменённым, но `git diff` содержательных правок не показывает (только окончания строк). Неотслеживаемые `astra.md`, `not_astra.md` — рабочие заметки, в архитектуру не входят. |
 | Дата наблюдения | 2026-11-23 |
 | Частичное обновление | 2026-12-05: миграции и таблицы, озвучка (Higgs), пересказы, раздел 10. Остальное соответствует снимку выше. |
-| Граница доказательств | Прочитаны манифесты, `tauri.conf.json`, `lib.rs`, `main.rs`, заголовки и связующий код модулей `audio`, `automation`, `tasks`, `background_*`, `processing`, `summary`, `database`, `portable`, список миграций, структура `frontend/src`, workflow `release.yml`. Тела алгоритмов (VAD, STT, диаризация, нормализация TTS) и UI-компоненты построчно не проверялись. Приложение для этого документа не запускалось. |
+| Граница доказательств | Прочитаны манифесты, `tauri.conf.json`, `lib.rs`, `main.rs`, заголовки и связующий код модулей `audio`, `automation`, `tasks`, `background_*`, `processing`, `summary`, `database`, `paths`, список миграций, структура `frontend/src`, workflow `release.yml`. Тела алгоритмов (VAD, STT, диаризация, нормализация TTS) и UI-компоненты построчно не проверялись. Приложение для этого документа не запускалось. |
 
 Метки утверждений: **OBSERVED** — видно в коде/конфигурации; **DOCUMENTED** — сказано в ADR/README, в коде не перепроверено; **INFERRED** — вывод из нескольких наблюдений; **UNKNOWN** — по репозиторию не установить.
 
@@ -107,7 +107,7 @@ graph TB
 | Компонент | Ответственность | Ключевые места |
 |---|---|---|
 | Композиция приложения | Плагины Tauri, managed state, `setup`, регистрация команд, закрытие окна в трей, очистка БД при выходе. | `lib.rs` `run()` (с `:366`) |
-| Хранилище путей | Каталог данных (обычный или portable по `portable.json` рядом с exe, на Windows), store-файлы, legacy-папки `Meetily`/`meetily-recordings`. | `portable.rs` |
+| Хранилище путей | Каталог данных (Tauri `app_data_dir`, в dev можно переопределить `MEETILY_DEV_DATA_DIR`), store-файлы, legacy-папки `Meetily`/`meetily-recordings`. | `paths.rs` |
 | Сессия записи | Единственный владелец жизненного цикла записи: фазы `Idle/Starting/Recording/Paused/Stopping`, поколения, финализация. | `audio/recording_session.rs` (ADR 0001) |
 | Захват и конвейер | Устройства, микрофон/системный звук (WASAPI, Core Audio), микширование, путь записи и VAD-путь транскрипции. | `audio/capture/`, `audio/pipeline.rs`, `audio/recording_manager.rs` |
 | Сохранение записи | Чекпоинты, склейка ffmpeg, трёхпоточный `audio.mp4` (mix, microphone, system). | `audio/incremental_saver.rs`, `audio/recording_saver.rs`, `audio/encode.rs` (ADR 0005) |
@@ -143,9 +143,9 @@ graph TB
 |---|---|---|
 | `<app data>/meeting_minutes.sqlite` (WAL) | Встречи, транскрипты, чанки, саммари, заметки, `diarization_turns`, профили спикеров, библиотека голосов, настройки. | `database/manager.rs` |
 | `crates/ru-meet-storage/migrations/` | 21 миграция, неизменяемые; последняя `20261202000000_add_recap_voiceovers.sql`. | `sqlx::migrate!` |
-| Папка записей (по умолчанию `Music/ru-meet-recordings` на Windows, `<data root>/recordings` в portable) | Папка на встречу: `audio.mp4` с тремя потоками AAC; кэш озвучки саммари. | `audio/recording_preferences.rs:63`, ADR 0005 |
-| `<app data>/models/...` | Модели STT, диаризации (`speakrs`, `sortformer-v2`, ...), TTS (`tts/qwen/<variant>`), встроенной LLM. | `portable.rs`, движки |
-| Store-файлы Tauri | `automation.json`, `tts-settings`, настройки диаризации, записи и т.д. через `portable::store_path`. | `tauri-plugin-store` |
+| Папка записей (по умолчанию `Music/ru-meet-recordings` на Windows, `<data root>/recordings` при `MEETILY_DEV_DATA_DIR`) | Папка на встречу: `audio.mp4` с тремя потоками AAC; кэш озвучки саммари. | `audio/recording_preferences.rs:63`, ADR 0005 |
+| `<app data>/models/...` | Модели STT, диаризации (`speakrs`, `sortformer-v2`, ...), TTS (`tts/qwen/<variant>`), встроенной LLM. | `paths.rs`, движки |
+| Store-файлы Tauri | `automation.json`, `tts-settings`, настройки диаризации, записи и т.д. через `paths::store_path`. | `tauri-plugin-store` |
 | `<app data>/failed-tasks.json` | Сохранённые ошибки заданий для отложенного повтора. | `tasks/recovery.rs:210` |
 | Ресурсы бандла | `templates/`, `onnxruntime.dll` (Windows), Silero (`silero/`). | `tauri.windows.conf.json` |
 
@@ -158,7 +158,7 @@ graph TB
 ### 7.1 Запуск приложения
 
 1. `main.rs`: настройка `RUST_LOG`, логирование, проверка режима worker.
-2. `run()`: single-instance (кроме portable), плагины, managed state.
+2. `run()`: single-instance, плагины, managed state.
 3. `setup`: на Windows ONNX Runtime инициализируется в отдельном потоке `onnx-runtime-init`; команды, которым он нужен, ждут его до 20 с через `ensure_onnx_runtime_available()`. OBSERVED (`lib.rs`).
 4. Асинхронно: доступ WebView к папке записей, трей, уведомления, инициализация Whisper/Parakeet/GigaAM, настройки диаризации, предзагрузка TTS, менеджер встроенной LLM.
 5. Синхронно: инициализация БД. Ошибка не роняет процесс, а пишется в `DatabaseStartupStatus` для UI-восстановления.
@@ -234,7 +234,6 @@ graph LR
 ## 8. Развёртывание
 
 - Установщики: NSIS/MSI (Windows), DMG/app (macOS). Linux-таргеты объявлены в `bundle.targets`, но в `release.yml` не собираются. OBSERVED.
-- Portable-сборка Windows: `scripts/build_portable.ps1`, данные рядом с exe по `portable.json`, профиль WebView там же. OBSERVED (`portable.rs`, `lib.rs` `setup`).
 - Версия задаётся `pnpm version:set` в четырёх местах. DOCUMENTED (`agents.md`).
 - Фактическая топология у пользователей (доля Windows/macOS, GPU) — UNKNOWN.
 
@@ -280,7 +279,7 @@ graph LR
 | TTS | `audio/tts/` |
 | Автозапись | `automation/` |
 | БД | `crates/ru-meet-storage/src/lib.rs`, `database/manager.rs`, `crates/ru-meet-storage/migrations/` |
-| Пути | `portable.rs`, `audio/recording_preferences.rs` |
+| Пути | `paths.rs`, `audio/recording_preferences.rs` |
 | Конфигурация | `tauri.conf.json`, `tauri.windows.conf.json`, корневой и крейтовый `Cargo.toml` |
 | CI | `.github/workflows/release.yml`, `build.yml` |
 | Решения | `docs/adr/0001`–`0008` |

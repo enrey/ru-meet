@@ -48,7 +48,6 @@ impl MicHolders {
 
 #[cfg(target_os = "macos")]
 pub(crate) const DEFAULT_CALL_APPS: &[&str] = &[
-    // Meeting apps.
     "us.zoom.xos",
     "com.microsoft.teams",
     "com.microsoft.SkypeForBusiness",
@@ -61,7 +60,6 @@ pub(crate) const DEFAULT_CALL_APPS: &[&str] = &[
     "ru.unlimitedtech.express.desktop",
     "kontur.talk",
     "vc.dion.desktop",
-    // Messengers with calls.
     "ru.keepcoder.Telegram",
     "com.tdesktop.Telegram",
     "net.whatsapp.WhatsApp",
@@ -71,7 +69,6 @@ pub(crate) const DEFAULT_CALL_APPS: &[&str] = &[
     "com.tencent.xinWeChat",
     "com.apple.FaceTime",
     "com.hnc.Discord",
-    // Browsers: Meet, Telemost, web Zoom and installed PWAs run in a tab.
     "com.google.Chrome",
     "org.mozilla.firefox",
     "com.apple.Safari",
@@ -92,7 +89,6 @@ pub(crate) const DEFAULT_CALL_APPS: &[&str] = &[
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) const DEFAULT_CALL_APPS: &[&str] = &[
-    // Meeting apps.
     "zoom.exe",
     "ms-teams.exe",
     "teams.exe",
@@ -102,14 +98,12 @@ pub(crate) const DEFAULT_CALL_APPS: &[&str] = &[
     "ciscocollabhost.exe",
     "atmgr.exe",
     "slack.exe",
-    // Messengers with calls.
     "telegram.exe",
     "whatsapp.exe",
     "whatsapp.root.exe",
     "signal.exe",
     "viber.exe",
     "discord.exe",
-    // Browsers: Meet, Telemost, web Zoom and installed PWAs run in a tab.
     "chrome.exe",
     "msedge.exe",
     "firefox.exe",
@@ -283,7 +277,6 @@ mod tests {
         assert!(evaluate(&[webview.clone()], &[], &[], false).call_active());
         assert!(!evaluate(&[exe(&["msedgewebview2.exe", "explorer.exe"])], &[], &[], false)
             .call_active());
-        // Excluding the app excludes its helpers too.
         assert!(!evaluate(&[webview], &[], &["ms-teams.exe".into()], false).call_active());
     }
 

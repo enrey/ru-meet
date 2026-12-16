@@ -89,7 +89,6 @@ export function EmptyStateSummary({
         </p>
       )}
 
-      {/* Same switch as Settings › Summary: summaries right after each recording. */}
       <label className="mt-6 flex w-full max-w-md cursor-pointer items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-left">
         <Switch checked={isAutoSummary} onCheckedChange={toggleIsAutoSummary} className="mt-0.5" />
         <span className="text-sm">

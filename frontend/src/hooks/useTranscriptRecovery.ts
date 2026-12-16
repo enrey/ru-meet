@@ -14,7 +14,7 @@ import { toast } from 'sonner';
 import { translate } from '@/lib/i18n';
 
 interface AudioRecoveryStatus {
-  status: string; // "success" | "partial" | "failed" | "none"
+  status: string;
   chunk_count: number;
   estimated_duration_seconds: number;
   audio_file_path?: string;
@@ -46,20 +46,15 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
     try {
       const meetings = await indexedDBService.getAllMeetings();
 
-      // Filter out meetings older than 7 days and newer than 2 seconds
-      // The 2 second threshold prevents showing meetings from the current session
-      // where recording just stopped but hasn't been fully saved yet
       const cutoffTime = Date.now() - (7 * 24 * 60 * 60 * 1000);
       const secondsAgo = Date.now() - (2 * 1000);
 
       const recentMeetings = meetings.filter(m => {
-        const isWithinRetention = m.lastUpdated > cutoffTime; // Not older than 7 days
-        const isOldEnough = m.lastUpdated < secondsAgo; // Older than 2 seconds
+        const isWithinRetention = m.lastUpdated > cutoffTime;
+        const isOldEnough = m.lastUpdated < secondsAgo;
         return isWithinRetention && isOldEnough;
       });
 
-      // SQLite is authoritative after native finalization. Browser draft IDs
-      // are different, so match the recording folder rather than the title.
       const saved = recentMeetings.length ? await invoke<SavedRecordingMatch[]>('api_match_saved_recordings', {
         candidates: recentMeetings.map(meeting => ({ draftId: meeting.meetingId, folderPath: meeting.folderPath ?? null })),
       }) : [];
@@ -70,7 +65,6 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
       }
       const interruptedMeetings = recentMeetings.filter(meeting => !savedIds.has(meeting.meetingId));
 
-      // Verify audio checkpoint availability for each meeting
       const meetingsWithAudioStatus = await Promise.all(
         interruptedMeetings.map(async (meeting) => {
           if (meeting.folderPath) {
@@ -79,14 +73,12 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
                 meetingFolder: meeting.folderPath
               });
 
-              // If no audio files, clear folderPath to show "No audio" in UI
               return {
                 ...meeting,
                 folderPath: hasAudio ? meeting.folderPath : undefined
               };
             } catch (error) {
               console.warn('Failed to check audio for meeting:', error);
-              // On error, assume no audio to be safe
               return { ...meeting, folderPath: undefined };
             }
           }
@@ -110,7 +102,6 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
   const loadMeetingTranscripts = useCallback(async (meetingId: string): Promise<StoredTranscript[]> => {
     try {
       const transcripts = await indexedDBService.getTranscripts(meetingId);
-      // Sort by sequence ID
       transcripts.sort((a, b) => (a.sequenceId || 0) - (b.sequenceId || 0));
       return transcripts;
     } catch (error) {
@@ -125,14 +116,11 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
   const recoverMeeting = useCallback(async (meetingId: string): Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string }> => {
     setIsRecovering(true);
     try {
-      // 1. Load meeting metadata
       const metadata = await indexedDBService.getMeetingMetadata(meetingId);
       if (!metadata) {
         throw new Error(translate('Meeting metadata not found'));
       }
 
-      // Recheck on click: the native save may have finished since this dialog
-      // opened. Reuse the existing meeting without replaying audio recovery.
       const saved = await invoke<SavedRecordingMatch[]>('api_match_saved_recordings', {
         candidates: [{ draftId: metadata.meetingId, folderPath: metadata.folderPath ?? null }],
       });
@@ -142,18 +130,14 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         return { success: true, meetingId: saved[0].meetingId };
       }
 
-      // 2. Load all transcripts
       const transcripts = await loadMeetingTranscripts(meetingId);
       if (transcripts.length === 0) {
         throw new Error(translate('No transcripts found for this meeting'));
       }
 
-      // 3. Check for folder path
       const folderPath = metadata.folderPath;
 
 
-      // Do not borrow a folder from the current recording for an old draft.
-      // 4. Attempt audio recovery if folder path exists
       let audioRecoveryStatus: AudioRecoveryStatus | null = null;
       if (folderPath) {
         try {
@@ -179,7 +163,6 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         };
       }
 
-      // 5. Convert StoredTranscripts to the format expected by storageService
       const formattedTranscripts = transcripts.map((t, index) => ({
         id: t.id?.toString() || `${Date.now()}-${index}`,
         text: t.text,
@@ -194,7 +177,6 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         words: t.words,
       }));
 
-      // 6. Save to backend database using existing save utilities
       const saveResponse = await storageService.saveMeeting(
         metadata.title,
         formattedTranscripts,
@@ -212,21 +194,17 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
         });
       }
 
-      // 7. Mark as saved in IndexedDB
       await indexedDBService.markMeetingSaved(meetingId);
 
 
-      // 8. Clean up checkpoint files
       if (folderPath) {
         try {
           await invoke('cleanup_checkpoints', { meetingFolder: folderPath });
         } catch (error) {
-          // Non-fatal - don't fail recovery if cleanup fails
           console.warn('Checkpoint cleanup failed (non-fatal):', error);
         }
       }
 
-      // 9. Remove from recoverable list
       setRecoverableMeetings(prev => prev.filter(m => m.meetingId !== meetingId));
 
       return {

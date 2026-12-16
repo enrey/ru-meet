@@ -59,9 +59,6 @@ pub async fn set_notification_settings(
     }
 }
 
-// Helper functions for showing specific notification types
-// These are used internally by the app and don't need to be Tauri commands
-
 /// Show recording started notification (internal use)
 pub async fn show_recording_started_notification<R: Runtime>(
     app_handle: &tauri::AppHandle<R>,
@@ -73,7 +70,6 @@ pub async fn show_recording_started_notification<R: Runtime>(
         meeting_name
     );
 
-    // Check if manager is initialized
     let manager_lock = manager_state.read().await;
     if let Some(manager) = manager_lock.as_ref() {
         log_info!("Notification manager found, showing recording started notification");
@@ -82,17 +78,14 @@ pub async fn show_recording_started_notification<R: Runtime>(
         drop(manager_lock);
         log_info!("Notification manager not initialized, initializing now...");
 
-        // Try to initialize the manager first
         match initialize_notification_manager(app_handle.clone()).await {
             Ok(manager) => {
-                // Store the manager in the state
                 let mut state_lock = manager_state.write().await;
                 *state_lock = Some(manager);
                 drop(state_lock);
 
                 log_info!("Notification manager initialized, showing notification...");
 
-                // Now use the initialized manager
                 let manager_lock = manager_state.read().await;
                 if let Some(manager) = manager_lock.as_ref() {
                     manager.show_recording_started(meeting_name).await
@@ -104,7 +97,6 @@ pub async fn show_recording_started_notification<R: Runtime>(
             Err(e) => {
                 log_error!("Failed to initialize notification manager: {}", e);
 
-                // Check settings before showing fallback notification
                 use crate::notifications::settings::ConsentManager;
                 let consent_manager = ConsentManager::new(app_handle.clone())?;
                 let settings = consent_manager.load_settings().await.unwrap_or_default();
@@ -116,7 +108,6 @@ pub async fn show_recording_started_notification<R: Runtime>(
                     return Ok(());
                 }
 
-                // Fallback: Use Tauri's notification API directly
                 let title = "Ru-Meet";
                 let body = crate::notifications::types::recording_started_body(meeting_name);
 
@@ -159,7 +150,6 @@ pub async fn show_recording_stopped_notification<R: Runtime>(
         drop(manager_lock);
         log_info!("Notification manager not initialized for stop notification, using fallback...");
 
-        // Check settings before showing fallback notification
         use crate::notifications::settings::ConsentManager;
         let consent_manager = ConsentManager::new(app_handle.clone())?;
         let settings = consent_manager.load_settings().await.unwrap_or_default();
@@ -169,7 +159,6 @@ pub async fn show_recording_stopped_notification<R: Runtime>(
             return Ok(());
         }
 
-        // Use direct Tauri notification as fallback for stop notification
         let title = "Ru-Meet";
         let body = crate::i18n::tr("Recording has stopped", "Запись остановлена");
 

@@ -14,12 +14,10 @@ export function BetaSettings() {
   const { betaFeatures, toggleBetaFeature } = useConfig();
   const { t } = useI18n();
 
-  // Define feature order for display (allows custom ordering)
   const featureOrder: BetaFeatureKey[] = ['importAudio'];
 
   return (
     <div className="space-y-6">
-      {/* Yellow Warning Banner */}
       <div className="flex items-start gap-3 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
         <AlertCircle className="h-5 w-5 text-yellow-600 flex-shrink-0 mt-0.5" />
         <div className="text-sm text-yellow-800">
@@ -30,7 +28,6 @@ export function BetaSettings() {
         </div>
       </div>
 
-      {/* Dynamic Feature Toggles - Automatically renders all features */}
       {featureOrder.map((featureKey) => (
         <div
           key={featureKey}
@@ -63,7 +60,6 @@ export function BetaSettings() {
         </div>
       ))}
 
-      {/* Info Box */}
       <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-lg">
         <p className="text-sm text-indigo-800">
           <strong>{t('Note:')}</strong> {t('When disabled, beta features will be hidden. Your existing meetings remain unaffected.')}

@@ -231,7 +231,6 @@ const Sidebar: React.FC = () => {
           icon={<Settings className="h-5 w-5" />}
           label={t('Settings')}
           active={pathname === '/settings'}
-          // Shift+click replays the first-run flow without touching saved setup.
           onClick={(event) => (event.shiftKey ? previewOnboarding() : router.push('/settings'))}
         />
 

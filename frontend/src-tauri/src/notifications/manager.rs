@@ -11,7 +11,7 @@ use tokio::sync::RwLock;
 
 /// Central notification manager that coordinates all notification functionality
 pub struct NotificationManager<R: Runtime> {
-    #[allow(dead_code)] // Reserved for future functionality
+    #[allow(dead_code)]
     app_handle: AppHandle<R>,
     system_handler: Arc<SystemNotificationHandler<R>>,
     consent_manager: Arc<ConsentManager<R>>,
@@ -25,7 +25,6 @@ impl<R: Runtime> NotificationManager<R> {
         let system_handler = Arc::new(SystemNotificationHandler::new(app_handle.clone()));
         let consent_manager = Arc::new(ConsentManager::new(app_handle.clone())?);
 
-        // Load initial settings
         let settings = consent_manager
             .get_settings_with_migration()
             .await
@@ -52,12 +51,10 @@ impl<R: Runtime> NotificationManager<R> {
 
         log_info!("Initializing notification system...");
 
-        // Check if this is the first launch
         if !self.consent_manager.has_consent().await {
             log_info!("First launch detected, notification consent will be requested by UI");
         }
 
-        // Try to request system permission if not already granted
         if !self.consent_manager.has_system_permission().await {
             match self.system_handler.request_permission().await {
                 Ok(granted) => {
@@ -81,12 +78,10 @@ impl<R: Runtime> NotificationManager<R> {
 
     /// Show a notification if all conditions are met
     pub async fn show_notification(&self, notification: Notification) -> Result<()> {
-        // Ensure system is initialized
         if !*self.initialized.read().await {
             self.initialize().await?;
         }
 
-        // Check if we should show notifications
         if !self.should_show_notification(&notification).await {
             log_info!(
                 "Skipping notification due to settings: {}",
@@ -95,14 +90,12 @@ impl<R: Runtime> NotificationManager<R> {
             return Ok(());
         }
 
-        // Log the notification attempt
         log_info!(
             "Showing notification: {} - {}",
             notification.title,
             notification.body
         );
 
-        // Show the notification
         self.system_handler.show_notification(notification).await
     }
 
@@ -182,7 +175,6 @@ impl<R: Runtime> NotificationManager<R> {
             return Ok(());
         }
 
-        // Check if this reminder time is enabled
         if !settings
             .notification_preferences
             .meeting_reminder_minutes
@@ -229,14 +221,11 @@ impl<R: Runtime> NotificationManager<R> {
             new_settings.notification_preferences.show_recording_stopped
         );
 
-        // Validate settings
         crate::notifications::settings::validate_settings(&new_settings)?;
 
-        // Save to disk
         self.consent_manager.save_settings(&new_settings).await?;
         log_info!("💾 Settings saved to disk");
 
-        // Update in-memory settings
         let mut settings = self.settings.write().await;
         *settings = new_settings;
 
@@ -248,12 +237,10 @@ impl<R: Runtime> NotificationManager<R> {
     pub async fn is_dnd_active(&self) -> bool {
         let settings = self.settings.read().await;
 
-        // Check manual DND first
         if settings.manual_dnd_mode {
             return true;
         }
 
-        // Check system DND if user wants to respect it
         if settings.respect_do_not_disturb {
             self.system_handler.is_dnd_active().await
         } else {
@@ -270,7 +257,6 @@ impl<R: Runtime> NotificationManager<R> {
     pub async fn set_manual_dnd(&self, enabled: bool) -> Result<()> {
         self.consent_manager.set_dnd_mode(enabled).await?;
 
-        // Update in-memory settings
         let mut settings = self.settings.write().await;
         settings.manual_dnd_mode = enabled;
 
@@ -283,7 +269,6 @@ impl<R: Runtime> NotificationManager<R> {
         let granted = self.system_handler.request_permission().await?;
         self.consent_manager.set_system_permission(granted).await?;
 
-        // Update in-memory settings
         let mut settings = self.settings.write().await;
         settings.system_permission_granted = granted;
 
@@ -294,7 +279,6 @@ impl<R: Runtime> NotificationManager<R> {
     pub async fn set_consent(&self, consent: bool) -> Result<()> {
         self.consent_manager.set_consent(consent).await?;
 
-        // Update in-memory settings
         let mut settings = self.settings.write().await;
         settings.consent_given = consent;
 
@@ -306,21 +290,17 @@ impl<R: Runtime> NotificationManager<R> {
     async fn should_show_notification(&self, notification: &Notification) -> bool {
         let settings = self.settings.read().await;
 
-        // Check basic consent and permissions
         if !settings.consent_given || !settings.system_permission_granted {
             return false;
         }
 
-        // Check DND status
         if self.is_dnd_active().await {
-            // Only show critical notifications when DND is active
             match notification.priority {
                 crate::notifications::types::NotificationPriority::Critical => {}
                 _ => return false,
             }
         }
 
-        // Check notification type specific settings
         match &notification.notification_type {
             NotificationType::RecordingStarted => {
                 settings.notification_preferences.show_recording_started
@@ -345,7 +325,7 @@ impl<R: Runtime> NotificationManager<R> {
             NotificationType::SystemError(_) => {
                 settings.notification_preferences.show_system_errors
             }
-            NotificationType::Test => true, // Always show test notifications
+            NotificationType::Test => true,
         }
     }
 

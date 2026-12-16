@@ -398,8 +398,6 @@ pub async fn api_get_summary<R: Runtime>(
             let mut status = process.status.to_lowercase();
             let mut error = process.error;
 
-            // Parse result data if it exists (regardless of status) so restored
-            // summaries remain available after cancellation or failure.
             let mut data = if let Some(result_str) = process.result {
                 match serde_json::from_str::<serde_json::Value>(&result_str) {
                     Ok(parsed) => Some(redact_flagged_reasoning(parsed)),
@@ -420,7 +418,6 @@ pub async fn api_get_summary<R: Runtime>(
                 data = None;
             }
 
-            // Fetch meeting title from database
             let meeting_name = match MeetingsRepository::get_meeting(pool, &meeting_id).await {
                 Ok(Some(meeting_details)) => {
                     log_info!("Fetched meeting title: {}", &meeting_details.title);
@@ -460,7 +457,6 @@ pub async fn api_get_summary<R: Runtime>(
         Ok(None) => {
             log_info!("No summary process found for meeting_id: {}", meeting_id);
 
-            // Still fetch meeting title for idle state
             let meeting_name = match MeetingsRepository::get_meeting(pool, &meeting_id).await {
                 Ok(Some(meeting_details)) => Some(meeting_details.title),
                 _ => None,
@@ -528,7 +524,7 @@ pub async fn api_process_transcript<R: Runtime>(
 /// Automatic work must be usable now; a missing local model is optional,
 /// not a task waiting for a download. Remote providers don't use local files.
 pub(crate) fn summary_model_available<R: Runtime>(app: &AppHandle<R>, provider: &str, model: &str) -> bool {
-    let root = crate::portable::app_data_dir(app).ok();
+    let root = crate::paths::app_data_dir(app).ok();
     summary_model_available_at(root.as_deref(), provider, model)
 }
 
@@ -557,15 +553,12 @@ pub(crate) async fn start_summary<R: Runtime>(
     template_id: Option<String>,
     summary_language: Option<String>,
 ) -> Result<ProcessTranscriptResponse, String> {
-    // Validate before writing PENDING or registering a task. The automatic
-    // caller silently skips this case; manual callers get one useful error.
     if model == "builtin-ai" && !summary_model_available(&app, &model, &model_name) {
         return Err("Selected summary model is not installed".into());
     }
     let final_prompt = custom_prompt.unwrap_or_else(|| "".to_string());
     let final_template_id = template_id.unwrap_or_else(|| "daily_standup".to_string());
 
-    // Normalise empty / whitespace-only to None so "" and null behave identically
     let summary_language = summary_language.and_then(|s| {
         let t = s.trim();
         if t.is_empty() {
@@ -575,7 +568,6 @@ pub(crate) async fn start_summary<R: Runtime>(
         }
     });
 
-    // ponytail: summary starts are rare; use per-meeting locks only if start contention is measured.
     let _start_guard = SUMMARY_START_LOCK.lock().await;
     let started_at = next_summary_start(Utc::now());
     SummaryProcessesRepository::create_or_reset_process(&pool, &m_id, started_at)
@@ -604,8 +596,6 @@ pub(crate) async fn start_summary<R: Runtime>(
 
     let cancellation_token = SummaryService::register_cancellation_token(&m_id, started_at);
     let process_id = started_at.to_rfc3339_opts(SecondsFormat::Nanos, true);
-    // An open meeting page follows a summary it did not start itself
-    // (`crate::processing`) from this.
     let _ = tauri::Emitter::emit(
         &app,
         "summary-started",

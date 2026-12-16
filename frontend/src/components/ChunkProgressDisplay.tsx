@@ -89,7 +89,6 @@ export function ChunkProgressDisplay({
 
   return (
     <div className={`bg-white border border-slate-200 rounded-lg p-4 ${className}`}>
-      {/* Progress Header */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center space-x-3">
           <h3 className="text-lg font-semibold text-slate-900">
@@ -129,7 +128,6 @@ export function ChunkProgressDisplay({
         </div>
       </div>
 
-      {/* Progress Bar */}
       <div className="mb-4">
         <div className="flex items-center justify-between mb-2">
           <span className="text-sm font-medium text-slate-700">
@@ -148,7 +146,6 @@ export function ChunkProgressDisplay({
         </div>
       </div>
 
-      {/* Processing Stats */}
       <div className="grid grid-cols-4 gap-4 mb-4 text-sm">
         <div className="text-center">
           <div className="text-lg font-semibold text-green-600">
@@ -179,7 +176,6 @@ export function ChunkProgressDisplay({
         </div>
       </div>
 
-      {/* Time Estimate */}
       {progress.estimated_remaining_ms && progress.estimated_remaining_ms > 0 && (
         <div className="bg-indigo-50 border border-indigo-200 rounded-lg p-3 mb-4">
           <div className="flex items-center space-x-2">
@@ -191,7 +187,6 @@ export function ChunkProgressDisplay({
         </div>
       )}
 
-      {/* Recent Chunks Grid */}
       <div className="space-y-2">
         <h4 className="text-sm font-medium text-slate-700 mb-2">
           Recent Chunks ({Math.min(progress.chunks.length, 10)} of {progress.total_chunks})
@@ -199,8 +194,8 @@ export function ChunkProgressDisplay({
 
         <div className="max-h-48 overflow-y-auto space-y-1">
           {progress.chunks
-            .slice(-10) // Show last 10 chunks
-            .reverse() // Most recent first
+            .slice(-10)
+            .reverse()
             .map((chunk) => (
               <div
                 key={chunk.chunk_id}
@@ -242,7 +237,6 @@ export function ChunkProgressDisplay({
         </div>
       </div>
 
-      {/* Processing Complete */}
       {progress.completed_chunks === progress.total_chunks && progress.total_chunks > 0 && (
         <div className="mt-4 bg-green-50 border border-green-200 rounded-lg p-3">
           <div className="flex items-center space-x-2">
@@ -257,7 +251,6 @@ export function ChunkProgressDisplay({
   );
 }
 
-// Mini version for sidebar or compact display
 export function ChunkProgressMini({ progress, className = '' }: { progress: ProcessingProgress; className?: string }) {
   const completionPercentage = progress.total_chunks > 0
     ? Math.round((progress.completed_chunks / progress.total_chunks) * 100)

@@ -268,7 +268,6 @@ export function useSummaryGeneration({
     }
   }, [failGeneration, finishGeneration, meeting.id, onMeetingUpdated, setAiSummary, updateMeetingTitle]);
 
-  // Keep polling attached across ordinary rerenders without retaining stale view callbacks.
   const pollingResultRef = useRef(handlePollingResult);
   pollingResultRef.current = handlePollingResult;
 
@@ -282,9 +281,6 @@ export function useSummaryGeneration({
     };
   }, [meeting.id, stopSummaryPolling]);
 
-  // A summary the backend started itself (`crate::processing`): follow it
-  // like one restored on opening. Our own start reports here too, but its
-  // attempt is already tracked.
   useEffect(() => {
     const unlisten = listen<{ meetingId: string; processId: string }>('summary-started', ({ payload }) => {
       if (payload.meetingId !== meeting.id || !mountedRef.current) return;
@@ -400,12 +396,10 @@ export function useSummaryGeneration({
     updateMeetingTitle,
   ]);
 
-  // Helper function to fetch ALL transcripts for summary generation
   const fetchAllTranscripts = useCallback(async (meetingId: string): Promise<Transcript[]> => {
     try {
       console.log('📊 Fetching all transcripts for meeting:', meetingId);
 
-      // First, get total count by fetching first page
       const firstPage = await invokeTauri('api_get_meeting_transcripts', {
         meetingId,
         limit: 1,
@@ -419,7 +413,6 @@ export function useSummaryGeneration({
         return [];
       }
 
-      // Fetch all transcripts in one call
       const allData = await invokeTauri('api_get_meeting_transcripts', {
         meetingId,
         limit: totalCount,
@@ -435,9 +428,6 @@ export function useSummaryGeneration({
     }
   }, []);
 
-  // One line per speaker turn ("Speaker 1: …"), consecutive segments of the
-  // same speaker merged. Timestamps are left out: the model never used them,
-  // while the labels tell it who did what and who took which task.
   const buildSummaryTranscriptPayload = useCallback((allTranscripts: Transcript[]) => {
     const turns: { speaker: string; texts: string[] }[] = [];
     for (const transcript of allTranscripts) {
@@ -522,7 +512,6 @@ export function useSummaryGeneration({
     showPreflightError,
   ]);
 
-  // Public API: Regenerate summary from the current saved transcript
   const handleRegenerateSummary = useCallback(async () => {
     const allTranscripts = await fetchAllTranscripts(meeting.id);
 
@@ -538,7 +527,6 @@ export function useSummaryGeneration({
     });
   }, [meeting.id, fetchAllTranscripts, buildSummaryTranscriptPayload, processSummary]);
 
-  // Public API: Stop ongoing summary generation
   const handleStopGeneration = useCallback(async () => {
     const generationId = generationIdRef.current;
     const processId = activeProcessIdRef.current;

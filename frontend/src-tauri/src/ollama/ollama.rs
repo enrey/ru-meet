@@ -9,11 +9,9 @@ use tauri::{command, AppHandle, Emitter, Runtime};
 use tokio::sync::RwLock;
 use tokio::time::{sleep, timeout, Duration};
 
-// Global set to track models currently being downloaded
 static DOWNLOADING_MODELS: Lazy<Arc<RwLock<HashSet<String>>>> =
     Lazy::new(|| Arc::new(RwLock::new(HashSet::new())));
 
-// Error categorization for better error handling and user feedback
 #[derive(Debug)]
 pub enum OllamaError {
     Timeout,
@@ -58,7 +56,6 @@ struct OllamaApiModel {
     size: i64,
 }
 
-// Helper function to check if endpoint is localhost
 fn is_localhost_endpoint(endpoint: Option<&str>) -> bool {
     match endpoint {
         None | Some("") => true,
@@ -66,13 +63,11 @@ fn is_localhost_endpoint(endpoint: Option<&str>) -> bool {
     }
 }
 
-// Helper function to validate endpoint URL format
 fn validate_endpoint_url(url: &str) -> Result<(), OllamaError> {
     if url.is_empty() {
-        return Ok(()); // Empty is valid (uses default)
+        return Ok(());
     }
 
-    // Check if URL starts with http:// or https://
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err(OllamaError::InvalidEndpoint(
             "URL must start with http:// or https://".to_string(),
@@ -84,14 +79,12 @@ fn validate_endpoint_url(url: &str) -> Result<(), OllamaError> {
 
 #[command]
 pub async fn get_ollama_models(endpoint: Option<String>) -> Result<Vec<OllamaModel>, String> {
-    // Validate endpoint format if provided
     if let Some(ref ep) = endpoint {
         if let Err(e) = validate_endpoint_url(ep) {
             return Err(e.to_string());
         }
     }
 
-    // Add timeout wrapper (5 seconds max)
     match timeout(
         Duration::from_secs(5),
         get_models_via_http_with_retry(endpoint.as_deref()),
@@ -106,7 +99,6 @@ pub async fn get_ollama_models(endpoint: Option<String>) -> Result<Vec<OllamaMod
             }
         }
         Ok(Err(http_err)) => {
-            // Only fallback to CLI if endpoint is localhost/empty
             if is_localhost_endpoint(endpoint.as_deref()) {
                 get_models_via_cli()
                     .map_err(|cli_err| format!("{}\n\nAlso tried CLI: {}", http_err, cli_err))
@@ -118,7 +110,6 @@ pub async fn get_ollama_models(endpoint: Option<String>) -> Result<Vec<OllamaMod
     }
 }
 
-// HTTP request with retry logic and exponential backoff
 async fn get_models_via_http_with_retry(
     endpoint: Option<&str>,
 ) -> Result<Vec<OllamaModel>, String> {
@@ -133,12 +124,10 @@ async fn get_models_via_http_with_retry(
             Err(e) => {
                 last_error = e.clone();
 
-                // Don't retry on certain errors
                 if e.contains("Invalid endpoint") || e.contains("404") {
                     return Err(e);
                 }
 
-                // If not the last attempt, wait with exponential backoff
                 if attempt < MAX_RETRIES {
                     let backoff_duration = INITIAL_BACKOFF_MS * 2_u64.pow(attempt);
                     sleep(Duration::from_millis(backoff_duration)).await;
@@ -160,7 +149,7 @@ async fn get_models_via_http_async(endpoint: Option<&str>) -> Result<Vec<OllamaM
 
     let response = client
         .get(&url)
-        .timeout(Duration::from_secs(3)) // Per-request timeout
+        .timeout(Duration::from_secs(3))
         .send()
         .await
         .map_err(|e| {
@@ -215,7 +204,6 @@ fn get_models_via_cli() -> Result<Vec<OllamaModel>, String> {
     let output_str = String::from_utf8_lossy(&output.stdout);
     let mut models = Vec::new();
 
-    // Skip the header line
     for line in output_str.lines().skip(1) {
         let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() >= 4 {
@@ -260,7 +248,6 @@ pub async fn pull_ollama_model<R: Runtime>(
     model_name: String,
     endpoint: Option<String>,
 ) -> Result<(), String> {
-    // Check if model is already being downloaded
     {
         let downloading = DOWNLOADING_MODELS.read().await;
         if downloading.contains(&model_name) {
@@ -272,7 +259,6 @@ pub async fn pull_ollama_model<R: Runtime>(
         }
     }
 
-    // Mark model as downloading
     {
         let mut downloading = DOWNLOADING_MODELS.write().await;
         downloading.insert(model_name.clone());
@@ -291,7 +277,7 @@ pub async fn pull_ollama_model<R: Runtime>(
     let response = client
         .post(&url)
         .json(&payload)
-        .timeout(Duration::from_secs(600)) // 10 minutes timeout for pulling
+        .timeout(Duration::from_secs(600))
         .send()
         .await
         .map_err(|e| {
@@ -311,13 +297,11 @@ pub async fn pull_ollama_model<R: Runtime>(
             .await
             .unwrap_or_else(|_| "Unknown error".to_string());
 
-        // Remove from downloading set on error
         {
             let mut downloading = DOWNLOADING_MODELS.write().await;
             downloading.remove(&model_name);
         }
 
-        // Emit error event
         let _ = app_handle.emit(
             "ollama-model-download-error",
             serde_json::json!({
@@ -332,7 +316,6 @@ pub async fn pull_ollama_model<R: Runtime>(
         ));
     }
 
-    // Process streaming response (NDJSON format)
     let mut stream = response.bytes_stream();
     let mut buffer = String::new();
     let mut last_progress = 0u8;
@@ -341,7 +324,6 @@ pub async fn pull_ollama_model<R: Runtime>(
         let chunk = chunk.map_err(|e| {
             let error_msg = format!("Failed to read stream: {}", e);
 
-            // Remove from downloading set on stream error
             let model_name_clone = model_name.clone();
             tokio::spawn(async move {
                 let mut downloading = DOWNLOADING_MODELS.write().await;
@@ -360,7 +342,6 @@ pub async fn pull_ollama_model<R: Runtime>(
 
         buffer.push_str(&String::from_utf8_lossy(&chunk));
 
-        // Process complete lines
         while let Some(newline_pos) = buffer.find('\n') {
             let line = buffer[..newline_pos].trim().to_string();
             buffer = buffer[newline_pos + 1..].to_string();
@@ -369,9 +350,7 @@ pub async fn pull_ollama_model<R: Runtime>(
                 continue;
             }
 
-            // Parse JSON line
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&line) {
-                // Extract progress if available
                 if let (Some(completed), Some(total)) = (
                     json.get("completed").and_then(|v| v.as_u64()),
                     json.get("total").and_then(|v| v.as_u64()),
@@ -379,7 +358,6 @@ pub async fn pull_ollama_model<R: Runtime>(
                     if total > 0 {
                         let progress = ((completed as f64 / total as f64) * 100.0) as u8;
 
-                        // Only emit if progress changed significantly (reduces event spam)
                         if progress != last_progress
                             && (progress - last_progress >= 1 || progress == 100)
                         {
@@ -402,11 +380,9 @@ pub async fn pull_ollama_model<R: Runtime>(
                     }
                 }
 
-                // Check for error status
                 if let Some(error) = json.get("error").and_then(|v| v.as_str()) {
                     let error_msg = format!("Ollama error: {}", error);
 
-                    // Remove from downloading set on Ollama error
                     {
                         let mut downloading = DOWNLOADING_MODELS.write().await;
                         downloading.remove(&model_name);
@@ -425,14 +401,12 @@ pub async fn pull_ollama_model<R: Runtime>(
         }
     }
 
-    // Remove from downloading set before emitting completion
     {
         let mut downloading = DOWNLOADING_MODELS.write().await;
         downloading.remove(&model_name);
         log::info!("Removed {} from downloading set", model_name);
     }
 
-    // Emit completion event
     let _ = app_handle.emit(
         "ollama-model-download-complete",
         serde_json::json!({

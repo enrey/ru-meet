@@ -1,7 +1,3 @@
-// audio/transcription/parakeet_provider.rs
-//
-// Parakeet transcription provider implementation.
-
 use super::provider::{TranscriptResult, TranscriptionError, TranscriptionProvider};
 use async_trait::async_trait;
 use log::warn;
@@ -25,7 +21,6 @@ impl TranscriptionProvider for ParakeetProvider {
         audio: Vec<f32>,
         language: Option<String>,
     ) -> std::result::Result<TranscriptResult, TranscriptionError> {
-        // Log language preference warning if set (Parakeet doesn't support it yet)
         if let Some(ref lang) = language {
             warn!(
                 "Parakeet doesn't support language preference '{}' yet - transcribing in default language",
@@ -36,9 +31,9 @@ impl TranscriptionProvider for ParakeetProvider {
         match self.engine.transcribe_audio(audio).await {
             Ok(text) => Ok(TranscriptResult {
                 text: text.trim().to_string(),
-                confidence: None, // Parakeet doesn't provide confidence scores
+                confidence: None,
                 is_partial: false,
-                words: Vec::new(), // Parakeet doesn't provide partial results
+                words: Vec::new(),
             }),
             Err(e) => Err(TranscriptionError::EngineFailed(e.to_string())),
         }

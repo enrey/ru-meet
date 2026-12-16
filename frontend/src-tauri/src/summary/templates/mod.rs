@@ -41,7 +41,6 @@ mod defaults;
 mod loader;
 mod types;
 
-// Re-export public API
 pub use loader::{
     get_template, list_template_ids, list_templates, set_bundled_templates_dir,
     validate_and_parse_template,
@@ -54,7 +53,6 @@ mod tests {
 
     #[test]
     fn test_module_integration() {
-        // Test that we can load all built-in templates
         let ids = list_template_ids();
         assert!(!ids.is_empty());
 

@@ -209,8 +209,6 @@ export function MeetingSpeakersProvider({
       return { kind: 'invalid' };
     }
     if (name === from || name === displayName(from)) return { kind: 'unchanged' };
-    // Taking another speaker's name (stored or as displayed) folds the two
-    // together. The only way back is re-running diarization, so ask first.
     const target = speakers.find((speaker) => speaker !== from && (speaker === name || displayName(speaker) === name));
     if (target) return { kind: 'needs-merge', target };
     return (await commitRename(from, name)) ? { kind: 'done' } : { kind: 'invalid' };

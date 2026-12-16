@@ -1,1 +1,1 @@
-Для запуска и просмотра логов приложения используй herdr skill. Приложение запускается или запущено через pnpm run tauri:dev в pane debug_and_run
+Для запуска и просмотра логов Ru-Meet через `hc` во вкладке `build_and_run` используй инструкции из раздела Package Manager and Commands в `AGENTS.md`.

@@ -47,7 +47,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const { setSelectedDevices } = useConfig();
   const { t } = useI18n();
 
-  // Load recording preferences on component mount
   useEffect(() => {
     const loadPreferences = async () => {
       try {
@@ -64,7 +63,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         setSelectedDevices(devices);
       } catch (error) {
         console.error('Failed to load recording preferences:', error);
-        // If loading fails, get default folder path
         try {
           const defaultPath = await invoke<string>('get_default_recordings_folder_path');
           setPreferences(prev => ({ ...prev, save_folder: defaultPath }));
@@ -79,11 +77,10 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     loadPreferences();
   }, []);
 
-  // Load recording notification preference
   useEffect(() => {
     const loadNotificationPref = async () => {
       try {
-        const { Store } = await import('@/lib/portableStore');
+        const { Store } = await import('@/lib/dataDirStore');
         const store = await Store.load('preferences.json');
         const show = await store.get<boolean>('show_recording_notification') ?? true;
         setShowRecordingNotification(show);
@@ -136,10 +133,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
       preferred_system_device: devices.systemDevice
     };
     setPreferences(newPreferences);
-    // Sync the in-memory selection ConfigContext exposes to the start path.
-    // Without this, the picker only writes to disk (loaded into context once at
-    // app mount), so a newly-chosen mic isn't honored until the next launch —
-    // start keeps sending the stale launch-time device.
     setSelectedDevices(devices);
     await savePreferences(newPreferences);
 
@@ -177,7 +170,7 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
   const handleNotificationToggle = async (enabled: boolean) => {
     try {
       setShowRecordingNotification(enabled);
-      const { Store } = await import('@/lib/portableStore');
+      const { Store } = await import('@/lib/dataDirStore');
       const store = await Store.load('preferences.json');
       await store.set('show_recording_notification', enabled);
       await store.save();
@@ -221,7 +214,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         </p>
       </div>
 
-      {/* Auto Save Toggle */}
       <div className="flex items-center justify-between p-4 border rounded-lg">
         <div className="flex-1">
           <div className="font-medium">{t('Save Audio Recordings')}</div>
@@ -236,7 +228,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         />
       </div>
 
-      {/* Folder Location - Only shown when auto_save is enabled */}
       {preferences.auto_save && (
         <div className="space-y-4">
           <div className="p-4 border rounded-lg bg-slate-50">
@@ -264,7 +255,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         </div>
       )}
 
-      {/* Info when auto_save is disabled */}
       {!preferences.auto_save && (
         <div className="p-4 border rounded-lg bg-yellow-50">
           <div className="text-sm text-yellow-800">
@@ -273,7 +263,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         </div>
       )}
 
-      {/* Recording Notification Toggle */}
       <div className="flex items-center justify-between p-4 border rounded-lg">
         <div className="flex-1">
           <div className="font-medium">{t('Recording Start Notification')}</div>
@@ -287,7 +276,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         />
       </div>
 
-      {/* Silence stop for manual recordings */}
       <div className="flex items-center justify-between gap-4 p-4 border rounded-lg">
         <div className="flex-1">
           <label htmlFor="manual-silence-minutes" className="font-medium">{t('Stop a manual recording after silence longer than (minutes)')}</label>
@@ -316,7 +304,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         />
       </div>
 
-      {/* Silent edges */}
       <div className="flex items-center justify-between p-4 border rounded-lg">
         <div className="flex-1">
           <div className="font-medium">{t('Trim silence at the edges of a recording')}</div>
@@ -332,7 +319,6 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
         />
       </div>
 
-      {/* Device Preferences */}
       <div className="space-y-4">
         <div className="border-t pt-6">
           <h4 className="text-base font-medium text-slate-900 mb-4">{t('Default Audio Devices')}</h4>

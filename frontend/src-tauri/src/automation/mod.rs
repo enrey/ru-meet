@@ -122,7 +122,7 @@ pub(crate) fn is_supported() -> bool {
 
 pub fn initialize<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let store = app
-        .store(crate::portable::store_path("automation.json"))
+        .store(crate::paths::store_path("automation.json"))
         .map_err(|e| e.to_string())?;
     let settings = match store.get("settings") {
         Some(value) => serde_json::from_value(value).map_err(|e| e.to_string())?,
@@ -185,7 +185,7 @@ fn update_settings<R: Runtime>(
     let mut next = settings.clone();
     change(&mut next);
     let store = app
-        .store(crate::portable::store_path("automation.json"))
+        .store(crate::paths::store_path("automation.json"))
         .map_err(|e| e.to_string())?;
     store.set(
         "settings",

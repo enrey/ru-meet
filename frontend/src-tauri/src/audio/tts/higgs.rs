@@ -155,11 +155,9 @@ pub(super) fn synthesize(
         None => None,
     };
     let chars = super::expression::strip(text).chars().filter(|c| c.is_alphanumeric()).count();
-    // Tags may slow the speech to ~0.65× and add pauses and sounds of their own.
     let tags = super::expression::tags(text).len();
     let pace = if tags > 0 { 1.6 } else { 1.0 };
     let limit = RUNAWAY_PER_CHAR * chars as f64 * pace + RUNAWAY_SLACK + 1.5 * tags as f64;
-    // The shortest take so far, for when every one runs on.
     let mut best: Option<(f64, Vec<i16>)> = None;
     let first = first_seed(text, seed);
     for attempt in 0..ATTEMPTS {
@@ -169,10 +167,6 @@ pub(super) fn synthesize(
         };
         let seconds = samples.len() as f64 / REFERENCE_RATE as f64;
         let runs_on = chars > 0 && seconds > limit;
-        // A take that starts loud is kept: `smoothed` fades it in. Taking
-        // another does not pay: on a 40-minute recap 76% of first takes
-        // started loud, 71-81% of the takes after them too, and every take
-        // costs as long as the speech it makes.
         if starts_mid_sound(&samples) {
             log::debug!("Higgs take {} starts mid-sound", attempt + 1);
         }
@@ -255,7 +249,6 @@ fn take(
                 "top_k": 30,
                 "top_p": 0.8,
                 "seed": seed,
-                // A second past the runaway length: what runs on is judged by its length.
                 "max_tokens": ((((limit + 1.0) * FRAMES_PER_SECOND).ceil() as u32) + CODEBOOK_DELAY).clamp(64, 2048),
                 "allow_incomplete_generation": true,
             },
@@ -279,7 +272,6 @@ fn take(
                 return decode_wav(&wav).map(Some);
             }
             Ok(None) => {
-                // Cancelled or preempted mid-sentence: the process is gone.
                 retire(|current| !std::ptr::eq(current, &*server));
                 if !keep_running() {
                     return Ok(None);
@@ -354,7 +346,6 @@ fn ensure(
         }
     }
     retire(|_| false);
-    // One engine on the card: the Qwen process goes first.
     super::server::unload_qwen();
     super::server::watch();
 
@@ -503,7 +494,6 @@ fn decode_wav(bytes: &[u8]) -> Result<Vec<i16>> {
         let body = &bytes[at + 8..(at + 8 + size).min(bytes.len())];
         if id == b"fmt " && body.len() >= 16 {
             let mut tag = u16::from_le_bytes(body[0..2].try_into()?);
-            // WAVE_FORMAT_EXTENSIBLE names the real format in its sub-format GUID.
             if tag == 0xFFFE && body.len() >= 26 {
                 tag = u16::from_le_bytes(body[24..26].try_into()?);
             }
@@ -578,7 +568,6 @@ mod tests {
     #[ignore = "needs audio.cpp, the Higgs model and a card"]
     fn speaks_on_the_real_server() {
         let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
-        // The HTTP client and the process watch need a Tokio reactor, as in the app.
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _reactor = runtime.enter();
         let out = std::path::PathBuf::from(var("HIGGS_OUT"));
@@ -590,7 +579,6 @@ mod tests {
         };
         let reference = std::path::PathBuf::from(var("HIGGS_REF"));
         let reference_text = std::env::var("HIGGS_REF_TEXT").ok();
-        // `HIGGS_SENTENCES`: lines to speak instead of the built-in ones.
         let given = std::env::var("HIGGS_SENTENCES").ok();
         let sentences: Vec<&str> = match &given {
             Some(lines) => lines.lines().filter(|line| !line.trim().is_empty()).collect(),
@@ -615,7 +603,6 @@ mod tests {
 
     #[test]
     fn pads_a_reference_to_whole_hops_and_a_second_at_least() {
-        // A second of silence, then whole hops.
         assert_eq!(padded(vec![1; 30_000]).len(), 54_720);
         assert_eq!(padded(vec![1; 30_720]).len(), 54_720);
         assert_eq!(padded(vec![1; 100]).len(), 24_960);
@@ -641,7 +628,6 @@ mod tests {
     fn a_reference_fades_into_silence() {
         let padded = padded(vec![10_000; 48_000]);
         assert_eq!(padded[0], 10_000);
-        // The last sample of the voice is faded out, and silence follows.
         assert!(padded[47_999].abs() < 100);
         assert!(padded[48_000..].iter().all(|sample| *sample == 0));
     }

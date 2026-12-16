@@ -1,7 +1,4 @@
-// Model manager for built-in AI models - handles downloads and lifecycle
-// Follows the same pattern as whisper_engine/whisper_engine.rs for consistency
-
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -13,12 +10,17 @@ use tokio::fs::{self, OpenOptions};
 use tokio::io::{AsyncWriteExt, BufWriter};
 use tokio::sync::RwLock;
 use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
 
-use super::models::{get_available_models, get_model_by_name};
+use super::models::{get_available_models, get_model_by_name, ModelDef};
 
-// ============================================================================
-// Model Status Types
-// ============================================================================
+#[derive(Debug, thiserror::Error)]
+#[error("CANCELLED: Download cancelled by user")]
+pub(super) struct DownloadCancelled;
+
+#[derive(Debug, thiserror::Error)]
+#[error("Download already in progress")]
+pub(super) struct DownloadAlreadyInProgress;
 
 /// Detailed download progress info (MB-based with speed)
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -106,10 +108,6 @@ pub struct ModelInfo {
     pub gguf_file: String,
 }
 
-// ============================================================================
-// Model Manager
-// ============================================================================
-
 pub struct ModelManager {
     /// Directory where models are stored
     models_dir: PathBuf,
@@ -118,10 +116,7 @@ pub struct ModelManager {
     available_models: Arc<RwLock<HashMap<String, ModelInfo>>>,
 
     /// Active downloads (model names)
-    active_downloads: Arc<RwLock<HashSet<String>>>,
-
-    /// Cancellation flag for current download
-    cancel_download_flag: Arc<RwLock<Option<String>>>,
+    active_downloads: Arc<RwLock<HashMap<String, CancellationToken>>>,
 }
 
 impl ModelManager {
@@ -135,26 +130,23 @@ impl ModelManager {
         let models_dir = if let Some(dir) = models_dir {
             dir
         } else {
-            // Fallback: Use current directory in development
             let current_dir = std::env::current_dir()
                 .map_err(|e| anyhow!("Failed to get current directory: {}", e))?;
 
             if cfg!(debug_assertions) {
-                // Development mode
                 current_dir.join("models").join("summary")
             } else {
-                // Production mode fallback (caller should provide path)
                 log::warn!("ModelManager: No models directory provided, using fallback path");
                 ({
-                    let base = crate::portable::data_root()
+                    let base = crate::paths::data_root()
                         .cloned()
                         .or_else(dirs::data_dir)
                         .or_else(|| dirs::home_dir())
                         .ok_or_else(|| anyhow!("Could not find system data directory"))?;
-                    if crate::portable::data_root().is_some() {
+                    if crate::paths::data_root().is_some() {
                         base
                     } else {
-                        crate::portable::product_dir(base)
+                        crate::paths::product_dir(base)
                     }
                 })
                     .join("models")
@@ -170,20 +162,17 @@ impl ModelManager {
         Ok(Self {
             models_dir,
             available_models: Arc::new(RwLock::new(HashMap::new())),
-            active_downloads: Arc::new(RwLock::new(HashSet::new())),
-            cancel_download_flag: Arc::new(RwLock::new(None)),
+            active_downloads: Arc::new(RwLock::new(HashMap::new())),
         })
     }
 
     /// Initialize and scan for existing models
     pub async fn init(&self) -> Result<()> {
-        // Create models directory if it doesn't exist
         if !self.models_dir.exists() {
             fs::create_dir_all(&self.models_dir).await?;
             log::info!("Created models directory: {}", self.models_dir.display());
         }
 
-        // Scan for existing models
         self.scan_models().await?;
 
         Ok(())
@@ -211,10 +200,9 @@ impl ModelManager {
 
             let is_actively_downloading = {
                 let active = self.active_downloads.read().await;
-                active.contains(&model_def.name)
+                active.contains_key(&model_def.name)
             };
 
-            // If actively downloading, preserve existing status from memory
             if is_actively_downloading {
                 let existing_info = {
                     let models = self.available_models.read().await;
@@ -222,7 +210,6 @@ impl ModelManager {
                 };
 
                 if let Some(info) = existing_info {
-                    // Preserve existing status (should be Downloading)
                     models_map.insert(model_def.name.clone(), info);
                     log::debug!(
                         "Model '{}': Preserving Downloading status during scan",
@@ -233,12 +220,10 @@ impl ModelManager {
             }
 
             let status = if model_path.exists() {
-                // Check if file size matches expected size (basic validation)
                 match fs::metadata(&model_path).await {
                     Ok(metadata) => {
                         let file_size_mb = metadata.len() / (1024 * 1024);
 
-                        // Allow 10% variance for file size check
                         let expected_min = (model_def.size_mb as f64 * 0.9) as u64;
                         let expected_max = (model_def.size_mb as f64 * 1.1) as u64;
 
@@ -342,7 +327,6 @@ impl ModelManager {
         model_name: &str,
         progress_callback: Option<Box<dyn Fn(u8) + Send>>,
     ) -> Result<()> {
-        // Wrap the simple callback to use detailed progress internally
         let detailed_callback: Option<Box<dyn Fn(DownloadProgress) + Send>> = progress_callback
             .map(|cb| {
                 Box::new(move |p: DownloadProgress| cb(p.percent))
@@ -360,32 +344,17 @@ impl ModelManager {
     ) -> Result<()> {
         log::info!("Starting download for model: {}", model_name);
 
-        // Check if already downloading
-        {
-            let active = self.active_downloads.read().await;
-            if active.contains(model_name) {
-                log::warn!("Download already in progress for model: {}", model_name);
-                return Err(anyhow!("Download already in progress"));
-            }
-        }
-
-        // Get model definition
         let model_def = get_model_by_name(model_name)
             .ok_or_else(|| anyhow!("Unknown model: {}", model_name))?;
-
-        // Add to active downloads
+        let cancellation = CancellationToken::new();
         {
             let mut active = self.active_downloads.write().await;
-            active.insert(model_name.to_string());
+            match active.entry(model_name.to_owned()) {
+                Entry::Vacant(entry) => entry.insert(cancellation.clone()),
+                Entry::Occupied(_) => return Err(DownloadAlreadyInProgress.into()),
+            };
         }
 
-        // Clear cancellation flag
-        {
-            let mut cancel_flag = self.cancel_download_flag.write().await;
-            *cancel_flag = None;
-        }
-
-        // Update status to downloading
         {
             let mut models = self.available_models.write().await;
             if let Some(model_info) = models.get_mut(model_name) {
@@ -394,10 +363,36 @@ impl ModelManager {
         }
 
         let file_path = self.models_dir.join(&model_def.gguf_file);
+        let result = self
+            .download_model_file(&model_def, &file_path, progress_callback, &cancellation)
+            .await;
 
-        // Check if model already exists and is valid (skip re-download)
+        let mut active = self.active_downloads.write().await;
+        if let Some(model_info) = self.available_models.write().await.get_mut(model_name) {
+            model_info.status = match &result {
+                Ok(()) => {
+                    model_info.path = file_path;
+                    ModelStatus::Available
+                }
+                Err(error) if error.is::<DownloadCancelled>() => ModelStatus::NotDownloaded,
+                Err(error) => ModelStatus::Error(error.to_string()),
+            };
+        }
+        active.remove(model_name);
+        result
+    }
+
+    async fn download_model_file(
+        &self,
+        model_def: &ModelDef,
+        file_path: &PathBuf,
+        progress_callback: Option<Box<dyn Fn(DownloadProgress) + Send>>,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        let model_name = &model_def.name;
+
         if file_path.exists() {
-            if let Ok(metadata) = fs::metadata(&file_path).await {
+            if let Ok(metadata) = fs::metadata(file_path).await {
                 let file_size_mb = metadata.len() / (1024 * 1024);
                 let expected_min = (model_def.size_mb as f64 * 0.9) as u64;
                 let expected_max = (model_def.size_mb as f64 * 1.1) as u64;
@@ -409,21 +404,6 @@ impl ModelManager {
                         file_size_mb
                     );
 
-                    // Update status to available
-                    {
-                        let mut models = self.available_models.write().await;
-                        if let Some(model_info) = models.get_mut(model_name) {
-                            model_info.status = ModelStatus::Available;
-                        }
-                    }
-
-                    // Remove from active downloads
-                    {
-                        let mut active = self.active_downloads.write().await;
-                        active.remove(model_name);
-                    }
-
-                    // Report 100% progress
                     if let Some(ref callback) = progress_callback {
                         let total = metadata.len();
                         callback(DownloadProgress::new(total, total, 0.0));
@@ -431,27 +411,22 @@ impl ModelManager {
 
                     return Ok(());
                 } else if file_size_mb > expected_max {
-                    // File is LARGER than expected - possibly corrupted or wrong file
-                    // Delete and re-download in this case
                     log::warn!(
                         "Model '{}' exists but is too large ({} MB, expected max {} MB), deleting and re-downloading",
                         model_name,
                         file_size_mb,
                         expected_max
                     );
-                    if let Err(e) = fs::remove_file(&file_path).await {
+                    if let Err(e) = fs::remove_file(file_path).await {
                         log::warn!("Failed to delete oversized model file: {}", e);
                     }
                 } else {
-                    // File is SMALLER than expected - likely partial download
-                    // DON'T DELETE - let resume logic handle it
                     log::info!(
                         "Model '{}' exists but is incomplete ({} MB, expected min {} MB), will resume download",
                         model_name,
                         file_size_mb,
                         expected_min
                     );
-                    // Continue to download/resume logic below
                 }
             }
         }
@@ -459,28 +434,24 @@ impl ModelManager {
         log::info!("Downloading from: {}", model_def.download_url);
         log::info!("Saving to: {}", file_path.display());
 
-        // Create models directory if needed
         if !self.models_dir.exists() {
             fs::create_dir_all(&self.models_dir).await?;
         }
 
-        // Check for existing partial download to resume
         let existing_size: u64 = if file_path.exists() {
-            fs::metadata(&file_path).await.map(|m| m.len()).unwrap_or(0)
+            fs::metadata(file_path).await.map(|m| m.len()).unwrap_or(0)
         } else {
             0
         };
 
-        // Download the file with optimized client settings
         let client = Client::builder()
-            .tcp_nodelay(true) // Disable Nagle's algorithm for faster streaming
-            .pool_max_idle_per_host(1) // Keep connection alive
-            .timeout(Duration::from_secs(3600)) // 1 hour timeout for large files
+            .tcp_nodelay(true)
+            .pool_max_idle_per_host(1)
+            .timeout(Duration::from_secs(3600))
             .connect_timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| anyhow!("Failed to create HTTP client: {}", e))?;
 
-        // Build request with Range header if resuming
         let mut request = client.get(&model_def.download_url);
         if existing_size > 0 {
             log::info!(
@@ -491,14 +462,13 @@ impl ModelManager {
             request = request.header("Range", format!("bytes={}-", existing_size));
         }
 
-        let response = request
-            .send()
-            .await
-            .map_err(|e| anyhow!("Failed to start download: {}", e))?;
+        let response = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Err(DownloadCancelled.into()),
+            response = request.send() => response.map_err(|e| anyhow!("Failed to start download: {}", e))?,
+        };
 
-        // Check response status - 200 OK (full download) or 206 Partial Content (resume)
         let (total_size, resuming) = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-            // Server supports resume - total size = existing + remaining
             let remaining = response.content_length().unwrap_or(0);
             log::info!(
                 "Server supports resume, {} MB remaining",
@@ -506,14 +476,11 @@ impl ModelManager {
             );
             (existing_size + remaining, true)
         } else if response.status().is_success() {
-            // Server doesn't support resume or fresh download
             if existing_size > 0 {
                 log::warn!("Server doesn't support resume, starting fresh download");
             }
             (response.content_length().unwrap_or(0), false)
         } else {
-            let mut active = self.active_downloads.write().await;
-            active.remove(model_name);
             return Err(anyhow!(
                 "Download failed with status: {}",
                 response.status()
@@ -522,26 +489,23 @@ impl ModelManager {
 
         log::info!("Total size: {} MB", total_size / (1024 * 1024));
 
-        // Open file for append if resuming, or create new
         let file = if resuming {
             OpenOptions::new()
                 .write(true)
                 .append(true)
-                .open(&file_path)
+                .open(file_path)
                 .await
                 .map_err(|e| anyhow!("Failed to open file for append: {}", e))?
         } else {
-            fs::File::create(&file_path)
+            fs::File::create(file_path)
                 .await
                 .map_err(|e| anyhow!("Failed to create file: {}", e))?
         };
 
-        // Use 8MB buffer to reduce disk I/O syscalls (major performance improvement)
         let mut writer = BufWriter::with_capacity(8 * 1024 * 1024, file);
 
         let mut downloaded: u64 = if resuming { existing_size } else { 0 };
 
-        // Emit initial progress (showing resumed position if applicable)
         if let Some(ref callback) = progress_callback {
             callback(DownloadProgress::new(downloaded, total_size, 0.0));
         }
@@ -565,38 +529,17 @@ impl ModelManager {
         let mut stream = response.bytes_stream();
 
         loop {
-            // Check for cancellation
-            {
-                let cancel_flag = self.cancel_download_flag.read().await;
-                if cancel_flag.as_ref() == Some(&model_name.to_string()) {
-                    log::info!("Download cancelled for model: {}", model_name);
-
-                    // Flush and keep partial file for resume on next attempt
-                    let _ = writer.flush().await;
-                    drop(writer);
-
-                    // Remove from active downloads
-                    let mut active = self.active_downloads.write().await;
-                    active.remove(model_name);
-
-                    // Update status
-                    {
-                        let mut models = self.available_models.write().await;
-                        if let Some(model_info) = models.get_mut(model_name) {
-                            model_info.status = ModelStatus::NotDownloaded;
-                        }
-                    }
-
-                    // Use special marker prefix to distinguish cancellation from other errors
-                    return Err(anyhow!("CANCELLED: Download cancelled by user"));
+            let next_result = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => {
+                    drop(stream);
+                    writer.flush().await?;
+                    return Err(DownloadCancelled.into());
                 }
-            }
-
-            // Add per-chunk timeout (30 seconds) to detect stalled connections
-            let next_result = timeout(Duration::from_secs(30), stream.next()).await;
+                next = timeout(Duration::from_secs(30), stream.next()) => next,
+            };
 
             let chunk = match next_result {
-                // Timeout - no data received for 30 seconds
                 Err(_) => {
                     log::warn!(
                         "Download timeout for {}: no data received for 30 seconds",
@@ -604,40 +547,18 @@ impl ModelManager {
                     );
                     let _ = writer.flush().await;
 
-                    // Cleanup: Remove from active downloads
-                    let mut active = self.active_downloads.write().await;
-                    active.remove(model_name);
-
-                    // Set model status to Error (NOT NotDownloaded) so UI can show retry button
-                    {
-                        let mut models = self.available_models.write().await;
-                        if let Some(model_info) = models.get_mut(model_name) {
-                            model_info.status = ModelStatus::Error(
-                                "Download timeout - No data received for 30 seconds".to_string(),
-                            );
-                        }
-                    }
-
                     return Err(anyhow!(
                         "Download timeout - No data received for 30 seconds"
                     ));
                 }
-                // Stream ended
                 Ok(None) => break,
-                // Got chunk result
                 Ok(Some(chunk_result)) => {
                     match chunk_result {
                         Ok(c) => c,
-                        // Detect error type for better user feedback
                         Err(e) => {
                             log::error!("Download error for {}: {:?}", model_name, e);
                             let _ = writer.flush().await;
 
-                            // Cleanup: Remove from active downloads
-                            let mut active = self.active_downloads.write().await;
-                            active.remove(model_name);
-
-                            // Categorize error for user-friendly message
                             let error_msg = if e.is_timeout() {
                                 "Connection timeout - Check your internet"
                             } else if e.is_connect() {
@@ -647,14 +568,6 @@ impl ModelManager {
                             } else {
                                 "Download error"
                             };
-
-                            // Set model status to Error (NOT NotDownloaded) so UI can show retry button
-                            {
-                                let mut models = self.available_models.write().await;
-                                if let Some(model_info) = models.get_mut(model_name) {
-                                    model_info.status = ModelStatus::Error(error_msg.to_string());
-                                }
-                            }
 
                             return Err(anyhow!("{}: {}", error_msg, e));
                         }
@@ -670,7 +583,6 @@ impl ModelManager {
             downloaded += chunk_len;
             bytes_since_last_report += chunk_len;
 
-            // Calculate progress
             let progress_percent = if total_size > 0 {
                 let exact_percent = (downloaded as f64 / total_size as f64) * 100.0;
                 exact_percent.min(100.0) as u8
@@ -681,16 +593,14 @@ impl ModelManager {
             let elapsed_since_report = last_report_time.elapsed();
             let is_download_complete = downloaded >= total_size;
             let should_report = progress_percent > last_progress_percent
-                || is_download_complete  // Force report on completion
+                || is_download_complete
                 || elapsed_since_report.as_millis() >= 500;
 
             if should_report {
-                // Calculate speed based on bytes downloaded since last report
                 let speed_mbps = if elapsed_since_report.as_secs_f64() > 0.0 {
                     (bytes_since_last_report as f64 / (1024.0 * 1024.0))
                         / elapsed_since_report.as_secs_f64()
                 } else {
-                    // Fallback to overall average speed
                     let total_elapsed = download_start_time.elapsed().as_secs_f64();
                     if total_elapsed > 0.0 {
                         ((downloaded - start_downloaded) as f64 / (1024.0 * 1024.0)) / total_elapsed
@@ -706,7 +616,6 @@ impl ModelManager {
                     speed_mbps
                 );
 
-                // Update status
                 {
                     let mut models = self.available_models.write().await;
                     if let Some(model_info) = models.get_mut(model_name) {
@@ -720,7 +629,6 @@ impl ModelManager {
                     }
                 }
 
-                // Call progress callback with detailed info
                 if let Some(ref callback) = progress_callback {
                     callback(DownloadProgress::new(downloaded, total_size, speed_mbps));
                 }
@@ -747,43 +655,12 @@ impl ModelManager {
             callback(DownloadProgress::new(total_size, total_size, 0.0));
         }
 
-        // Small delay to ensure UI receives 100% event
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
 
-        if let Err(e) = self.validate_gguf_file(&file_path).await {
+        if let Err(e) = self.validate_gguf_file(file_path).await {
             log::error!("Downloaded file failed validation: {}", e);
-
-            // Clean up invalid file
-            let _ = fs::remove_file(&file_path).await;
-
-            // Update status
-            {
-                let mut models = self.available_models.write().await;
-                if let Some(model_info) = models.get_mut(model_name) {
-                    model_info.status = ModelStatus::Error(format!("Validation failed: {}", e));
-                }
-            }
-
-            // Remove from active downloads
-            let mut active = self.active_downloads.write().await;
-            active.remove(model_name);
-
+            let _ = fs::remove_file(file_path).await;
             return Err(anyhow!("File validation failed: {}", e));
-        }
-
-        // Update status to available
-        {
-            let mut models = self.available_models.write().await;
-            if let Some(model_info) = models.get_mut(model_name) {
-                model_info.status = ModelStatus::Available;
-                model_info.path = file_path.clone();
-            }
-        }
-
-        // Remove from active downloads
-        {
-            let mut active = self.active_downloads.write().await;
-            active.remove(model_name);
         }
 
         Ok(())
@@ -793,16 +670,13 @@ impl ModelManager {
     async fn validate_gguf_file(&self, path: &PathBuf) -> Result<()> {
         let mut file = fs::File::open(path).await?;
 
-        // Read first 4 bytes to check for GGUF magic number
         use tokio::io::AsyncReadExt;
         let mut magic = [0u8; 4];
         file.read_exact(&mut magic).await?;
 
-        // GGUF magic number is "GGUF" (0x47475546)
         if &magic == b"GGUF" {
             Ok(())
         } else if &magic == b"ggjt" || &magic == b"ggla" || &magic == b"ggml" {
-            // Older formats (GGML, GGJT)
             Ok(())
         } else {
             Err(anyhow!(
@@ -813,30 +687,11 @@ impl ModelManager {
     }
 
     /// Cancel an ongoing download
-    pub async fn cancel_download(&self, model_name: &str) -> Result<()> {
-        log::info!("Cancelling download for model: {}", model_name);
-
-        // Set cancellation flag - download loop will detect this and handle cleanup
-        {
-            let mut cancel_flag = self.cancel_download_flag.write().await;
-            *cancel_flag = Some(model_name.to_string());
+    pub async fn cancel_download(&self, model_name: &str) {
+        if let Some(cancellation) = self.active_downloads.read().await.get(model_name) {
+            log::info!("Cancelling download for model: {}", model_name);
+            cancellation.cancel();
         }
-
-        // Note: active_downloads cleanup is handled by the download loop when it detects
-        // the cancellation flag. This avoids double-removal race condition.
-
-        // Update status immediately for UI responsiveness
-        {
-            let mut models = self.available_models.write().await;
-            if let Some(model_info) = models.get_mut(model_name) {
-                model_info.status = ModelStatus::NotDownloaded;
-            }
-        }
-
-        // Brief delay to let download loop detect cancellation
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-
-        Ok(())
     }
 
     /// Delete a corrupted or available model file
@@ -853,7 +708,6 @@ impl ModelManager {
             log::info!("Deleted model file: {}", file_path.display());
         }
 
-        // Update status
         {
             let mut models = self.available_models.write().await;
             if let Some(model_info) = models.get_mut(model_name) {

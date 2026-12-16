@@ -14,25 +14,20 @@ interface UseMeetingDataProps {
 }
 
 export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMeetingDataProps) {
-  // State
-  // Use prop directly since summary generation fetches transcripts independently
   const transcripts = meeting.transcripts;
   const [meetingTitle, setMeetingTitle] = useState(meeting.title || '+ New Call');
   const [aiSummary, setAiSummary] = useState<MeetingSummary | null>(summaryData);
   const [isSaving, setIsSaving] = useState(false);
   const [isSummaryDirty, setIsSummaryDirty] = useState(false);
 
-  // Ref for BlockNoteSummaryView
   const blockNoteSummaryRef = useRef<BlockNoteSummaryViewRef>(null);
 
-  // Sidebar context
   const { setCurrentMeeting, setMeetings } = useSidebar();
 
-  // Sync aiSummary state when summaryData prop changes (fixes display of fetched summaries)
   useEffect(() => {
     console.log('[useMeetingData] Syncing summary data from prop:', summaryData ? 'present' : 'null');
     setAiSummary(summaryData);
-  }, [summaryData]); // Only trigger when parent prop changes, not when aiSummary changes
+  }, [summaryData]);
 
   const handleSummaryChange = useCallback((newSummary: Summary) => {
     setAiSummary(newSummary);
@@ -57,7 +52,6 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
   const saveAllChanges = useCallback(async () => {
     setIsSaving(true);
     try {
-      // Save BlockNote editor changes if dirty
       if (blockNoteSummaryRef.current?.isDirty) {
         console.log('💾 Saving BlockNote editor changes...');
         await blockNoteSummaryRef.current.saveSummary();
@@ -74,7 +68,6 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
     }
   }, [aiSummary, handleSaveSummary]);
 
-  // Update meeting title from external source (e.g., AI summary)
   const updateMeetingTitle = useCallback((newTitle: string) => {
     console.log('📝 Updating meeting title to:', newTitle);
     setMeetingTitle(newTitle);
@@ -85,7 +78,6 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
   }, [meeting.id, setMeetings, setCurrentMeeting]);
 
   return {
-    // State
     transcripts,
     meetingTitle,
     aiSummary,
@@ -93,12 +85,10 @@ export function useMeetingData({ meeting, summaryData, onMeetingUpdated }: UseMe
     isSummaryDirty,
     blockNoteSummaryRef,
 
-    // Setters
     setMeetingTitle,
     setAiSummary,
     setIsSummaryDirty,
 
-    // Handlers
     handleSummaryChange,
     handleSaveSummary,
     saveAllChanges,

@@ -98,7 +98,7 @@ export interface UpdateProgress {
 export class UpdateService {
   private updateCheckInProgress = false;
   private lastCheckTime: number | null = null;
-  private readonly CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+  private readonly CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
   /**
    * Check for available updates
@@ -106,12 +106,10 @@ export class UpdateService {
    * @returns Promise with update information
    */
   async checkForUpdates(force = false): Promise<UpdateInfo> {
-    // Prevent concurrent update checks
     if (this.updateCheckInProgress) {
       throw new Error('Update check already in progress');
     }
 
-    // Skip if checked recently (unless forced)
     if (!force && this.lastCheckTime) {
       const timeSinceLastCheck = Date.now() - this.lastCheckTime;
       if (timeSinceLastCheck < this.CHECK_INTERVAL_MS) {
@@ -169,16 +167,16 @@ export class UpdateService {
     onProgress?: (progress: UpdateProgress) => void
   ): Promise<void> {
     try {
-      // Download the update
-      await update.download();
-
-      // Notify progress if callback provided
-      if (onProgress) {
-        onProgress({ downloaded: 100, total: 100, percentage: 100 });
-      }
-
-      // Install and relaunch
-      await update.install();
+      let downloaded = 0;
+      let total = 0;
+      await update.downloadAndInstall((event) => {
+        if (event.event === 'Started') total = event.data.contentLength ?? 0;
+        if (event.event === 'Progress') downloaded += event.data.chunkLength;
+        const percentage = event.event === 'Finished'
+          ? 100
+          : total > 0 ? Math.min(100, Math.round(downloaded * 100 / total)) : 0;
+        onProgress?.({ downloaded, total, percentage });
+      });
       await relaunch();
     } catch (error) {
       console.error('Failed to download/install update:', error);
@@ -205,5 +203,4 @@ export class UpdateService {
   }
 }
 
-// Export singleton instance
 export const updateService = new UpdateService();

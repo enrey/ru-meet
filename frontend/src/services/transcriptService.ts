@@ -33,8 +33,6 @@ export class TranscriptService {
     return invoke<Transcript[]>('get_transcript_history');
   }
 
-  // Event Listeners
-
   /**
    * Listen for real-time transcript updates
    * @param callback - Function to call when new transcript segment arrives
@@ -100,5 +98,4 @@ export class TranscriptService {
   }
 }
 
-// Export singleton instance
 export const transcriptService = new TranscriptService();

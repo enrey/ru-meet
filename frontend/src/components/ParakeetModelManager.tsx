@@ -36,7 +36,6 @@ export function ParakeetModelManager({
   const [downloadingModels, setDownloadingModels] = useState<Set<string>>(new Set());
   const [cancellingModels, setCancellingModels] = useState<Set<string>>(new Set());
 
-  // Refs for stable callbacks
   const onModelSelectRef = useRef(onModelSelect);
   const autoSaveRef = useRef(autoSave);
 
@@ -45,7 +44,6 @@ export function ParakeetModelManager({
     autoSaveRef.current = autoSave;
   }, [onModelSelect, autoSave]);
 
-  // Progress throttle map to prevent rapid updates
   const progressThrottleRef = useRef<Map<string, { progress: number; timestamp: number }>>(new Map());
   const latestStatusByModelRef = useRef<Map<string, ModelStatus>>(new Map());
   const clearCancellingModel = (modelName: string) => {
@@ -56,7 +54,6 @@ export function ParakeetModelManager({
     });
   };
 
-  // Initialize and load models
   useEffect(() => {
     if (initialized || !listenersReady) return;
 
@@ -86,7 +83,6 @@ export function ParakeetModelManager({
     initializeModels();
   }, [initialized, listenersReady, selectedModel, onModelSelect]);
 
-  // Set up event listeners for download progress
   useEffect(() => {
     let disposed = false;
     let registeredUnlisteners: Array<() => void> = [];
@@ -168,7 +164,6 @@ export function ParakeetModelManager({
               return newSet;
             });
 
-            // Clean up throttle data
             progressThrottleRef.current.delete(modelName);
 
             toast.success(`${displayInfo?.icon || '✓'} ${translate('{model} ready!', { model: displayName })}`, {
@@ -176,7 +171,6 @@ export function ParakeetModelManager({
               duration: 4000
             });
 
-            // Auto-select after download using stable refs
             if (onModelSelectRef.current) {
               onModelSelectRef.current(modelName);
               if (autoSaveRef.current) {
@@ -208,7 +202,6 @@ export function ParakeetModelManager({
               return newSet;
             });
 
-            // Clean up throttle data
             progressThrottleRef.current.delete(modelName);
 
             toast.error(translate('Failed to download {model}', { model: displayName }), {
@@ -255,7 +248,7 @@ export function ParakeetModelManager({
       disposed = true;
       registeredUnlisteners.forEach(unlisten => unlisten());
     };
-  }, []); // Empty dependency array - listeners use refs for stable callbacks
+  }, []);
 
   const saveModelSelection = async (modelName: string) => {
     try {
@@ -312,7 +305,7 @@ export function ParakeetModelManager({
 
       toast.info(t('Downloading {model}...', { model: displayName }), {
         description: t('This may take a few minutes'),
-        duration: 5000  // Auto-dismiss after 5 seconds
+        duration: 5000
       });
 
       await ParakeetAPI.downloadModel(modelName);
@@ -356,7 +349,6 @@ export function ParakeetModelManager({
     try {
       await ParakeetAPI.deleteCorruptedModel(modelName);
 
-      // Refresh models list
       const modelList = await ParakeetAPI.getAvailableModels();
       setModels(modelList);
 
@@ -365,7 +357,6 @@ export function ParakeetModelManager({
         duration: 3000
       });
 
-      // If deleted model was selected, clear selection
       if (selectedModel === modelName && onModelSelect) {
         onModelSelect('');
       }
@@ -407,7 +398,6 @@ export function ParakeetModelManager({
 
   return (
     <div className={`space-y-3 ${className}`}>
-      {/* Recommended Model */}
       {recommendedModel && (
         <ModelCard
           model={recommendedModel}
@@ -426,7 +416,6 @@ export function ParakeetModelManager({
         />
       )}
 
-      {/* Other Models */}
       {otherModels.length > 0 && (
         <div className="space-y-3">
           {otherModels.map(model => (
@@ -450,7 +439,6 @@ export function ParakeetModelManager({
         </div>
       )}
 
-      {/* Helper text */}
       {selectedModel && (
         <motion.div
           initial={{ opacity: 0, y: -5 }}
@@ -464,7 +452,6 @@ export function ParakeetModelManager({
   );
 }
 
-// Model Card Component
 interface ModelCardProps {
   model: ParakeetModelInfo;
   isSelected: boolean;
@@ -526,7 +513,6 @@ function ModelCard({
         if (isAvailable) onSelect();
       }}
     >
-      {/* Recommended Badge */}
       {isRecommended && (
         <div className="absolute -top-2 -right-2 bg-indigo-600 text-white text-xs px-2 py-0.5 rounded-full font-medium">
           {t('Recommended')}
@@ -536,7 +522,6 @@ function ModelCard({
       <div className="p-4">
         <div className="flex items-start justify-between mb-3">
           <div className="flex-1">
-            {/* Model Name */}
             <div className="flex items-center gap-2 mb-1">
               <span className="text-2xl">{icon}</span>
               <h3 className="font-semibold text-slate-900">{displayName}</h3>
@@ -551,11 +536,9 @@ function ModelCard({
               )}
             </div>
 
-            {/* Tagline */}
             <p className="text-sm text-slate-600 ml-9">{tagline}</p>
           </div>
 
-          {/* Status/Action */}
           <div className="ml-4 flex items-center gap-2">
             {isAvailable && !isCancelling && (
               <>
@@ -635,7 +618,6 @@ function ModelCard({
           </div>
         </div>
 
-        {/* Full-width Download Progress Bar - PROMINENT */}
         {(downloadProgress !== null || isCancelling) && (
           <motion.div
             initial={{ opacity: 0, height: 0 }}

@@ -99,7 +99,6 @@ mod word_timing_tests {
 
     #[test]
     fn first_token_at_frame_zero_moves_to_its_word_continuation() {
-        // Real emissions for "Вот." after 0.3 s of leading silence.
         let vocab = ["▁В", "о", "т", ".", "▁Да"].map(str::to_owned);
         let emission = |id, frame| CtcEmission {
             id,
@@ -120,7 +119,6 @@ mod word_timing_tests {
         );
         assert_eq!(result.text, "Вот.");
         assert!((result.words[0].start - 0.35).abs() < 1e-9);
-        // A single-token first word has no continuation to go by.
         let result =
             sentencepiece_result(&[emission(4, 0), emission(0, 10)], &vocab, 0.04, 0.01, 1.0);
         assert_eq!(result.words[0].start, 0.0);
@@ -252,7 +250,7 @@ pub(crate) fn read_provider_assignments(session: &Session) -> Result<Vec<Provide
     let subgraphs = if subgraph_count == 0 {
         &[][..]
     } else {
-        // The pointers and strings are owned by the session. We copy all data
+        // SAFETY: The pointers and strings are owned by the session. We copy all data
         // while the session is alive and never expose the borrowed pointers.
         unsafe { slice::from_raw_parts(subgraphs_ptr, subgraph_count) }
     };
@@ -352,8 +350,6 @@ pub struct TranscriptionResult {
     pub words: Vec<crate::audio::word_timing::WordTiming>,
 }
 
-// ---- Vocab loading (ported from transcribe-rs `decode/tokens.rs`) --------
-
 /// Load a vocabulary file where each line is `token id`.
 ///
 /// Returns a Vec indexed by token ID, and the blank token index.
@@ -388,8 +384,6 @@ fn load_vocab(path: &Path) -> Result<(Vec<String>, Option<i32>)> {
     Ok((vocab, blank_idx))
 }
 
-// ---- SentencePiece detokenization (ported from `decode/sentencepiece.rs`) -
-
 /// v3-e2e-ctc uses two time-axis convolutions with stride 2, kernel 5,
 /// symmetric padding 2. Output length is ceil(mel_frames / 4).
 const ENCODER_STRIDE: usize = 4;
@@ -402,10 +396,6 @@ fn sentencepiece_result(
     duration: f64,
 ) -> TranscriptionResult {
     let mut emissions = emissions.to_vec();
-    // The model emits a clip's first token at encoder frame 0 even after
-    // leading silence ("В" at 0, "о" at 10 for a word spoken at ~0.4 s), which
-    // stretched the first word back to the clip start. When the same word
-    // continues later, place that token just before its continuation.
     if let [first, next, ..] = emissions.as_mut_slice() {
         let continues = vocab.get(next.id as usize).is_some_and(|token| {
             !token.starts_with('\u{2581}') && token.chars().any(char::is_alphanumeric)
@@ -441,8 +431,6 @@ fn sentencepiece_result(
     .unwrap_or_default();
     TranscriptionResult { text, words }
 }
-
-// ---- Model ------------------------------------------------------------
 
 pub struct GigaAMModel {
     session: Session,
@@ -480,11 +468,6 @@ impl GigaAMModel {
                 anyhow!("failed to enable GigaAM provider assignment reporting: {error}")
             })?;
 
-        // Windows only: try DirectML first, CPU is always appended as the
-        // fallback `ort`/onnxruntime falls back to automatically per-graph if
-        // DirectML doesn't register or can't run a given operator (this int8
-        // model uses dynamic quantization ops DirectML doesn't support, so
-        // partial/total CPU fallback for THIS model specifically is expected).
         #[cfg(windows)]
         let (intended_accelerator, registration_error) = {
             builder = builder
@@ -602,17 +585,13 @@ impl GigaAMModel {
             });
         }
 
-        // 1. Compute mel spectrogram [frames, mels]
         let mel = compute_mel(samples, &self.mel_config);
         let time_steps = mel.shape()[0];
 
-        // 2. Prepare input tensors: features [1, n_mels, time], feature_lengths [1].
-        // ONNX model expects [1, mels, time], so transpose then add batch dim.
-        let features = mel.t().to_owned().insert_axis(ndarray::Axis(0)); // [1, 64, T]
+        let features = mel.t().to_owned().insert_axis(ndarray::Axis(0));
         let features_dyn = features.into_dyn();
         let feature_lengths = ndarray::arr1(&[time_steps as i64]).into_dyn();
 
-        // 3. Run ONNX forward pass
         let t_features = TensorRef::from_array_view(features_dyn.view())?;
         let t_lengths = TensorRef::from_array_view(feature_lengths.view())?;
         let outputs = self.session.run(inputs! {
@@ -620,11 +599,9 @@ impl GigaAMModel {
             "feature_lengths" => t_lengths,
         })?;
 
-        // 4. Extract log_probs [1, T', vocab_size]
         let log_probs = outputs[0].try_extract_array::<f32>()?;
         let log_probs = log_probs.to_owned().into_dimensionality::<ndarray::Ix3>()?;
 
-        // 5. CTC greedy decode
         let num_frames = log_probs.shape()[1];
         let emissions = ctc_greedy_decode(&log_probs.view(), num_frames, self.blank_idx);
         let sample_rate = f64::from(self.mel_config.sample_rate);

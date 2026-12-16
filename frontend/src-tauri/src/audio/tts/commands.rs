@@ -78,7 +78,7 @@ static SETTINGS: Lazy<Mutex<TtsSettings>> = Lazy::new(|| Mutex::new(TtsSettings:
 static ENGINE: Lazy<Mutex<Option<Arc<QwenTts>>>> = Lazy::new(|| Mutex::new(None));
 
 pub(super) fn data_root<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
-    crate::portable::app_data_dir(app)
+    crate::paths::app_data_dir(app)
         .map_err(|error| anyhow!("Cannot resolve the application data directory: {error}"))
 }
 
@@ -135,7 +135,7 @@ pub(super) fn settings() -> TtsSettings {
 
 /// Read the stored settings at startup, before anything else touches them.
 pub fn load_settings<R: Runtime>(app: &AppHandle<R>) {
-    let Ok(store) = app.store(crate::portable::store_path(SETTINGS_FILE)) else {
+    let Ok(store) = app.store(crate::paths::store_path(SETTINGS_FILE)) else {
         return;
     };
     let Some(value) = store.get("settings") else {
@@ -207,7 +207,7 @@ pub fn tts_set_settings<R: Runtime>(
     settings: TtsSettings,
 ) -> Result<(), String> {
     let store = app
-        .store(crate::portable::store_path(SETTINGS_FILE))
+        .store(crate::paths::store_path(SETTINGS_FILE))
         .map_err(|error| error.to_string())?;
     store.set(
         "settings",
@@ -220,7 +220,6 @@ pub fn tts_set_settings<R: Runtime>(
             .map_err(|_| "The TTS settings lock is unavailable")?,
         settings.clone(),
     );
-    // A different model or turning speech off frees the loaded one now.
     if previous.model != settings.model || previous.voice != settings.voice || !settings.enabled {
         super::server::unload();
     }

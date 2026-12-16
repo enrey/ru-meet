@@ -121,7 +121,6 @@ export const BlockComponent: React.FC<BlockProps> = ({
         const selectedCommand = filteredCommands[selectedCommandIndex];
         handleCommandSelect(selectedCommand);
       } else if (e.key === 'Escape') {
-        // Clear the slash command text when escaping
         const value = textareaRef.current?.value || '';
         const slashIndex = value.lastIndexOf('/');
         if (slashIndex >= 0) {
@@ -138,11 +137,9 @@ export const BlockComponent: React.FC<BlockProps> = ({
         const cursorPosition = textarea.selectionStart || 0;
         const selectionEnd = textarea.selectionEnd || cursorPosition;
         
-        // Get the text before and after the cursor/selection
         const textBeforeCursor = block.content.substring(0, cursorPosition);
         const textAfterCursor = block.content.substring(selectionEnd);
         
-        // Create new block with remaining content and pass the updated current block content
         onCreateNewBlock(block.id, textAfterCursor, block.type, textBeforeCursor);
       }
     } else if (e.key === 'Backspace' && onDelete) {
@@ -152,15 +149,12 @@ export const BlockComponent: React.FC<BlockProps> = ({
       const cursorPosition = textarea.selectionStart || 0;
       const selectionLength = (textarea.selectionEnd || 0) - cursorPosition;
       
-      // Only handle backspace at the start of the block (no selection)
       if (cursorPosition === 0 && selectionLength === 0) {
         e.preventDefault();
         
         if (block.content === '') {
-          // Empty block - just delete it
           onDelete();
         } else {
-          // Block has content - merge with previous block
           e.currentTarget.dataset.mergeContent = block.content;
           onDelete();
         }
@@ -178,7 +172,6 @@ export const BlockComponent: React.FC<BlockProps> = ({
         onNavigate(e.key === 'ArrowUp' ? 'up' : 'down', cursorPosition);
       }
     } else if (e.key !== 'Delete' && e.key !== 'Backspace') {
-      // Only forward non-deletion events to parent
       onKeyDown(e);
     }
   };
@@ -186,7 +179,6 @@ export const BlockComponent: React.FC<BlockProps> = ({
   const handleCommandSelect = (command: CommandOption) => {
     if (!textareaRef.current) return;
     
-    // Remove the slash command text completely
     onChange('');
     onTypeChange(command.type);
     setShowCommands(false);
@@ -199,13 +191,11 @@ export const BlockComponent: React.FC<BlockProps> = ({
       setShowCommands(true);
       setCommandFilter('');
       setSelectedCommandIndex(0);
-      // Don't add the '/' to the content when entering command mode
       return;
     } else if (showCommands) {
       const slashIndex = value.lastIndexOf('/');
       if (slashIndex >= 0) {
         setCommandFilter(value.slice(slashIndex + 1));
-        // Only update content before the slash
         onChange(value.slice(0, slashIndex));
         return;
       } else {
@@ -215,7 +205,6 @@ export const BlockComponent: React.FC<BlockProps> = ({
     
     onChange(value);
     
-    // Auto-resize
     e.target.style.height = 'auto';
     e.target.style.height = e.target.scrollHeight + 'px';
   };

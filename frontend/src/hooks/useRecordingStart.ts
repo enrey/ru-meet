@@ -48,8 +48,6 @@ export function useRecordingStart(
 ): UseRecordingStartReturn {
   const [isAutoStarting, setIsAutoStarting] = useState(false);
 
-  // Synchronous latch: a rapid double-click re-enters handleRecordingStart
-  // before any state update lands, so an async/state guard can't stop it.
   const isStartingRef = useRef(false);
 
   const { clearTranscripts, setMeetingTitle } = useTranscripts();
@@ -69,7 +67,6 @@ export function useRecordingStart(
     }
   }, []);
 
-  // Check the selected local transcription provider, not a hardcoded engine.
   const checkTranscriptionModelReady = useCallback(async (): Promise<boolean> => {
     try {
       const provider = await getTranscriptionProvider();
@@ -88,7 +85,6 @@ export function useRecordingStart(
     }
   }, [getTranscriptionProvider]);
 
-  // Check download status for the selected local transcription provider.
   const checkIfModelDownloading = useCallback(async (): Promise<boolean> => {
     try {
       const provider = await getTranscriptionProvider();
@@ -99,14 +95,12 @@ export function useRecordingStart(
       return hasDownloadingModel(models);
     } catch (error) {
       console.error('Failed to check model download status:', error);
-      return false; // Default to not downloading (will show error + modal)
+      return false;
     }
   }, [getTranscriptionProvider]);
 
-  // The Rust recording command validates the same provider again before capture.
   const checkModelReady = checkTranscriptionModelReady;
 
-  // Handle manual recording start (from button click)
   const handleRecordingStart = useCallback(async () => {
     if (isStartingRef.current) {
       console.log('handleRecordingStart ignored - start already in progress');
@@ -116,7 +110,6 @@ export function useRecordingStart(
     try {
       console.log('handleRecordingStart called - checking selected transcription model status');
 
-      // Check the selected transcription model before starting.
       const prefs = await invoke<{ realtime_transcription?: boolean }>('get_recording_preferences');
       const modelReady = !prefs.realtime_transcription || await checkModelReady();
       if (!modelReady) {
@@ -142,10 +135,8 @@ export function useRecordingStart(
       const randomTitle = generateMeetingTitle();
       setMeetingTitle(randomTitle);
 
-      // Set STARTING status before initiating backend recording
       setStatus(RecordingStatus.STARTING, translate('Initializing recording...'));
 
-      // Start the actual backend recording
       console.log('Starting backend recording with meeting:', randomTitle);
       await recordingService.startRecordingWithDevices(
         selectedDevices?.micDevice || null,
@@ -154,23 +145,16 @@ export function useRecordingStart(
       );
       console.log('Backend recording started successfully');
 
-      // Update state after successful backend start
-      // Note: RECORDING status will be set by RecordingStateContext event listener
       console.log('Setting isRecordingState to true');
-      setIsRecording(true); // This will also update the sidebar via the useEffect
-      clearTranscripts(); // Clear previous transcripts when starting new recording
+      setIsRecording(true);
+      clearTranscripts();
       setIsMeetingActive(true);
 
-      // Show recording notification if enabled
       await showRecordingNotification();
     } catch (error) {
       console.error('Failed to start recording:', error);
       const errorMsg = error instanceof Error ? error.message : String(error);
 
-      // A racing second start that lost to a live recording must not clobber
-      // the running recording's state. The winning start is live, so reflect
-      // RECORDING here — leaving STARTING latched would keep the Stop button
-      // disabled forever, since it's gated on isStartingRecording.
       if (errorMsg.includes('already in progress')) {
         console.warn('Start rejected because recording is already active - leaving live recording state untouched');
         setStatus(RecordingStatus.RECORDING);
@@ -185,17 +169,14 @@ export function useRecordingStart(
       setStatus(RecordingStatus.ERROR, isRuntimeError
         ? TRANSCRIPTION_RUNTIME_USER_MESSAGE()
         : errorMsg);
-      setIsRecording(false); // Reset state on error
+      setIsRecording(false);
       if (isRuntimeError) return;
-      // Re-throw so RecordingControls can handle device-specific errors
       throw error;
     } finally {
       isStartingRef.current = false;
     }
   }, [generateMeetingTitle, setMeetingTitle, setIsRecording, clearTranscripts, setIsMeetingActive, checkModelReady, checkIfModelDownloading, selectedDevices, showModal, setStatus]);
 
-  // Menu clicks and navigation use exactly the same start path as the
-  // former main button, including model checks and the synchronous latch.
   useEffect(() => {
     const startFromSidebar = async () => {
       if (isRecording || isStartingRef.current) return;

@@ -33,7 +33,6 @@ export interface VirtualizedTranscriptViewProps {
     /** Meeting whose recording backs the per-phrase play buttons. Omit to hide them. */
     meetingId?: string;
 
-    // Pagination props (infinite scroll)
     hasMore?: boolean;
     isLoadingMore?: boolean;
     isLoadingPrevious?: boolean;
@@ -47,10 +46,8 @@ export interface VirtualizedTranscriptViewProps {
     highlightQuery?: string;
 }
 
-// Threshold for enabling virtualization (below this, use simple rendering)
 const VIRTUALIZATION_THRESHOLD = 10;
 
-// Recording-relative time, MM:SS (H:MM:SS past an hour)
 function formatRecordingTime(seconds: number | undefined): string {
     if (seconds === undefined) return '--:--';
 
@@ -67,8 +64,6 @@ function highlightMatches(text: string, query: string | undefined): React.ReactN
     const needle = query?.trim().toLowerCase();
     if (!needle) return text;
     const haystack = text.toLowerCase();
-    // Lower-casing can change the length of a few exotic characters; then the
-    // indices would not line up with the original, so don't highlight at all.
     if (haystack.length !== text.length) return text;
     const parts: React.ReactNode[] = [];
     let from = 0;
@@ -82,7 +77,6 @@ function highlightMatches(text: string, query: string | undefined): React.ReactN
     return parts;
 }
 
-// Helper function to remove filler words and repetitions
 function cleanStopWords(text: string): string {
     const stopWords = ['uh', 'um', 'er', 'ah', 'hmm', 'hm', 'eh', 'oh'];
 
@@ -95,7 +89,6 @@ function cleanStopWords(text: string): string {
     return cleanedText.replace(/\s+/g, ' ').trim();
 }
 
-// Memoized transcript segment component
 const TranscriptSegment = memo(function TranscriptSegment({
     id,
     timestamp,
@@ -136,8 +129,6 @@ const TranscriptSegment = memo(function TranscriptSegment({
 
     return (
         <div id={`segment-${id}`} className={`${tightBelow ? 'mb-1' : 'mb-3'} rounded-md ${isHighlighted ? 'bg-indigo-50 ring-2 ring-indigo-400 ring-offset-2' : ''}`}>
-            {/* The speaker's name sits above the row, over the text column, so the
-                play button and time line up with the first line of the text. */}
             {speaker && showSpeaker && (
                 <div className={`mb-1 ${canPlay ? 'pl-[84px]' : 'pl-16'}`}>
                     <SpeakerName speaker={speaker} />
@@ -157,7 +148,6 @@ const TranscriptSegment = memo(function TranscriptSegment({
                 )}
                 <Tooltip>
                     <TooltipTrigger asChild>
-                        {/* Clicking the time plays the recording from this phrase. */}
                         <button
                             type="button"
                             disabled={!canPlay}
@@ -209,26 +199,21 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
     scrollTarget,
     highlightQuery,
 }) => {
-    // Per-phrase audio playback from the meeting's own recording.
     const playback = usePhrasePlayback(meetingId);
     const { t } = useI18n();
 
-    // Create scroll ref first - shared between virtualizer and auto-scroll hook
     const scrollRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
     const lastAppliedJumpRef = useRef<string | null>(null);
-    // Ref for infinite scroll trigger element
     const loadMoreTriggerRef = useRef<HTMLDivElement>(null);
 
-    // Force re-render without flushSync (avoids React warning)
     const [, rerender] = useReducer((x: number) => x + 1, 0);
 
-    // Setup virtualizer for efficient rendering of large lists
     const virtualizer = useVirtualizer({
         count: segments.length,
         getScrollElement: () => scrollRef.current,
-        estimateSize: () => 60, // Estimated height per segment
-        overscan: 10, // Render extra items above/below viewport
+        estimateSize: () => 60,
+        overscan: 10,
         onChange: () => {
             startTransition(() => {
                 rerender();
@@ -236,7 +221,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         },
     });
 
-    // Custom hook for auto-scrolling (supports both virtualized and non-virtualized)
     useAutoScroll({
         scrollRef,
         contentRef,
@@ -262,14 +246,12 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         }
     }, [scrollTarget, segments, virtualizer]);
 
-    // Streaming text effect hook (typewriter animation for new transcripts)
     const { streamingSegmentId, getDisplayText } = useTranscriptStreaming(
         segments,
         isRecording,
         enableStreaming
     );
 
-    // Infinite scroll: IntersectionObserver to trigger loading more
     useEffect(() => {
         if (!onLoadMore || !hasMore || isLoadingMore || isRecording || segments.length === 0) {
             return;
@@ -296,7 +278,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         return () => observer.disconnect();
     }, [hasMore, isLoadingMore, onLoadMore, isRecording, segments.length]);
 
-    // Scroll-based fallback for fast scrolling
     useEffect(() => {
         if (!onLoadMore || !hasMore || isLoadingMore || isRecording) return;
 
@@ -313,7 +294,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                 const { scrollTop, scrollHeight, clientHeight } = scrollElement;
                 const scrollBottom = scrollHeight - scrollTop - clientHeight;
 
-                // Trigger load when within 200px of bottom
                 if (scrollBottom < 200 && hasMore && !isLoadingMore) {
                     onLoadMore();
                 }
@@ -325,7 +305,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
         return () => scrollElement.removeEventListener('scroll', handleScroll);
     }, [onLoadMore, hasMore, isLoadingMore, isRecording]);
 
-    // Use simple rendering for small lists, virtualization for large lists
     const useVirtualization = segments.length >= VIRTUALIZATION_THRESHOLD;
 
     return (
@@ -340,10 +319,8 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                     {isLoadingPrevious ? t('Loading earlier…') : t('Load earlier transcript')}
                 </button>
             )}
-            {/* Content - add padding when recording to prevent overlap */}
             <div ref={contentRef} className={`shrink-0 ${isRecording ? 'pt-2' : ''}`}>
             {segments.length === 0 ? (
-                // Empty state
                 <motion.div
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
@@ -369,7 +346,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                     )}
                 </motion.div>
             ) : useVirtualization ? (
-                // Virtualized rendering for large lists
                 <>
                     <div
                         style={{
@@ -381,9 +357,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                         {virtualizer.getVirtualItems().map((virtualRow) => {
                             const segment = segments[virtualRow.index];
                             const isStreaming = streamingSegmentId === segment.id;
-                            // A speaker's name belongs on the first line of
-                            // their turn; repeating it on every pause they take
-                            // is noise, not information.
                             const startsTurn = segments[virtualRow.index - 1]?.speaker !== segment.speaker;
                             const continuesBelow = segments[virtualRow.index + 1]?.speaker === segment.speaker;
 
@@ -422,7 +395,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                         })}
                     </div>
 
-                    {/* Infinite scroll trigger and loading indicator */}
                     {(hasMore || isLoadingMore) && !isRecording && segments.length > 0 && (
                         <div ref={loadMoreTriggerRef} className="flex justify-center items-center py-4 mt-2">
                             {isLoadingMore ? (
@@ -438,7 +410,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                         </div>
                     )}
 
-                    {/* Listening indicator when recording */}
                     {!isStopping && isRecording && !isPaused && !isProcessing && segments.length > 0 && (
                         <motion.div
                             initial={{ opacity: 0 }}
@@ -452,7 +423,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                     )}
                 </>
             ) : (
-                // Simple rendering for small lists (better animations)
                 <>
                     <div className="space-y-1">
                         {segments.map((segment, segmentIndex) => {
@@ -487,7 +457,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                         })}
                     </div>
 
-                    {/* Infinite scroll trigger (for small lists that grow) */}
                     {(hasMore || isLoadingMore) && !isRecording && segments.length > 0 && (
                         <div ref={loadMoreTriggerRef} className="flex justify-center items-center py-4 mt-2">
                             {isLoadingMore ? (
@@ -503,7 +472,6 @@ export const VirtualizedTranscriptView: React.FC<VirtualizedTranscriptViewProps>
                         </div>
                     )}
 
-                    {/* Listening indicator when recording */}
                     {!isStopping && isRecording && !isPaused && !isProcessing && segments.length > 0 && (
                         <motion.div
                             initial={{ opacity: 0 }}

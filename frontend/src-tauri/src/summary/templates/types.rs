@@ -117,7 +117,6 @@ impl Template {
                 section.title, section.instruction
             ));
 
-            // Add item format instructions if present
             let item_format = section
                 .item_format
                 .as_ref()

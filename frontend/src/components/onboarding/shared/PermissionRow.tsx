@@ -25,9 +25,7 @@ export function PermissionRow({ icon, title, description, status, isPending = fa
         isAuthorized ? 'border-slate-900 bg-slate-100' : isDenied ? 'border-red-300 bg-red-50' : 'bg-white border-slate-200'
       )}
     >
-      {/* Left side: Icon + Info */}
       <div className="flex items-center gap-3 flex-1 min-w-0">
-        {/* Icon */}
         <div
           className={cn(
             'flex size-10 items-center justify-center rounded-full flex-shrink-0',
@@ -37,7 +35,6 @@ export function PermissionRow({ icon, title, description, status, isPending = fa
           <div className={cn(isAuthorized ? 'text-slate-900' : isDenied ? 'text-red-500' : 'text-slate-500')}>{icon}</div>
         </div>
 
-        {/* Title + Description */}
         <div className="min-w-0 flex-1">
           <div className="font-medium truncate text-slate-900">{title}</div>
           <div className="text-sm text-muted-foreground">
@@ -58,7 +55,6 @@ export function PermissionRow({ icon, title, description, status, isPending = fa
         </div>
       </div>
 
-      {/* Right side: Action button or checkmark */}
       <div className="flex items-center gap-2 flex-shrink-0 ml-3">
         {!isAuthorized && (
           <Button

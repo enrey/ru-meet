@@ -1,7 +1,3 @@
-// audio/transcription/engine.rs
-//
-// TranscriptionEngine enum and model initialization/validation logic.
-
 use super::parakeet_provider::ParakeetProvider;
 use super::provider::{TranscriptResult, TranscriptionError, TranscriptionProvider};
 use super::whisper_provider::WhisperProvider;
@@ -12,10 +8,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::Mutex as AsyncMutex;
-
-// ============================================================================
-// TRANSCRIPTION ENGINE INTERFACE
-// ============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ProviderId {
@@ -167,10 +159,6 @@ where
     }
     change.await
 }
-
-// ============================================================================
-// MODEL VALIDATION AND INITIALIZATION
-// ============================================================================
 
 /// Transcript configuration the live recording uses, falling back to the
 /// local default when none is stored or it cannot be read.

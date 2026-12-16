@@ -24,7 +24,7 @@ export interface BetaFeatures {
 }
 
 export const DEFAULT_BETA_FEATURES: BetaFeatures = {
-  importAudio: true, // Default: enabled
+  importAudio: true,
 };
 
 
@@ -62,7 +62,6 @@ export function loadBetaFeatures(): BetaFeatures {
     const saved = localStorage.getItem('betaFeatures');
     if (saved) {
       const parsed = JSON.parse(saved) as (Partial<BetaFeatures> & { importAndRetranscribe?: boolean }) | null;
-      // Older versions stored the import preference under a shared flag.
       const importAudio = parsed?.importAudio ?? parsed?.importAndRetranscribe;
       if (typeof importAudio === 'boolean') {
         return { ...DEFAULT_BETA_FEATURES, importAudio };

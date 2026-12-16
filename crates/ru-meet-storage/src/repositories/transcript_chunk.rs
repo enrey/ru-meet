@@ -1,5 +1,3 @@
-// src/database/repo/transcript_chunks.rs
-
 use chrono::Utc;
 use log::info as log_info;
 use sqlx::SqlitePool;

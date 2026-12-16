@@ -94,7 +94,6 @@ export function VoiceoverEditor({
   const [leavingTo, setLeavingTo] = useState<RecapFormat | null>(null);
   const [deleting, setDeleting] = useState<'asking' | 'deleting' | null>(null);
   const [queueingAudio, setQueueingAudio] = useState(false);
-  // The saving of the audio is a task: it goes on when the page is left.
   const { tasks, refresh: refreshTasks } = useTasks();
   const savingAudio = tasks.find((task) => task.kind === 'recap-audio' && task.recapId === recapId && !task.finishedAt && task.status !== 'scheduled');
   const exporting = queueingAudio || Boolean(savingAudio);
@@ -107,7 +106,6 @@ export function VoiceoverEditor({
   const player = useMeetingPlayer();
   const ownBlock = useCallback(
     (block: { recapId: string; voiceoverId?: string } | null | undefined) => Boolean(
-      // A meeting page plays the recap's first voiceover without naming it.
       block && block.recapId === recapId && (block.voiceoverId ? block.voiceoverId === voiceoverId : primary),
     ),
     [recapId, voiceoverId, primary],
@@ -123,7 +121,6 @@ export function VoiceoverEditor({
     }
   }, [lastReadyBlock, ownBlock]);
 
-  // Stress marks help only the TTS model that reads them.
   useEffect(() => {
     let cancelled = false;
     void invoke<{ model: string; voice: string }>('tts_get_status').then(
@@ -137,7 +134,6 @@ export function VoiceoverEditor({
     return () => { cancelled = true; };
   }, []);
 
-  // The recap's settings may add voices: a paragraph can take any of them.
   useEffect(() => {
     let cancelled = false;
     void invoke<TtsVoice[]>('tts_list_voices').then(
@@ -160,7 +156,6 @@ export function VoiceoverEditor({
   const text = useMemo(() => blockEdits.size ? applyRecapEdits(draft, blockEdits.values()) : draft, [draft, blockEdits]);
   const activeIndex = Math.min(selectedIndex, blocks.length - 1);
   const settingsOpen = settingsIndex !== null && settingsIndex < blocks.length;
-  // The speech saved whole belongs to the text the recap had then: its first voiceover.
   const wholeAudio = primary ? audio : null;
   const playback = useTrackPlayback({
     meetingId: recapId,
@@ -189,13 +184,11 @@ export function VoiceoverEditor({
   const otherSessionDocked = Boolean(player?.started && !ownsSession);
   useSpaceToggle(Boolean(recapPlayback?.isAvailable && !otherSessionDocked), recapPlayback?.toggle);
 
-  // The page asks before leaving a text with changes not saved.
   const saveRef = useRef(save);
   saveRef.current = save;
   guardRef.current = { dirty: text !== savedText, save: () => saveRef.current() };
   useEffect(() => () => { guardRef.current = null; }, [guardRef]);
 
-  // The pronunciation dictionary changes what the blocks say, as the options do.
   const [pronunciation, setPronunciation] = useState(0);
   useEffect(() => {
     const changed = () => setPronunciation((version) => version + 1);
@@ -203,7 +196,6 @@ export function VoiceoverEditor({
     return () => window.removeEventListener(PRONUNCIATION_CHANGE_EVENT, changed);
   }, []);
 
-  // Each combination of the voicing settings keeps its own audio.
   const optionsKey = `${pronunciation}-${speechOptions.stress}-${speechOptions.yo}-${speechOptions.normalizeText}-${speechOptions.evenLoudness}-${ttsVoice}`;
   const [readyFor, setReadyFor] = useState(optionsKey);
   if (readyFor !== optionsKey) {
@@ -211,7 +203,6 @@ export function VoiceoverEditor({
     setReadyTexts(new Set());
   }
 
-  // A paragraph playing was voiced with the settings before: play anew with the new ones.
   const closePlayer = player?.close;
   const playingThisRecap = Boolean(playingBlock);
   const playingRef = useRef(playingThisRecap);
@@ -223,8 +214,6 @@ export function VoiceoverEditor({
     if (playingRef.current) closePlayer?.();
   }, [optionsKey, closePlayer]);
 
-  // The paragraph playing changed (its voice or expression): play its new version once
-  // the choice settles, or stop while its text is being typed.
   const changedIndex = playingBlock && player?.isPlaying && blockTexts[playingBlock.index] !== playingBlock.text
     ? playingBlock.index
     : null;
@@ -263,7 +252,6 @@ export function VoiceoverEditor({
     };
   }, [blockTexts, format, speechOptions, ttsVoice, pronunciation]);
 
-  // With stress marks on, each paragraph shows what the model is given: the marks and the «ё».
   const showStress = format === 'paragraphs' && speechOptions.stress && readsStressMarks(ttsModel);
   const [spokenTexts, setSpokenTexts] = useState(new Map<string, string>());
   useEffect(() => {
@@ -285,7 +273,6 @@ export function VoiceoverEditor({
 
   function changeFormat(next: RecapFormat) {
     if (next === format) return;
-    // The Text tab keeps its own Save: leaving it with changes asks first.
     if (format === 'text' && text !== savedText) {
       setLeavingTo(next);
       return;
@@ -672,7 +659,6 @@ export function VoiceoverEditor({
                   const label = t('Block {number}', { number: index + 1 });
                   const editing = editingIndex === index;
                   const spoken = blockTexts[index];
-                  // Playing or paused: the player holds this block, and its stop shows.
                   const current = blockPlaying(index, spoken);
                   const playing = current && player?.isPlaying;
                   const loading = playing && player.buffering && player.duration === 0;
@@ -811,7 +797,6 @@ export function VoiceoverEditor({
                           aria-pressed={index === activeIndex}
                           onClick={() => {
                             setSelectedIndex(index);
-                            // A click on the text pauses the recap's reading, wherever it is.
                             if (playingBlock && player?.isPlaying) player.pause();
                           }}
                           onDoubleClick={() => beginBlockEdit(index)}

@@ -1,13 +1,4 @@
-// audio/transcription/provider.rs
-//
-// Defines the unified TranscriptionProvider trait and common types for all
-// transcription engines (Whisper, Parakeet, future providers).
-
 use async_trait::async_trait;
-
-// ============================================================================
-// TRANSCRIPTION PROVIDER TRAIT & ERROR TYPES
-// ============================================================================
 
 /// Granular error types for transcription operations
 #[derive(Debug, Clone)]
@@ -41,7 +32,7 @@ impl std::error::Error for TranscriptionError {}
 #[derive(Debug, Clone)]
 pub struct TranscriptResult {
     pub text: String,
-    pub confidence: Option<f32>, // None if provider doesn't support confidence scores
+    pub confidence: Option<f32>,
     pub is_partial: bool,
     /// Times in seconds from the start of the provider audio.
     pub words: Vec<crate::audio::word_timing::WordTiming>,

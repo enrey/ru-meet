@@ -48,12 +48,6 @@ const ENROLL_CONSISTENCY: f32 = 0.45;
 const MATCH_MIN_CLIP_SECONDS: f64 = 1.5;
 const MATCH_MAX_CLIPS: usize = 6;
 const MATCH_MIN_CLIPS: usize = 2;
-// Preliminary thresholds for WeSpeaker ResNet34 cosine similarity. On four
-// speakrs-diarized meetings (`voiceprint_report` below) one voice scored
-// 0.80-0.87 against its profile from another meeting, different people
-// 0.0-0.2, and 0.4-0.65 was ambiguous. The primary goal is that suggested
-// names are right, so these err on abstaining; retune them on more meetings
-// with known and new participants.
 /// Mean similarity of the speaker's fragments to the best profile.
 const SUGGEST_THRESHOLD: f32 = 0.6;
 /// How far the best profile must lead the second one.
@@ -98,7 +92,6 @@ pub(crate) fn clean_intervals(turns: &[SpeakerTurn], speaker: &str, min_seconds:
         .map(|turn| (turn.start.max(0.0), turn.end))
         .collect();
     own.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // Engines may split one utterance into touching turns.
     let mut merged: Vec<(f64, f64)> = Vec::new();
     for (start, end) in own {
         match merged.last_mut() {
@@ -230,7 +223,6 @@ pub(crate) fn suggest(fragments: &[Vec<f32>], profiles: &[Vec<f32>]) -> Option<(
     let mut ranked: Vec<usize> = (0..profiles.len()).collect();
     ranked.sort_by(|&a, &b| mean[b].total_cmp(&mean[a]));
     let best = ranked[0];
-    // A single profile still has to clear the absolute threshold.
     if !(mean[best] >= SUGGEST_THRESHOLD) {
         return None;
     }
@@ -430,7 +422,6 @@ pub async fn remember_voice<R: Runtime>(
         None => validate_name(name.as_deref().unwrap_or_default())?,
     };
 
-    // Only fragments the app itself offered: single-speaker, not `Others`.
     let candidates = enrollment_clips(pool, &meeting_id, &speaker).await?;
     if clips.iter().any(|clip| !candidates.iter().any(|candidate| {
         (candidate.start - clip.start).abs() < 1e-6 && (candidate.end - clip.end).abs() < 1e-6
@@ -678,7 +669,6 @@ pub async fn delete_voice_profile<R: Runtime>(
         .map_err(|error| error.to_string())?;
     let _ = app.emit("voice-library-updated", ());
     let _ = app.emit("voice-suggestions-updated", serde_json::json!({}));
-    // Without this voice another profile may now lead clearly enough.
     queue_library_matching(app);
     Ok(())
 }
@@ -911,7 +901,6 @@ async fn compute_suggestions<R: Runtime>(
     speakers.sort_unstable();
     speakers.dedup();
     let link_of = |speaker: &str| links.iter().find(|link| link.speaker == speaker);
-    // Links left as they are: confirmed ones, and pending ones unless rechecked.
     let kept = |link: &SpeakerProfileLink| {
         link.status == STATUS_CONFIRMED || (link.status == STATUS_SUGGESTED && recheck == Recheck::KeepPending)
     };
@@ -934,7 +923,6 @@ async fn compute_suggestions<R: Runtime>(
         let mut embeddings = clip_embeddings(app, meeting_id, audio, flat).await?.into_iter();
         for (speaker, clips) in &wanted {
             let fragments: Vec<Vec<f32>> = embeddings.by_ref().take(clips.len()).flatten().collect();
-            // The person the user said this is not stays out of the race.
             let rejected = link_of(speaker)
                 .filter(|link| link.status == STATUS_REJECTED)
                 .map(|link| link.profile_id.as_str());
@@ -951,8 +939,6 @@ async fn compute_suggestions<R: Runtime>(
         links.iter().filter(|link| kept(link)).map(|link| link.profile_id.as_str()),
     );
 
-    // Diarization may have rerun while the worker was busy; then these
-    // labels mean other people and the newer run computes its own.
     if TranscriptsRepository::get_speaker_turns(pool, meeting_id)
         .await?
         .iter()
@@ -1021,14 +1007,10 @@ mod tests {
         let stranger = unit(&[0.1, 0.1, 1.0]);
 
         assert_eq!(suggest(&[near_anna.clone(), near_anna.clone()], &[anna.clone(), igor.clone()]).map(|s| s.0), Some(0));
-        // A new colleague is left anonymous, even with a one-profile library.
         assert_eq!(suggest(&[stranger.clone(), stranger.clone()], &[anna.clone()]), None);
-        // One fragment is not enough.
         assert_eq!(suggest(&[near_anna.clone()], &[anna.clone()]), None);
-        // Two similar profiles: abstain.
         let anna_twin = unit(&[0.98, 0.0, 0.2]);
         assert_eq!(suggest(&[near_anna.clone(), near_anna.clone()], &[anna.clone(), anna_twin]), None);
-        // Fragments that disagree (overlapping voices) abstain.
         let mixed = [near_anna.clone(), stranger.clone(), stranger];
         assert_eq!(suggest(&mixed, &[anna]), None);
     }
@@ -1038,7 +1020,6 @@ mod tests {
         let suggestion = |speaker: &str, profile: &str, similarity: f64| {
             (speaker.to_owned(), profile.to_owned(), similarity)
         };
-        // "andrey" already belongs to a speaker of this meeting.
         let kept = one_speaker_per_profile(
             vec![
                 suggestion("Speaker 2", "anna", 0.7),
@@ -1138,8 +1119,6 @@ mod tests {
         TranscriptsRepository::rename_speaker(&pool, &named, "Speaker 1", "Игорь").await.unwrap();
         assert_eq!(meetings_to_match(&pool).await.unwrap(), [open.clone()]);
 
-        // A pending suggestion waits for the user and is not searched again;
-        // after a rejection another person may still be found.
         let anna = VoiceprintRepository::create_profile(&pool, "Анна").await.unwrap();
         let boris = VoiceprintRepository::create_profile(&pool, "Борис").await.unwrap();
         VoiceprintRepository::replace_suggestions(
@@ -1154,8 +1133,6 @@ mod tests {
         VoiceprintRepository::set_link(&pool, &open, "Speaker 2", &boris, STATUS_REJECTED, None).await.unwrap();
         assert_eq!(meetings_to_match(&pool).await.unwrap(), [open.clone()]);
 
-        // A library pass keeps pending suggestions, replaces the rejection
-        // with another person, and never brings the rejected one back.
         VoiceprintRepository::replace_suggestions(
             &pool,
             &open,
@@ -1189,7 +1166,6 @@ mod tests {
         VoiceprintRepository::add_samples(&pool, &anna, EXTRACTOR, &meeting, &[NewSample { embedding: vec![1.0, 0.0], start: 0.0, end: 5.0 }])
             .await
             .unwrap();
-        // Remembering the same interval again replaces, never duplicates.
         VoiceprintRepository::add_samples(&pool, &anna, EXTRACTOR, &meeting, &[NewSample { embedding: vec![0.0, 1.0], start: 0.0, end: 5.0 }])
             .await
             .unwrap();
@@ -1208,18 +1184,13 @@ mod tests {
             [("Speaker 2", STATUS_SUGGESTED, false), ("Анна", STATUS_CONFIRMED, true)],
             "a suggestion never replaces a confirmed link"
         );
-        // A manual name replaces a pending suggestion.
         TranscriptsRepository::rename_speaker(&pool, &meeting, "Speaker 2", "Игорь").await.unwrap();
         assert_eq!(VoiceprintRepository::meeting_links(&pool, &meeting).await.unwrap().len(), 1);
 
-        // Re-diarization with the same intervals keeps the confirmed name;
-        // renumbered speakers drop suggestions and rejections.
         VoiceprintRepository::set_link(&pool, &meeting, "Speaker 3", &other_anna, STATUS_REJECTED, None).await.unwrap();
         TranscriptsRepository::apply_speaker_turns(&pool, &meeting, &turns).await.unwrap();
         let links = VoiceprintRepository::meeting_links(&pool, &meeting).await.unwrap();
         assert_eq!(links.iter().map(|l| l.speaker.as_str()).collect::<Vec<_>>(), ["Анна"]);
-        // Different intervals (another engine): names follow the speech they
-        // overlap, so the confirmed name and its link stay.
         TranscriptsRepository::apply_speaker_turns(&pool, &meeting, &[turn(0.0, 9.0, "Speaker 1"), turn(9.0, 30.0, "Speaker 2")])
             .await
             .unwrap();
@@ -1235,7 +1206,6 @@ mod tests {
         speakers.dedup();
         assert_eq!(speakers, ["Анна", "Игорь"]);
 
-        // Forgetting a voice removes its samples and links only.
         VoiceprintRepository::delete_profile(&pool, &anna).await.unwrap();
         assert_eq!(VoiceprintRepository::list_profiles(&pool, EXTRACTOR).await.unwrap().len(), 1);
     }

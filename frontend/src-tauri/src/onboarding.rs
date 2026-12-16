@@ -33,15 +33,13 @@ fn default_true() -> bool {
     true
 }
 fn default_diarization_engine() -> String {
-    // New users get the most accurate speaker count; the engine default for
-    // everything else stays polyvoice (`audio::diarization`).
     "speakrs-pyannote-wespeaker".to_string()
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct ModelStatus {
-    pub parakeet: String, // "downloaded" | "not_downloaded" | "downloading"
-    pub summary: String,  // Generic field for summary model (Qwen 3.5 or legacy Gemma variants)
+    pub parakeet: String,
+    pub summary: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_summary_model: Option<String>,
 }
@@ -59,7 +57,7 @@ impl Default for OnboardingStatus {
             diarization_engine: default_diarization_engine(),
             model_status: ModelStatus {
                 parakeet: "not_downloaded".to_string(),
-                summary: "not_downloaded".to_string(), // Changed from gemma
+                summary: "not_downloaded".to_string(),
                 selected_summary_model: None,
             },
             last_updated: chrono::Utc::now().to_rfc3339(),
@@ -69,8 +67,7 @@ impl Default for OnboardingStatus {
 
 /// Load onboarding status from store
 pub async fn load_onboarding_status<R: Runtime>(app: &AppHandle<R>) -> Result<OnboardingStatus> {
-    // Try to load from Tauri store
-    let store = match app.store(crate::portable::store_path("onboarding-status.json")) {
+    let store = match app.store(crate::paths::store_path("onboarding-status.json")) {
         Ok(store) => store,
         Err(e) => {
             warn!("Failed to access onboarding store: {}, using defaults", e);
@@ -78,7 +75,6 @@ pub async fn load_onboarding_status<R: Runtime>(app: &AppHandle<R>) -> Result<On
         }
     };
 
-    // Try to get the status from store
     let status = if let Some(value) = store.get("status") {
         match serde_json::from_value::<OnboardingStatus>(value.clone()) {
             Ok(s) => {
@@ -114,23 +110,18 @@ pub async fn save_onboarding_status<R: Runtime>(
         status.current_step, status.completed
     );
 
-    // Get or create store
     let store = app
-        .store(crate::portable::store_path("onboarding-status.json"))
+        .store(crate::paths::store_path("onboarding-status.json"))
         .map_err(|e| anyhow::anyhow!("Failed to access onboarding store: {}", e))?;
 
-    // Update last_updated timestamp
     let mut status = status.clone();
     status.last_updated = chrono::Utc::now().to_rfc3339();
 
-    // Serialize status to JSON value
     let status_value = serde_json::to_value(&status)
         .map_err(|e| anyhow::anyhow!("Failed to serialize onboarding status: {}", e))?;
 
-    // Save to store
     store.set("status", status_value);
 
-    // Persist to disk
     store
         .save()
         .map_err(|e| anyhow::anyhow!("Failed to save onboarding store to disk: {}", e))?;
@@ -144,13 +135,11 @@ pub async fn reset_onboarding_status<R: Runtime>(app: &AppHandle<R>) -> Result<(
     info!("Resetting onboarding status");
 
     let store = app
-        .store(crate::portable::store_path("onboarding-status.json"))
+        .store(crate::paths::store_path("onboarding-status.json"))
         .map_err(|e| anyhow::anyhow!("Failed to access onboarding store: {}", e))?;
 
-    // Clear the status key
     store.delete("status");
 
-    // Persist deletion to disk
     store
         .save()
         .map_err(|e| anyhow::anyhow!("Failed to save onboarding store after reset: {}", e))?;
@@ -168,10 +157,8 @@ pub async fn get_onboarding_status<R: Runtime>(
         .await
         .map_err(|e| format!("Failed to load onboarding status: {}", e))?;
 
-    // Return None if it's the default (never saved before)
-    // Check if we have any saved data by seeing if the store has the key
     let store = app
-        .store(crate::portable::store_path("onboarding-status.json"))
+        .store(crate::paths::store_path("onboarding-status.json"))
         .map_err(|e| format!("Failed to access store: {}", e))?;
 
     if store.get("status").is_none() {
@@ -210,7 +197,6 @@ pub async fn complete_onboarding<R: Runtime>(
         crate::audio::diarization::DiarizationSettings {
             enabled: download_diarization,
             engine: diarization_engine.clone(),
-            // Onboarding does not ask about this; take the shipped default.
             ..Default::default()
         },
     )?;
@@ -219,17 +205,14 @@ pub async fn complete_onboarding<R: Runtime>(
         transcription_provider
     );
 
-    // Step 1: Save model configuration to SQLite database FIRST
     let pool = state.db_manager.pool();
 
-    // Onboarding always uses builtin-ai (local LLM)
     if let Some(ref model) = model {
         SettingsRepository::save_model_config(pool, "builtin-ai", model, "large-v3", None)
             .await
             .map_err(|e| format!("Failed to save builtin-ai model config: {}", e))?;
     }
 
-    // Save transcription model config (parakeet provider) - always parakeet
     if let Err(e) = SettingsRepository::save_transcript_config(
         pool,
         &transcription_provider,
@@ -249,13 +232,12 @@ pub async fn complete_onboarding<R: Runtime>(
         transcription_provider
     );
 
-    // Step 2: Only NOW mark onboarding as complete (after DB operations succeed)
     let mut status = load_onboarding_status(&app)
         .await
         .map_err(|e| format!("Failed to load onboarding status: {}", e))?;
 
     status.completed = true;
-    status.current_step = 4; // Max step (4 on macOS with permissions, 3 on other platforms)
+    status.current_step = 4;
     status.transcription_provider = transcription_provider;
     status.download_transcription = download_transcription;
     status.download_summary = download_summary;

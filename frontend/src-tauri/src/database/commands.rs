@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::manager;
 use ru_meet_storage::Storage;
-use crate::state::{AppState, DatabaseStartupStatus};
+use crate::state::{AppState, DatabaseStartupError, DatabaseStartupStatus};
 
 #[derive(Serialize)]
 pub struct DatabaseCheckResult {
@@ -18,38 +18,8 @@ pub struct DatabaseCheckResult {
 #[tauri::command]
 pub fn get_database_startup_error(
     status: tauri::State<'_, DatabaseStartupStatus>,
-) -> Option<String> {
+) -> Option<DatabaseStartupError> {
     status.error()
-}
-
-fn backup_database_files(app: &AppHandle) -> Result<Vec<PathBuf>, String> {
-    let app_data_dir = crate::portable::app_data_dir(app)
-        .map_err(|e| format!("Failed to get app data directory: {}", e))?;
-    let timestamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
-    let mut backups = Vec::new();
-
-    for name in [
-        "meeting_minutes.sqlite",
-        "meeting_minutes.sqlite-wal",
-        "meeting_minutes.sqlite-shm",
-    ] {
-        let source = app_data_dir.join(name);
-        if !source.exists() {
-            continue;
-        }
-
-        let backup = app_data_dir.join(format!("{}.backup-{}", name, timestamp));
-        std::fs::rename(&source, &backup).map_err(|e| {
-            format!(
-                "Failed to preserve database file {}: {}",
-                source.display(),
-                e
-            )
-        })?;
-        backups.push(backup);
-    }
-
-    Ok(backups)
 }
 
 async fn finish_fresh_database_initialization(
@@ -144,7 +114,6 @@ pub async fn detect_legacy_database(selected_path: String) -> Result<Option<Stri
 
     info!("Detecting legacy database from path: {}", selected_path);
 
-    // Case 1: User selected the .db file directly
     if path.is_file() {
         if let Some(extension) = path.extension() {
             if extension == "db" {
@@ -154,7 +123,6 @@ pub async fn detect_legacy_database(selected_path: String) -> Result<Option<Stri
         }
     }
 
-    // Case 2: User selected directory containing meeting_minutes.db
     if path.is_dir() {
         let direct_db = path.join("meeting_minutes.db");
         if direct_db.exists() && direct_db.is_file() {
@@ -163,7 +131,6 @@ pub async fn detect_legacy_database(selected_path: String) -> Result<Option<Stri
             return Ok(Some(db_path));
         }
 
-        // Case 3: User selected root repo (check backend subdirectory)
         let backend_db = path.join("backend").join("meeting_minutes.db");
         if backend_db.exists() && backend_db.is_file() {
             let db_path = backend_db.to_string_lossy().to_string();
@@ -179,7 +146,7 @@ pub async fn detect_legacy_database(selected_path: String) -> Result<Option<Stri
 /// Check for legacy database in the default app data directory
 #[tauri::command]
 pub async fn check_default_legacy_database(app: AppHandle) -> Result<Option<String>, String> {
-    let app_data_dir = crate::portable::app_data_dir(&app)
+    let app_data_dir = crate::paths::app_data_dir(&app)
         .map_err(|e| format!("Failed to get app data dir: {}", e))?;
 
     let legacy_db = app_data_dir.join("meeting_minutes.db");
@@ -203,15 +170,12 @@ pub async fn check_homebrew_database(path: String) -> Result<Option<DatabaseChec
 
     info!("Checking for Homebrew database at: {}", path);
 
-    // Check if file exists and is a regular file
     if db_path.exists() && db_path.is_file() {
-        // Get file metadata to check size
         match std::fs::metadata(&db_path) {
             Ok(metadata) => {
                 let size = metadata.len();
                 info!("Found Homebrew database: {} ({} bytes)", path, size);
 
-                // Only consider it valid if it has content (not empty)
                 if size > 0 {
                     Ok(Some(DatabaseCheckResult { exists: true, size }))
                 } else {
@@ -241,7 +205,6 @@ pub async fn import_and_initialize_database(
         legacy_db_path
     );
 
-    // Import and get initialized manager
     let db_manager = manager::import_legacy_database(&app, &legacy_db_path)
         .await
         .map_err(|e| {
@@ -249,12 +212,10 @@ pub async fn import_and_initialize_database(
             format!("Failed to import database: {}", e)
         })?;
 
-    // Update app state with the new manager
     app.manage(AppState { db_manager });
 
     info!("Legacy database imported and initialized successfully");
 
-    // Emit event to notify frontend that database is ready
     app.emit("database-initialized", ())
         .map_err(|e| format!("Failed to emit database-initialized event: {}", e))?;
 
@@ -280,35 +241,10 @@ pub async fn initialize_fresh_database(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Preserve a database that failed startup and create a completely empty one.
-/// This is intentionally separate from normal first-launch initialization: it
-/// must not auto-import a legacy database after the user chose a reset.
-#[tauri::command]
-pub async fn backup_and_reinitialize_database(app: AppHandle) -> Result<Vec<String>, String> {
-    if app.try_state::<AppState>().is_some() {
-        return Err("Database is already available; refusing to reset it".to_string());
-    }
-
-    let backups = backup_database_files(&app)?;
-    let db_manager = manager::open_empty(&app)
-        .await
-        .map_err(|e| format!("Failed to create replacement database: {}", e))?;
-    finish_fresh_database_initialization(&app, db_manager).await?;
-
-    info!(
-        "Database reinitialized; preserved {} file(s)",
-        backups.len()
-    );
-    Ok(backups
-        .into_iter()
-        .map(|path| path.to_string_lossy().to_string())
-        .collect())
-}
-
 /// Get the database directory path
 #[tauri::command]
 pub async fn get_database_directory(app: AppHandle) -> Result<String, String> {
-    let app_data_dir = crate::portable::app_data_dir(&app)
+    let app_data_dir = crate::paths::app_data_dir(&app)
         .map_err(|e| format!("Failed to get app data dir: {}", e))?;
 
     Ok(app_data_dir.to_string_lossy().to_string())
@@ -317,10 +253,9 @@ pub async fn get_database_directory(app: AppHandle) -> Result<String, String> {
 /// Open the database folder in the system file explorer
 #[tauri::command]
 pub async fn open_database_folder(app: AppHandle) -> Result<(), String> {
-    let app_data_dir = crate::portable::app_data_dir(&app)
+    let app_data_dir = crate::paths::app_data_dir(&app)
         .map_err(|e| format!("Failed to get app data dir: {}", e))?;
 
-    // Ensure directory exists before trying to open it
     if !app_data_dir.exists() {
         std::fs::create_dir_all(&app_data_dir)
             .map_err(|e| format!("Failed to create directory: {}", e))?;

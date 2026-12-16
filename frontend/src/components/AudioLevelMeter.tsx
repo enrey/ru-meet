@@ -1,9 +1,9 @@
 import React from 'react';
 
 interface AudioLevelMeterProps {
-  rmsLevel: number;    // 0.0 to 1.0
-  peakLevel: number;   // 0.0 to 1.0
-  isActive: boolean;   // Whether audio is being detected
+  rmsLevel: number;
+  peakLevel: number;
+  isActive: boolean;
   deviceName: string;
   className?: string;
   size?: 'small' | 'medium' | 'large';
@@ -37,8 +37,6 @@ export function AudioLevelMeter({
   className = '',
   size = 'medium'
 }: AudioLevelMeterProps) {
-  // Convert the linear PCM amplitude to the standard digital-audio scale.
-  // The bar covers -60 dBFS (silence/noise floor) through 0 dBFS (clipping).
   const normalizedRms = Math.max(0, Math.min(1, rmsLevel));
   const normalizedPeak = Math.max(0, Math.min(1, peakLevel));
   const rmsDbfs = levelToDbfs(normalizedRms);
@@ -48,7 +46,6 @@ export function AudioLevelMeter({
   const rmsColor = getLevelColor(rmsDbfs);
   const peakColor = getLevelColor(peakDbfs);
 
-  // Size variants
   const sizeClasses = {
     small: {
       container: 'h-2',
@@ -71,25 +68,20 @@ export function AudioLevelMeter({
 
   return (
     <div className={`flex items-center space-x-2 ${className}`}>
-      {/* Device activity indicator */}
       <div className={`w-2 h-2 rounded-full ${
         isActive ? 'bg-green-400 animate-pulse' : 'bg-slate-300'
       }`} title={`${deviceName} - ${isActive ? 'Active' : 'Inactive'}`} />
 
-      {/* Level meter container */}
       <div
         className={`flex-1 ${sizes.container} relative`}
         title={`RMS ${formatDbfs(rmsDbfs)}, peak ${formatDbfs(peakDbfs)}`}
       >
-        {/* Background */}
         <div className="w-full h-full bg-slate-200 rounded-sm overflow-hidden">
-          {/* RMS level bar (main level) */}
           <div
             className={`${sizes.meter} ${rmsColor} transition-all duration-150 ease-out rounded-sm`}
             style={{ width: `${rmsPercent}%` }}
           />
 
-          {/* Peak level indicator (thin line) */}
           {peakPercent > rmsPercent && (
             <div
               className={`absolute top-0 bottom-0 w-0.5 ${peakColor} transition-all duration-75`}
@@ -98,7 +90,6 @@ export function AudioLevelMeter({
           )}
         </div>
 
-        {/* Reference marks: -24, -12 and -6 dBFS. */}
         {[-24, -12, -6].map(dbfs => (
           <div
             key={dbfs}
@@ -108,7 +99,6 @@ export function AudioLevelMeter({
         ))}
       </div>
 
-      {/* RMS value; 0 dBFS is the digital clipping ceiling. */}
       <div className={`${sizes.text} text-slate-600 font-mono min-w-[5.25rem] text-right`}>
         {formatDbfs(rmsDbfs)}
       </div>
@@ -123,7 +113,6 @@ interface CompactAudioLevelMeterProps {
   className?: string;
 }
 
-// Compact version for inline display in dropdowns
 export function CompactAudioLevelMeter({
   rmsLevel,
   peakLevel,
@@ -136,12 +125,10 @@ export function CompactAudioLevelMeter({
 
   return (
     <div className={`flex items-center space-x-1 ${className}`}>
-      {/* Activity dot */}
       <div className={`w-1.5 h-1.5 rounded-full ${
         isActive ? 'bg-green-400' : 'bg-slate-300'
       }`} />
 
-      {/* Mini meter */}
       <div className="w-8 h-1.5 bg-slate-200 rounded-sm overflow-hidden">
         <div
           className={`h-full ${getLevelColor(rmsDbfs)} transition-all duration-150`}

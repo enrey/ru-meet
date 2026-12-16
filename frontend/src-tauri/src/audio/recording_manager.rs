@@ -28,28 +28,6 @@ pub(crate) enum RecordingStartError {
     Other(#[from] anyhow::Error),
 }
 
-// ============================================================================
-// macOS Core Audio "pre-wake" — ported from feat/audio-device-handling
-// (commit 8bf6af8b, with refinements from d266feac + 7107adc7 + a10f8e55).
-// ============================================================================
-//
-// When a macOS Mac has a Bluetooth device as the active audio output, the
-// built-in audio hardware unit — and, crucially, the BT audio connection
-// itself — can sit in a low-power state where registered IO procs do not
-// fire even though `AudioDeviceStart` returned `noErr`. The symptom is a
-// 60–90 second "silent" period at recording start (or during a disconnect
-// fallback) where the mic is technically capturing but no samples reach
-// the pipeline, until something nudges Core Audio back to life.
-//
-// The workaround, empirically validated by Sujith in the audio-device-
-// handling branch: briefly play 300 ms of digital silence through the
-// output device by name. The name-based enumeration is itself part of the
-// fix ("enumeration wake" — it forces the HAL to bring the device out of
-// its idle power state). The subsequent `stream.play()` on the output
-// activates the hardware unit fully, at which point the built-in mic's
-// IO proc starts firing normally. Total cost: ~300 ms added to recording
-// start, ~150 ms added to the disconnect-fallback hot-swap path.
-
 #[cfg(target_os = "macos")]
 const AUDIO_WAKE_DURATION: Duration = Duration::from_millis(300);
 
@@ -92,8 +70,6 @@ fn wake_audio_connection_sync(speaker_device_name: &str) -> Result<()> {
             None,
         )?,
         cpal::SampleFormat::I16 => {
-            // BT HFP mode frequently picks I16 for the output config — without
-            // this branch the wake would error out exactly when we need it most.
             output_device.build_output_stream(
                 &config.into(),
                 |data: &mut [i16], _: &cpal::OutputCallbackInfo| {
@@ -150,9 +126,6 @@ pub async fn wake_audio_connection_for_swap(speaker_device_name: &str) -> Result
     tokio::task::spawn_blocking(move || {
         info!("[AUDIO_WAKE] Hot-swap wake via speaker: '{}'", name);
         let host = cpal::default_host();
-        // Try the specified device first, fall back to default output. During
-        // a BT disconnect the original output device name may no longer
-        // enumerate, so the fallback is what actually runs in practice.
         let (output_device, config) = host
             .output_devices()?
             .find(|d| d.name().ok().as_deref() == Some(&*name))
@@ -239,8 +212,6 @@ impl RecordingManager {
         }
     }
 
-    // Remove app handle storage for now - will be passed directly when saving
-
     /// Start recording with specified devices
     ///
     /// On macOS, the command entry points wake audio and verify microphone
@@ -259,25 +230,17 @@ impl RecordingManager {
     ) -> std::result::Result<mpsc::UnboundedReceiver<AudioChunk>, RecordingStartError> {
         info!("Starting recording manager (auto_save: {})", auto_save);
 
-        // Set up transcription channel
         let (transcription_sender, transcription_receiver) =
             mpsc::unbounded_channel::<AudioChunk>();
         let (recording_sender, recording_receiver) = mpsc::unbounded_channel::<RecordingFrame>();
 
-        // Start recording state first
         self.state.start_recording()?;
 
-        // The folder comes before capture: without it the audio would only
-        // be lost at stop time, after the user believed it was recorded.
         if let Err(error) = self.recording_saver.prepare_folder(auto_save) {
             self.state.stop_recording();
             return Err(RecordingStartError::Other(error));
         }
 
-        // Get device information for adaptive mixing
-        // The pipeline uses device kind (Bluetooth vs Wired) to apply adaptive buffering:
-        // - Bluetooth: Larger buffers (80-200ms) to handle jitter
-        // - Wired: Smaller buffers (20-50ms) for low latency
         let (mic_name, mic_kind) = if let Some(ref mic) = microphone_device {
             let device_kind =
                 super::device_detection::InputDeviceKind::detect(&mic.name, 512, 48000);
@@ -300,15 +263,12 @@ impl RecordingManager {
             )
         };
 
-        // Start the audio processing pipeline with FFmpeg adaptive mixer
-        // Pipeline will: 1) Mix mic+system audio with adaptive buffering, 2) Send mixed to recording_sender,
-        // 3) Apply VAD and send speech segments to transcription
         if let Err(error) = self.pipeline_manager.start(
             self.state.clone(),
             transcription_sender,
-            0,                      // Ignored - using dynamic sizing internally
-            48000,                  // 48kHz sample rate
-            Some(recording_sender), // CRITICAL: Pass recording sender to receive pre-mixed audio
+            0,
+            48000,
+            Some(recording_sender),
             mic_name,
             mic_kind,
             sys_name,
@@ -326,20 +286,15 @@ impl RecordingManager {
             system_device.as_ref().map(|d| d.name.clone()),
         );
 
-        // Give the pipeline a moment to fully initialize before starting streams
         tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
-        // Start audio streams - they send RAW unmixed chunks to pipeline for mixing
-        // Pipeline handles mixing and distribution to both recording and transcription
         self.stream_manager
             .start_streams(microphone_device.clone(), system_device.clone(), None)
             .await?;
 
-        // Start device monitoring to detect disconnects
         if let Some(ref mut monitor) = self.device_monitor {
             if let Err(e) = monitor.start_monitoring(microphone_device, system_device) {
                 warn!("Failed to start device monitoring: {}", e);
-                // Non-fatal - continue without monitoring
             } else {
                 info!("✅ Device monitoring started");
             }
@@ -357,20 +312,16 @@ impl RecordingManager {
     pub async fn stop_streams_only(&mut self) -> Result<()> {
         info!("Stopping recording streams only");
 
-        // Stop device monitoring
         if let Some(ref mut monitor) = self.device_monitor {
             monitor.stop_monitoring().await;
         }
 
-        // Stop recording state first
         self.state.stop_recording();
 
-        // Stop audio streams
         if let Err(e) = self.stream_manager.stop_streams() {
             error!("Error stopping audio streams: {}", e);
         }
 
-        // Stop audio pipeline
         if let Err(e) = self.pipeline_manager.stop().await {
             error!("Error stopping audio pipeline: {}", e);
         }
@@ -383,8 +334,6 @@ impl RecordingManager {
     pub async fn stop_streams_and_force_flush(&mut self) -> Result<()> {
         info!("🚀 Stopping recording streams with IMMEDIATE pipeline flush");
 
-        // CRITICAL: Stop device monitor FIRST to prevent continuous WASAPI polling on Windows
-        // This fixes the slow shutdown issue where device enumeration runs for 90+ seconds
         if let Some(ref mut monitor) = self.device_monitor {
             info!("Stopping device monitor first...");
             monitor.stop_monitoring().await;
@@ -392,22 +341,17 @@ impl RecordingManager {
 
         self.stopped_duration = self.state.get_active_recording_duration();
 
-        // Stop recording state first - this clears device references
         self.state.stop_recording();
 
-        // Stop audio streams immediately
         if let Err(e) = self.stream_manager.stop_streams() {
             error!("Error stopping audio streams: {}", e);
         }
 
-        // CRITICAL: Force pipeline to flush ALL accumulated audio before stopping
         debug!("💨 Forcing pipeline to flush accumulated audio immediately");
         if let Err(e) = self.pipeline_manager.force_flush_and_stop().await {
             error!("Error during force flush: {}", e);
         }
 
-        // CRITICAL: Full cleanup to release all Arc references and resources
-        // This ensures microphone is released even if Drop is delayed
         self.state.cleanup();
 
         info!("✅ Recording streams stopped with immediate flush completed");
@@ -426,13 +370,11 @@ impl RecordingManager {
     ) -> Result<Option<String>> {
         debug!("Saving recording with transcript chunks");
 
-        // Active duration, read before the stop cleared the state
         let recording_duration = self
             .stopped_duration
             .or_else(|| self.state.get_active_recording_duration());
         info!("Recording duration from state: {:?}s", recording_duration);
 
-        // Save the recording with actual duration
         match self
             .recording_saver
             .stop_and_save(app, recording_duration)
@@ -470,24 +412,19 @@ impl RecordingManager {
     ) -> Result<()> {
         info!("Stopping recording manager");
 
-        // Get recording duration BEFORE stopping (important!)
         let recording_duration = self.state.get_active_recording_duration();
         info!("Recording duration before stop: {:?}s", recording_duration);
 
-        // Stop recording state first
         self.state.stop_recording();
 
-        // Stop audio streams
         if let Err(e) = self.stream_manager.stop_streams() {
             error!("Error stopping audio streams: {}", e);
         }
 
-        // Stop audio pipeline
         if let Err(e) = self.pipeline_manager.stop().await {
             error!("Error stopping audio pipeline: {}", e);
         }
 
-        // Save the recording with actual duration
         match self
             .recording_saver
             .stop_and_save(app, recording_duration)
@@ -501,7 +438,6 @@ impl RecordingManager {
             }
             Err(e) => {
                 error!("Failed to save recording: {}", e);
-                // Don't fail the stop operation if saving fails
             }
         }
 
@@ -640,15 +576,12 @@ impl RecordingManager {
         if self.is_recording() {
             debug!("Stopping recording without saving during cleanup");
 
-            // Stop recording state first
             self.state.stop_recording();
 
-            // Stop audio streams
             if let Err(e) = self.stream_manager.stop_streams() {
                 error!("Error stopping audio streams during cleanup: {}", e);
             }
 
-            // Stop audio pipeline
             if let Err(e) = self.pipeline_manager.stop().await {
                 error!("Error stopping audio pipeline during cleanup: {}", e);
             }
@@ -681,16 +614,6 @@ impl RecordingManager {
         system_name: Option<String>,
     ) {
         self.stream_manager.set_mic_stream(stream);
-        // Notify the device monitor so it tracks the new mic (and updated
-        // system output) instead of the dead ones (M8 fix). BT devices like
-        // AirPods are often both mic AND speaker — when they disconnect, both
-        // monitor entries go stale. `system_name` is the *current* default
-        // output, resolved lock-free in Phase 2 by the caller (do_mic_swap)
-        // so a CoreAudio stall can't happen under the RecordingSession lock;
-        // `state.get_system_device()` still holds the pre-swap
-        // reference (e.g. AirPods) because we don't mutate system_device
-        // during a mic-only hot-swap, which would leave the monitor tracking
-        // the dead name and spamming "missing for N checks".
         if let Some(ref monitor) = self.device_monitor {
             monitor.notify_mic_swapped(device.name.clone(), system_name);
         }
@@ -725,7 +648,6 @@ impl Default for RecordingManager {
 
 impl Drop for RecordingManager {
     fn drop(&mut self) {
-        // Note: Can't call async cleanup in Drop, but streams have their own Drop implementations
         self.state.cleanup();
     }
 }
@@ -736,8 +658,6 @@ mod wake_tests {
 
     #[test]
     fn wake_fails_gracefully_for_unknown_device() {
-        // Nonexistent device name fails at the `find` step — no audio hardware needed.
-        // Asserts the wake is non-fatal (returns Err, does not panic).
         assert!(wake_audio_connection_sync("__no_such_device__").is_err());
     }
 }

@@ -1,13 +1,9 @@
-// Audio device management module
-// Re-exports all device-related functionality to preserve API surface
-
 pub mod configuration;
 pub mod discovery;
 pub mod microphone;
 pub mod platform;
 pub mod speakers;
 
-// Re-export all public functions to preserve existing API
 pub use configuration::{
     get_device_and_config, parse_audio_device, AudioDevice, AudioTranscriptionEngine,
     DeviceControl, DeviceType, LAST_AUDIO_CAPTURE,

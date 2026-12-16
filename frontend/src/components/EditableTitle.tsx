@@ -29,7 +29,6 @@ export const EditableTitle: React.FC<EditableTitleProps> = ({
     }
   };
 
-  // Auto-resize textarea height based on content
   useEffect(() => {
     if (titleInputRef.current && isEditing) {
       titleInputRef.current.style.height = 'auto';
@@ -45,7 +44,6 @@ export const EditableTitle: React.FC<EditableTitleProps> = ({
         onChange={(e) => onChange(e.target.value)}
         onBlur={onFinishEditing}
         onKeyDown={(e) => {
-          // Allow Enter for new line only with Shift key
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             onFinishEditing();

@@ -43,7 +43,6 @@ function readStoredLocale(): Locale {
   }
 }
 
-// Module-level copy so hooks, services and toasts outside React can translate.
 let currentLocale: Locale = readStoredLocale();
 
 export function getLocale(): Locale {
@@ -68,8 +67,6 @@ function translateIn(locale: Locale, key: string, params?: TranslationParams): s
   const entry = DICTIONARIES[locale][key];
   if (typeof entry === 'function') return entry(params ?? {});
   if (entry !== undefined) return interpolate(entry, params);
-  // Backend progress text carries numbers (`Transcribing segment 3 of 10...`),
-  // so it is matched by shape rather than by exact key.
   for (const [pattern, render] of PATTERNS[locale]) {
     const match = pattern.exec(key);
     if (match) return render(...match.slice(1));
@@ -97,7 +94,6 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     document.documentElement.lang = locale;
-    // The tray menu and system notifications are built in Rust.
     invoke('set_ui_language', { language: locale })
       .catch(error => console.warn('Failed to report UI language to the backend:', error));
   }, [locale]);

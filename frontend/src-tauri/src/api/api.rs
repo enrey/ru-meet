@@ -143,8 +143,6 @@ fn meeting_stages<R: Runtime>(
         StageState::None
     });
 
-    // A run in this session says more than the stored turns: it may be
-    // redoing them, or have failed.
     let speakers = match crate::audio::diarization::meeting_job(&row.id) {
         Some(job) if job.in_progress => MeetingStage::new(StageState::Running),
         Some(job) if job.message == crate::audio::diarization::DIARIZATION_FAILED => {
@@ -289,8 +287,6 @@ pub struct SaveTranscriptRequest {
 }
 
 pub use ru_meet_storage::types::TranscriptSegment;
-
-// API Commands for Tauri
 
 #[tauri::command]
 pub async fn api_get_meetings<R: Runtime>(
@@ -457,7 +453,6 @@ pub async fn api_save_model_config<R: Runtime>(
         return Err(e.to_string());
     }
 
-    // Custom OpenAI keeps its API key with the separate connection settings.
     if let Some(key) = api_key {
         if !key.is_empty() && provider != "custom-openai" {
             log_info!("🔑 API key provided, saving...");
@@ -468,9 +463,6 @@ pub async fn api_save_model_config<R: Runtime>(
         }
     }
 
-    // Trigger graceful shutdown of built-in AI sidecar if it's running
-    // This ensures that if the user switched models/providers, the old one is cleaned up
-    // The shutdown happens in the background, so it won't block the UI
     if let Err(e) = crate::summary::summary_engine::client::shutdown_sidecar_gracefully().await {
         log_warn!("Failed to initiate graceful sidecar shutdown: {}", e);
     }
@@ -808,7 +800,6 @@ pub async fn api_get_meeting_transcripts<R: Runtime>(
                     Default::default()
                 });
 
-            // Convert Transcript to MeetingTranscript
             let meeting_transcripts = transcripts
                 .into_iter()
                 .map(|t| MeetingTranscript {
@@ -940,7 +931,6 @@ pub async fn api_save_transcript<R: Runtime>(
         auth_token.is_some()
     );
 
-    // Convert serde_json::Value to TranscriptSegment
     let transcripts_to_save: Vec<TranscriptSegment> = transcripts
         .into_iter()
         .map(|value| serde_json::from_value::<TranscriptSegmentDto>(value).map(TranscriptSegment::from))
@@ -955,7 +945,6 @@ pub async fn api_save_transcript<R: Runtime>(
 
     let pool = state.db_manager.pool();
 
-    // Now, call the repository with the correctly typed data.
     match TranscriptsRepository::save_transcript(
         pool,
         &meeting_title,
@@ -993,7 +982,6 @@ pub async fn open_meeting_folder<R: Runtime>(
 
     let pool = state.db_manager.pool();
 
-    // Get meeting with folder_path
     let meeting: Option<MeetingModel> = MeetingsRepository::get_meeting_metadata(pool, &meeting_id)
         .await
         .map_err(|e| format!("Database error: {}", e))?;
@@ -1003,14 +991,12 @@ pub async fn open_meeting_folder<R: Runtime>(
             if let Some(folder_path) = m.folder_path {
                 log_info!("Opening meeting folder: {}", folder_path);
 
-                // Verify folder exists
                 let path = std::path::Path::new(&folder_path);
                 if !path.exists() {
                     log_warn!("Folder path does not exist: {}", folder_path);
                     return Err(format!("Recording folder not found: {}", folder_path));
                 }
 
-                // Open folder based on OS
                 #[cfg(target_os = "macos")]
                 {
                     std::process::Command::new("open")
@@ -1058,7 +1044,6 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
     } else if cfg!(target_os = "macos") {
         Command::new("open").arg(&url).output()
     } else {
-        // Linux and other Unix-like systems
         Command::new("xdg-open").arg(&url).output()
     };
 
@@ -1067,8 +1052,6 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
         Err(e) => Err(format!("Failed to open URL: {}", e)),
     }
 }
-
-// ===== CUSTOM OPENAI API COMMANDS =====
 
 /// Saves the custom OpenAI configuration
 /// This configuration is stored as JSON and includes endpoint, apiKey, model, and optional parameters
@@ -1085,7 +1068,6 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
 ) -> Result<serde_json::Value, String> {
     log_info!("Custom OpenAI config save requested");
 
-    // Validate required fields
     if endpoint.trim().is_empty() {
         return Err("Endpoint URL is required".to_string());
     }
@@ -1093,12 +1075,10 @@ pub async fn api_save_custom_openai_config<R: Runtime>(
         return Err("Model name is required".to_string());
     }
 
-    // Validate endpoint URL format
     if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
         return Err("Endpoint must start with http:// or https://".to_string());
     }
 
-    // Validate optional numeric parameters
     if let Some(temp) = temperature {
         if !(0.0..=2.0).contains(&temp) {
             return Err("Temperature must be between 0.0 and 2.0".to_string());
@@ -1174,15 +1154,12 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
 ) -> Result<serde_json::Value, String> {
     log_info!("Custom OpenAI connection test requested");
 
-    // Validate endpoint URL format
     if !endpoint.starts_with("http://") && !endpoint.starts_with("https://") {
         return Err("Endpoint must start with http:// or https://".to_string());
     }
 
-    // Build the URL - append /chat/completions to the base endpoint
     let url = format!("{}/chat/completions", endpoint.trim_end_matches('/'));
 
-    // Create a minimal test request
     let test_request = serde_json::json!({
         "model": model,
         "messages": [
@@ -1204,7 +1181,6 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
         .header("Content-Type", "application/json")
         .json(&test_request);
 
-    // Add authorization if API key provided
     if let Some(key) = api_key.filter(|k| !k.trim().is_empty()) {
         request = request.header("Authorization", format!("Bearer {}", key));
     }
@@ -1215,16 +1191,12 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
             let response_text = response.text().await.unwrap_or_default();
 
             if status.is_success() {
-                // Parse response as JSON to verify it's a valid OpenAI-compatible response
                 match serde_json::from_str::<serde_json::Value>(&response_text) {
                     Ok(json) => {
-                        // Verify the response has the expected OpenAI structure
                         if let Some(choices) = json.get("choices") {
                             if let Some(choices_array) = choices.as_array() {
                                 if !choices_array.is_empty() {
-                                    // Verify the first choice has the required message structure
                                     if let Some(first_choice) = choices_array.get(0) {
-                                        // Check if message.content field exists (can be empty string)
                                         let has_message_structure = first_choice
                                             .get("message")
                                             .and_then(|m| {
@@ -1246,7 +1218,6 @@ pub async fn api_test_custom_openai_connection<R: Runtime>(
                             }
                         }
 
-                        // Response was 200 but doesn't match OpenAI format
                         log_warn!(
                             "Custom OpenAI response is not compatible; status={}, response_bytes={}",
                             status,

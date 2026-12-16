@@ -138,8 +138,6 @@ pub async fn get_device_and_config(
             DeviceType::Output => {
                 #[cfg(target_os = "macos")]
                 {
-                    // Use default host for all macOS output devices
-                    // Core Audio backend uses direct cidre API for system capture, not cpal
                     for device in host.output_devices()? {
                         if let Ok(name) = device.name() {
                             if name == audio_device.name {
@@ -154,7 +152,6 @@ pub async fn get_device_and_config(
 
                 #[cfg(target_os = "linux")]
                 {
-                    // For Linux, we use PulseAudio monitor sources for system audio
                     if let Ok(pulse_host) = cpal::host_from_id(cpal::HostId::Alsa) {
                         for device in pulse_host.input_devices()? {
                             if let Ok(name) = device.name() {

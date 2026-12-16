@@ -1,8 +1,40 @@
 use sha2::{Digest, Sha384};
-use sqlx::{migrate::Migrator, Result, SqlitePool};
+use sqlx::migrate::{MigrateError, Migrator};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
+use sqlx::{Connection, Result, SqlitePool};
+use std::path::Path;
+use std::time::Duration;
 
 /// Every migration of the schema, embedded with its exact bytes.
 pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+pub(crate) async fn check_compatibility(path: &Path) -> Result<()> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .busy_timeout(Duration::from_secs(15));
+    let mut connection = SqliteConnection::connect_with(&options).await?;
+    let has_migrations: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations')",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    if !has_migrations {
+        return Ok(());
+    }
+
+    let applied: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version DESC")
+            .fetch_all(&mut connection)
+            .await?;
+    if let Some(version) = applied
+        .into_iter()
+        .find(|version| !MIGRATOR.iter().any(|migration| migration.version == *version))
+    {
+        return Err(MigrateError::VersionMissing(version).into());
+    }
+    Ok(())
+}
 
 /// Reconcile stored migration checksums that differ only by line endings.
 ///
@@ -19,8 +51,6 @@ pub static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 /// sqlx still refuses to run it. Migrations stay immutable; only the
 /// representation of their line breaks is treated as insignificant.
 pub(crate) async fn repair_line_ending_checksums(pool: &SqlitePool) -> Result<()> {
-    // A database that has never been migrated has no table to repair, and
-    // `_sqlx_migrations` is created by the migrator itself further on.
     let Ok(applied) =
         sqlx::query_as::<_, (i64, Vec<u8>)>("SELECT version, checksum FROM _sqlx_migrations")
             .fetch_all(pool)
@@ -40,8 +70,6 @@ pub(crate) async fn repair_line_ending_checksums(pool: &SqlitePool) -> Result<()
             continue;
         }
         if !line_ending_checksums(&migration.sql).contains(stored) {
-            // Not a line-ending difference - the migration really was
-            // edited after it shipped. Leave it for sqlx to reject.
             continue;
         }
 
@@ -82,8 +110,6 @@ mod line_ending_tests {
         let lf = "CREATE TABLE a (\n  id TEXT\n);\n";
         let crlf = "CREATE TABLE a (\r\n  id TEXT\r\n);\r\n";
 
-        // Whichever form this build embedded, the other build's stored
-        // checksum has to be recognized as equivalent.
         let from_lf = line_ending_checksums(lf);
         assert!(from_lf.contains(&Sha384::digest(lf.as_bytes()).to_vec()));
         assert!(from_lf.contains(&Sha384::digest(crlf.as_bytes()).to_vec()));

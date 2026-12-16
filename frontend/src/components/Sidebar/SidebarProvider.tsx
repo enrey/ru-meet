@@ -52,7 +52,6 @@ export interface MeetingStages {
   speech: MeetingStage;
 }
 
-// Search result type for transcript search
 import type { TranscriptSearchResult } from '@/bindings/TranscriptSearchResult';
 export type { TranscriptSearchResult };
 
@@ -80,14 +79,12 @@ interface SidebarContextType {
   serverAddress: string;
   transcriptServerAddress: string;
   setTranscriptServerAddress: (address: string) => void;
-  // Summary polling management
   startSummaryPolling: (
     meetingId: string,
     processId: string,
     onUpdate: (result: SummaryProcessResponse) => void | Promise<void>
   ) => void;
   stopSummaryPolling: (meetingId: string, processId?: string) => void;
-  // Refetch meetings from backend
   refetchMeetings: () => Promise<void>;
 
 }
@@ -115,13 +112,11 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [transcriptServerAddress, setTranscriptServerAddress] = useState('');
   const summaryPollsRef = React.useRef(new Map<string, SummaryPoll>());
 
-  // Use recording state from RecordingStateContext (single source of truth)
   const { isRecording } = useRecordingState();
 
   const pathname = usePathname();
   const router = useRouter();
 
-  // Extract fetchMeetings as a reusable function
   const fetchMeetings = React.useCallback(async () => {
     if (serverAddress) {
       try {
@@ -145,8 +140,6 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     return () => { disposed = true; stop?.(); };
   }, [fetchMeetings]);
 
-  // Background processing (`crate::processing`) ends wherever the user is:
-  // say how it went and refresh the stages the library shows.
   useEffect(() => {
     const STEP: Record<string, string> = { speakers: 'speakers', summary: 'summary', speech: 'reading aloud' };
     const unlisten = listen<{ meetingId: string; outcome: string; requested?: boolean; failed?: string[]; step?: string; message?: string }>(
@@ -182,7 +175,6 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     try {
       if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'false') setIsCollapsed(false);
     } catch {
-      // Storage unavailable: keep the collapsed default.
     }
   }, []);
 
@@ -191,38 +183,30 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       try {
         localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(!collapsed));
       } catch {
-        // Storage unavailable: the choice lasts for this session only.
       }
       return !collapsed;
     });
   }, []);
 
-  // Update current meeting when on home page
   useEffect(() => {
     if (pathname === '/') {
       setCurrentMeeting({ id: 'intro-call', title: '+ New Call' });
     }
   }, [pathname]);
 
-  // Function to handle recording toggle from sidebar
   const handleRecordingToggle = () => {
     if (!isRecording) {
-      // Check if already on home page
       if (pathname === '/') {
-        // Already on home - trigger recording directly via custom event
         console.log('Triggering recording from sidebar (already on home page)');
         window.dispatchEvent(new CustomEvent('start-recording-from-sidebar'));
       } else {
-        // Not on home - navigate and use auto-start mechanism
         console.log('Navigating to home page with auto-start flag');
         sessionStorage.setItem('autoStartRecording', 'true');
         router.push('/');
       }
     }
-    // The actual recording start/stop is handled in the Home component
   };
 
-  // Function to search through meeting transcripts
   const searchTranscripts = async (query: string) => {
     if (!query.trim()) {
       setSearchResults([]);
@@ -243,7 +227,6 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Summary polling management
   const stopSummaryPolling = React.useCallback((meetingId: string, processId?: string) => {
     const poll = summaryPollsRef.current.get(meetingId);
     if (!poll || (processId && poll.processId !== processId)) {

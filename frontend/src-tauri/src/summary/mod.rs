@@ -20,7 +20,6 @@ pub mod summary_engine;
 pub mod template_commands;
 pub mod templates;
 
-// Re-export Tauri commands (with their generated __cmd__ variants)
 pub use commands::{
     __cmd__api_cancel_summary, __cmd__api_detect_transcript_summary_language,
     __cmd__api_get_meeting_detected_summary_language, __cmd__api_get_meeting_summary_language,
@@ -40,12 +39,10 @@ pub use commands::{
     api_save_meeting_summary_language,
 };
 
-// Re-export template commands
 pub use template_commands::{
     __cmd__api_list_templates, __tauri_command_name_api_list_templates, api_list_templates,
 };
 
-// Re-export commonly used items
 pub use llm_client::LLMProvider;
 pub use processor::{chunk_text, extract_meeting_name_from_markdown, rough_token_count};
 pub use service::SummaryService;

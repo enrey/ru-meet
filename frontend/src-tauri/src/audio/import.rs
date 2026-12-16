@@ -1,5 +1,3 @@
-// Audio file import module - allows importing external audio files as new meetings
-
 use crate::api::TranscriptSegment;
 use crate::audio::decoder::decode_audio_file;
 use crate::state::AppState;
@@ -68,7 +66,7 @@ pub struct AudioFileInfo {
 /// Progress update emitted during import
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportProgress {
-    pub stage: String, // "copying", "decoding", "vad", "transcribing", "saving"
+    pub stage: String,
     pub progress_percentage: u32,
     pub message: String,
 }
@@ -214,12 +212,10 @@ pub fn cancel_import() {
 /// Validate an audio file and return its info using metadata-only approach
 /// Falls back to full decode if metadata is unavailable
 pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
-    // Check file exists
     if !path.exists() {
         return Err(anyhow!("File does not exist: {}", path.display()));
     }
 
-    // Check extension
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
@@ -234,11 +230,9 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
         ));
     }
 
-    // Get file size
     let metadata = std::fs::metadata(path).map_err(|e| anyhow!("Cannot read file: {}", e))?;
     let size_bytes = metadata.len();
 
-    // Check file size limit
     if size_bytes > MAX_FILE_SIZE_BYTES {
         return Err(anyhow!(
             "File too large: {:.2}GB. Maximum supported size is {}GB",
@@ -247,21 +241,18 @@ pub fn validate_audio_file(path: &Path) -> Result<AudioFileInfo> {
         ));
     }
 
-    // Get filename without extension for title
     let filename = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Imported Audio")
         .to_string();
 
-    // Try fast metadata-only validation first
     let duration_seconds = match extract_duration_from_metadata(path) {
         Ok(duration) => {
             debug!("Got duration from metadata: {:.2}s (fast path)", duration);
             duration
         }
         Err(e) => {
-            // Fallback to full decode if metadata unavailable
             warn!(
                 "Metadata extraction failed: {}, falling back to full decode",
                 e
@@ -288,19 +279,16 @@ fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
     use symphonia::core::meta::MetadataOptions;
     use symphonia::core::probe::Hint;
 
-    // Open the file
     let file =
         std::fs::File::open(path).map_err(|e| anyhow!("Failed to open audio file: {}", e))?;
 
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
-    // Set up format hint based on file extension
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
 
-    // Probe the file format (lightweight operation)
     let probed = symphonia::default::get_probe()
         .format(
             &hint,
@@ -312,7 +300,6 @@ fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
 
     let format = probed.format;
 
-    // Find the first audio track
     use symphonia::core::codecs::CODEC_TYPE_NULL;
     let track = format
         .tracks()
@@ -320,7 +307,6 @@ fn extract_duration_from_metadata(path: &Path) -> Result<f64> {
         .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
         .ok_or_else(|| anyhow!("No audio track found in file"))?;
 
-    // Extract duration from metadata
     let sample_rate = track
         .codec_params
         .sample_rate
@@ -379,10 +365,8 @@ async fn start_import_job<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<ImportResult> {
-    // Acquire guard - ensures flag is cleared even on panic/early return
     let _guard = ImportGuard::acquire().map_err(|e| anyhow!(e))?;
 
-    // Reset cancellation flag
     IMPORT_CANCELLED.store(false, Ordering::SeqCst);
 
     let log = ImportLog::new(app.clone());
@@ -396,9 +380,6 @@ async fn start_import_job<R: Runtime>(
         provider,
     )
     .await;
-
-    // Guard will automatically clear flag on drop
-    // No need for manual: IMPORT_IN_PROGRESS.store(false, Ordering::SeqCst);
 
     match &result {
         Ok(res) => {
@@ -449,7 +430,6 @@ async fn run_import<R: Runtime>(
     let source = PathBuf::from(&source_path);
     let mut timings = StageTimings::default();
 
-    // Validate source file
     if !source.exists() {
         return Err(anyhow!("Source file not found: {}", source.display()));
     }
@@ -473,16 +453,13 @@ async fn run_import<R: Runtime>(
 
     emit_progress(&app, "copying", 5, "Creating meeting folder...");
 
-    // Check for cancellation
     if IMPORT_CANCELLED.load(Ordering::SeqCst) {
         return Err(anyhow!("Import cancelled"));
     }
 
-    // Create meeting folder
     let base_folder = get_default_recordings_folder();
     let meeting_folder = create_meeting_folder(&base_folder, &title, false)?;
 
-    // Copy audio file to meeting folder
     emit_progress(&app, "copying", 10, "Copying audio file...");
 
     let dest_filename = format!(
@@ -529,10 +506,8 @@ async fn run_import<R: Runtime>(
     emit_progress(&app, "saving", 85, "Creating meeting...");
     let save_started = Instant::now();
 
-    // Create transcript segments
     let segments = create_transcript_segments(&all_transcripts);
 
-    // Save to database
     let app_state = app
         .try_state::<AppState>()
         .ok_or_else(|| anyhow!("App state not available"))?;
@@ -545,7 +520,6 @@ async fn run_import<R: Runtime>(
     )
     .await?;
 
-    // Write transcripts.json and metadata.json to the meeting folder
     emit_progress(&app, "saving", 90, "Writing transcript files...");
 
     if let Err(e) = write_transcripts_json(&meeting_folder, &segments) {
@@ -668,10 +642,6 @@ fn write_import_metadata(
     Ok(())
 }
 
-// ============================================================================
-// Tauri Commands
-// ============================================================================
-
 /// Select an audio file and validate it
 #[tauri::command]
 pub async fn select_and_validate_audio_command<R: Runtime>(
@@ -679,7 +649,6 @@ pub async fn select_and_validate_audio_command<R: Runtime>(
 ) -> Result<Option<AudioFileInfo>, String> {
     info!("Opening file dialog for audio import");
 
-    // Use spawn_blocking to avoid blocking async runtime
     let app_clone = app.clone();
     let file_path = tokio::task::spawn_blocking(move || {
         app_clone
@@ -731,12 +700,10 @@ pub async fn start_import_audio_command<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<ImportStarted, String> {
-    // Check if import is already in progress (guard will be acquired in start_import)
     if IMPORT_IN_PROGRESS.load(Ordering::SeqCst) {
         return Err("Import already in progress".to_string());
     }
 
-    // Spawn import in background
     tauri::async_runtime::spawn(async move {
         let result = start_import(app, source_path, title, language, model, provider).await;
 
@@ -775,7 +742,6 @@ mod tests {
 
     #[test]
     fn rejoin_merges_pieces_of_one_utterance() {
-        // Two clips the 25s cap cut out of one VAD segment, back to back.
         let pieces = vec![
             (
                 0usize,
@@ -808,7 +774,6 @@ mod tests {
 
     #[test]
     fn rejoin_keeps_separate_vad_segments_apart() {
-        // Different VAD segments are different utterances, however close.
         let pieces = vec![
             (
                 0usize,
@@ -825,8 +790,6 @@ mod tests {
 
     #[test]
     fn rejoin_leaves_overlapping_seams_alone() {
-        // No quiet point found, so the splitter repeated a second of audio:
-        // both clips transcribed the same words and joining them would stutter.
         let pieces = vec![
             (
                 0usize,
@@ -894,17 +857,14 @@ mod tests {
         cancel_import();
         assert!(IMPORT_CANCELLED.load(Ordering::SeqCst));
 
-        // Reset
         IMPORT_CANCELLED.store(false, Ordering::SeqCst);
     }
 
     #[test]
     fn test_extract_duration_from_metadata_wav() {
-        // Test with sample WAV file if available
         let test_path = Path::new("tests/fixtures/jfk.wav");
         if test_path.exists() {
             let result = extract_duration_from_metadata(test_path);
-            // Should succeed and return a reasonable duration
             assert!(result.is_ok());
             let duration = result.unwrap();
             assert!(
@@ -917,19 +877,15 @@ mod tests {
 
     #[test]
     fn test_extract_duration_from_metadata_mp3() {
-        // Test with sample MP3 file if available
         let test_path = Path::new("tests/fixtures/jfk.mp3");
         if test_path.exists() {
             let result = extract_duration_from_metadata(test_path);
-            // MP3 files may not have n_frames metadata, so fallback is expected
-            // We just verify it doesn't panic
             let _ = result;
         }
     }
 
     #[test]
     fn test_validate_audio_file_with_metadata() {
-        // Test validation with actual audio file
         let test_path = Path::new("tests/fixtures/jfk.wav");
         if test_path.exists() {
             let result = validate_audio_file(test_path);
@@ -950,7 +906,6 @@ mod tests {
 
     #[test]
     fn test_validate_audio_file_wrong_extension() {
-        // Create a temporary file with wrong extension
         let temp_dir = std::env::temp_dir();
         let temp_file = temp_dir.join("test_audio.txt");
         let _ = std::fs::write(&temp_file, b"dummy content");
@@ -962,15 +917,13 @@ mod tests {
             .to_string()
             .contains("Unsupported format"));
 
-        // Cleanup
         let _ = std::fs::remove_file(temp_file);
     }
 
     #[test]
     fn test_split_segment_at_silence_short_segment() {
-        // Segment shorter than max — returned as-is
         let segment = crate::audio::vad::SpeechSegment {
-            samples: vec![0.1; 16000], // 1 second
+            samples: vec![0.1; 16000],
             start_timestamp_ms: 0.0,
             end_timestamp_ms: 1000.0,
             confidence: 0.9,
@@ -982,9 +935,7 @@ mod tests {
 
     #[test]
     fn test_split_segment_at_silence_splits_long_segment() {
-        // 60-second segment of low-level noise with a silent gap at ~25s
         let mut samples = vec![0.01f32; 60 * 16000];
-        // Insert silence at 25 seconds (sample 400000)
         for i in (25 * 16000)..(25 * 16000 + 3200) {
             samples[i] = 0.0;
         }
@@ -1002,7 +953,6 @@ mod tests {
             result.len()
         );
 
-        // All sub-segments should have samples
         for (i, seg) in result.iter().enumerate() {
             assert!(!seg.samples.is_empty(), "Segment {} is empty", i);
             assert!(
@@ -1017,9 +967,8 @@ mod tests {
 
     #[test]
     fn test_split_segment_at_silence_no_silence_uses_overlap() {
-        // Continuous speech (constant energy) — should still split with overlap
         let segment = crate::audio::vad::SpeechSegment {
-            samples: vec![0.5f32; 60 * 16000], // 60 seconds of "speech"
+            samples: vec![0.5f32; 60 * 16000],
             start_timestamp_ms: 0.0,
             end_timestamp_ms: 60_000.0,
             confidence: 0.9,
@@ -1028,7 +977,6 @@ mod tests {
         let result = split_segment_at_silence(&segment, 25 * 16000);
         assert!(result.len() >= 2);
 
-        // Total samples should exceed input due to overlap
         let total_samples: usize = result.iter().map(|s| s.samples.len()).sum();
         assert!(
             total_samples >= 60 * 16000,
@@ -1073,7 +1021,6 @@ mod tests {
             result
         );
 
-        // Verify file exists and is valid JSON
         let path = dir.path().join("transcripts.json");
         assert!(path.exists());
 
@@ -1086,7 +1033,6 @@ mod tests {
         assert_eq!(parsed["segments"][0]["sequence_id"], 0);
         assert_eq!(parsed["segments"][1]["sequence_id"], 1);
 
-        // Verify temp file was cleaned up
         assert!(!dir.path().join(".transcripts.json.tmp").exists());
     }
 
@@ -1129,7 +1075,6 @@ mod tests {
         let path = Path::new(&audio_path);
         assert!(path.exists(), "Audio file not found: {}", audio_path);
 
-        // Step 1: Decode
         println!("Decoding {}...", audio_path);
         let decoded =
             crate::audio::decoder::decode_audio_file(path).expect("Failed to decode audio file");
@@ -1141,7 +1086,6 @@ mod tests {
             decoded.samples.len()
         );
 
-        // Step 2: Resample to 16kHz mono
         println!("Resampling to 16kHz mono...");
         let samples = decoded.to_whisper_format();
         println!(
@@ -1150,7 +1094,6 @@ mod tests {
             samples.len() as f64 / 16000.0
         );
 
-        // Step 3: Run VAD with both redemption times and compare
         for redemption_ms in [400u32, 2000] {
             println!("\n--- VAD with redemption_time={}ms ---", redemption_ms);
             let segments = crate::audio::vad::get_speech_chunks_with_progress(
@@ -1186,11 +1129,9 @@ mod tests {
                     (total_speech / 1000.0 / decoded.duration_seconds) * 100.0
                 );
 
-                // Segments over 25s that would be split
                 let oversized = durations.iter().filter(|d| **d > 25_000.0).count();
                 println!("Segments >25s (would be split): {}", oversized);
 
-                // Basic sanity checks
                 assert!(total_speech > 0.0, "No speech detected");
                 for (i, seg) in segments.iter().enumerate() {
                     assert!(!seg.samples.is_empty(), "Segment {} has no samples", i);

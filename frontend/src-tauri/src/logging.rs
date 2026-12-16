@@ -167,7 +167,7 @@ pub(crate) fn forward_line(line: &str) {
 }
 
 fn logs_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
-    crate::portable::app_data_dir(app)
+    crate::paths::app_data_dir(app)
         .map(|dir| dir.join("logs"))
         .map_err(|error| format!("Could not resolve the app data folder: {error}"))
 }
@@ -179,7 +179,6 @@ pub fn attach<R: Runtime>(app: &AppHandle<R>) {
         let mut sink = sink();
         open_day(&mut sink, &dir, today()).map_err(|error| error.to_string())?;
         sink.dir = Some(dir);
-        // Launches of the same day share a file; mark where this one starts.
         let start = format!(
             "\n=== Ru-Meet {} started {} ===\n",
             app.package_info().version,
@@ -224,7 +223,6 @@ pub fn get_log_tail(max_bytes: Option<u64>) -> Result<LogTail, String> {
     file.read_to_end(&mut bytes).map_err(|error| error.to_string())?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
     if start > 0 {
-        // Drop the line cut in the middle.
         if let Some(newline) = text.find('\n') {
             text.drain(..=newline);
         }

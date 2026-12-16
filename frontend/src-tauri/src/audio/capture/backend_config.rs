@@ -1,4 +1,3 @@
-// Backend configuration for system audio capture
 use log::info;
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
@@ -211,7 +210,6 @@ mod tests {
     fn test_backend_config() {
         let config = BackendConfig::new();
 
-        // Should start with default
         #[cfg(target_os = "macos")]
         assert_eq!(config.get(), AudioCaptureBackend::CoreAudio);
 
@@ -220,12 +218,10 @@ mod tests {
 
         #[cfg(target_os = "macos")]
         {
-            // Test setting CoreAudio
             config.set(AudioCaptureBackend::CoreAudio);
             assert_eq!(config.get(), AudioCaptureBackend::CoreAudio);
         }
 
-        // Test reset
         config.reset();
         #[cfg(target_os = "macos")]
         assert_eq!(config.get(), AudioCaptureBackend::CoreAudio);

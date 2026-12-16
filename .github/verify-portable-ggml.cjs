@@ -1,7 +1,6 @@
 const { existsSync, readdirSync, readFileSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 
-// Run before bundling so unverified native code cannot become a release asset.
 try {
   if (process.argv.length !== 3) {
     throw new Error('Usage: node verify-portable-ggml.cjs <target/profile directory>');

@@ -48,7 +48,6 @@ export function TranscriptRecovery({
   const [isRecovering, setIsRecovering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Reset selection when dialog opens
   useEffect(() => {
     if (isOpen) {
       setSelectedMeetingId(null);
@@ -56,7 +55,6 @@ export function TranscriptRecovery({
     }
   }, [isOpen]);
 
-  // Auto-select first meeting if available
   useEffect(() => {
     if (isOpen && recoverableMeetings.length > 0 && !selectedMeetingId) {
       handleMeetingSelect(recoverableMeetings[0].meetingId);
@@ -69,7 +67,6 @@ export function TranscriptRecovery({
 
     try {
       const transcripts = await onLoadPreview(meetingId);
-      // Limit to first 10 for preview
       setPreviewTranscripts(transcripts.slice(0, 10));
     } catch (error) {
       console.error('Failed to load preview:', error);
@@ -131,7 +128,6 @@ export function TranscriptRecovery({
         </DialogHeader>
 
         <div className="flex-1 flex gap-4 px-6 pb-6 overflow-hidden">
-          {/* Meeting List */}
           <div className="w-1/3 flex flex-col">
             <h3 className="text-sm font-medium mb-2">{t('Interrupted Meetings')}</h3>
             <ScrollArea className="flex-1 border rounded-lg">
@@ -175,13 +171,11 @@ export function TranscriptRecovery({
             </ScrollArea>
           </div>
 
-          {/* Preview Panel */}
           <div className="flex-1 flex flex-col">
             <h3 className="text-sm font-medium mb-2">{t('Preview')}</h3>
             <div className="flex-1 border rounded-lg overflow-hidden flex flex-col">
               {selectedMeeting ? (
                 <>
-                  {/* Meeting Info */}
                   <div className="p-4 border-b bg-muted/50">
                     <h4 className="font-semibold">{selectedMeeting.title}</h4>
                     <p className="text-sm text-muted-foreground mt-1">
@@ -206,7 +200,6 @@ export function TranscriptRecovery({
                     </div>
                   </div>
 
-                  {/* Transcript Preview */}
                   <ScrollArea className="flex-1 p-4">
                     {isLoadingPreview ? (
                       <div className="flex items-center justify-center h-full text-muted-foreground">
@@ -220,13 +213,11 @@ export function TranscriptRecovery({
                           </AlertDescription>
                         </Alert>
                         {previewTranscripts.map((transcript, index) => {
-                          // Handle different timestamp formats
                           const getTimestamp = () => {
                             if (!transcript.timestamp) return '--:--';
                             try {
                               const date = new Date(transcript.timestamp);
                               if (isNaN(date.getTime())) {
-                                // If timestamp is invalid, try audio_start_time
                                 if (transcript.audio_start_time !== undefined) {
                                   const totalSecs = Math.floor(transcript.audio_start_time);
                                   const mins = Math.floor(totalSecs / 60);

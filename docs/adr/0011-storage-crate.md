@@ -30,7 +30,7 @@
   - `repositories/transcript.rs` берёт `SpeakerTurn` из `audio::diarization` и `WordTiming` из `audio::word_timing`;
   - `repositories/setting.rs` берёт `summary::CustomOpenAIConfig`;
   - репозиторий транскриптов вызывает `audio::transcript_export::export_diarized_transcripts`, то есть сам пишет файлы;
-  - `manager.rs` принимает `tauri::AppHandle` и сам определяет путь через `portable::app_data_dir`.
+  - `manager.rs` принимает `tauri::AppHandle` и сам определяет путь через `paths::app_data_dir`.
 - Инварианты базы держатся только на дисциплине: неизменяемые миграции с LF, починка контрольных сумм после смены перевода строк (`repair_line_ending_checksums`), хранение `diarization_turns` отдельно от постраничных сегментов. Любой модуль может писать в любую таблицу.
 - Тестам на SQLite в памяти (17 в `database/`, 9 в `audio/voiceprint.rs`, 8 в `background_worker.rs`) нужен тестовый бинарник всего `meetily`, а он собирается и линкуется вместе с Tauri, `ort`, whisper и polyvoice. Цикл «поправил запрос, запустил тест» поэтому стоит минуты.
 
@@ -61,7 +61,7 @@ crates/ru-meet-storage/
 
 ### Правила крейта
 
-- Крейт не знает о Tauri, путях ОС, файлах записи, сети и моделях. Путь к базе он получает аргументом. Корень данных по-прежнему определяет только `frontend/src-tauri/src/portable.rs`.
+- Крейт не знает о Tauri, путях ОС, файлах записи, сети и моделях. Путь к базе он получает аргументом. Корень данных по-прежнему определяет только `frontend/src-tauri/src/paths.rs`.
 - Типы, которые хранилище читает и пишет, определяются в крейте. Приложение реэкспортирует их со старых путей (`pub use ru_meet_storage::types::SpeakerTurn` в `audio::diarization` и т. д.), как это сделано для `ru-meet-audio` в ADR 0009, поэтому места вызова почти не меняются.
 - Репозиторий только читает и пишет базу. Побочные действия (экспорт транскрипта в файл, события Tauri, запуск задач) выполняет вызывающий код в приложении.
 - Транзакции открываются и закрываются внутри метода репозитория. `sqlx::Transaction` и `SqlitePool` наружу не передаются: приложение хранит `Storage`.
@@ -70,7 +70,7 @@ crates/ru-meet-storage/
 ### Что остаётся в `meetily`
 
 - `database/mod.rs` реэкспортирует `ru_meet_storage::{models, repositories}`, поэтому импорты `crate::database::...` продолжают работать.
-- Обёртки `new_from_app_handle`, `new_empty_from_app_handle`, `is_first_launch` и `import_legacy_database`: они получают пути через `portable.rs` и передают их в `Storage`.
+- Обёртки `new_from_app_handle`, `new_empty_from_app_handle`, `is_first_launch` и `import_legacy_database`: они получают пути через `paths.rs` и передают их в `Storage`.
 - `database/commands.rs` и `database/setup.rs`, то есть Tauri-команды и запуск базы при старте.
 - Состояние `AppState` хранит `Storage` вместо `DatabaseManager`.
 

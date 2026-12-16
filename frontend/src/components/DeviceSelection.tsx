@@ -47,11 +47,9 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
   const [isMonitoring, setIsMonitoring] = useState(false);
   const [showLevels, setShowLevels] = useState(false);
 
-  // Filter devices by type
   const inputDevices = devices.filter(device => device.device_type === 'Input');
   const outputDevices = devices.filter(device => device.device_type === 'Output');
 
-  // Fetch available audio devices
   const fetchDevices = async () => {
     try {
       setError(null);
@@ -67,12 +65,10 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
     }
   };
 
-  // Load devices on component mount
   useEffect(() => {
     fetchDevices();
   }, []);
 
-  // Set up audio level event listener
   useEffect(() => {
     let unlisten: (() => void) | undefined;
 
@@ -95,25 +91,21 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
 
     setupAudioLevelListener();
 
-    // Cleanup function
     return () => {
       if (unlisten) {
         unlisten();
       }
-      // Stop monitoring when component unmounts
       if (isMonitoring) {
         stopAudioLevelMonitoring();
       }
     };
   }, [isMonitoring]);
 
-  // Handle device refresh
   const handleRefresh = async () => {
     setRefreshing(true);
     await fetchDevices();
   };
 
-  // Handle microphone device selection
   const handleMicDeviceChange = (deviceName: string) => {
     const newDevices = {
       ...selectedDevices,
@@ -122,7 +114,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
     onDeviceChange(newDevices);
   };
 
-  // Handle system audio device selection
   const handleSystemDeviceChange = (deviceName: string) => {
     const newDevices = {
       ...selectedDevices,
@@ -143,8 +134,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
     return [mic, system].filter((name): name is string => Boolean(name));
   };
 
-  // Start a short-lived, non-recording capture for the two sources actually
-  // selected by the user. On Windows the output source is WASAPI loopback.
   const startAudioLevelMonitoring = async () => {
     try {
       const deviceNames = monitorNames();
@@ -163,7 +152,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
     }
   };
 
-  // Stop audio level monitoring
   const stopAudioLevelMonitoring = async () => {
     try {
       await invoke('stop_audio_level_monitoring');
@@ -175,7 +163,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
     }
   };
 
-  // Toggle audio level monitoring
   const toggleAudioLevelMonitoring = async () => {
     if (isMonitoring) {
       await stopAudioLevelMonitoring();
@@ -227,7 +214,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
       )}
 
       <div className="space-y-3">
-        {/* Microphone Selection */}
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <Mic className="h-4 w-4 text-slate-600" />
@@ -299,7 +285,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
           )}
         </div>
 
-        {/* System Audio Selection */}
         <div className="space-y-2">
           <div className="flex items-center gap-2">
             <Speaker className="h-4 w-4 text-slate-600" />
@@ -349,7 +334,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
             </div>
           )}
 
-          {/* Backend Selection - available on all platforms */}
           {!disabled && (
             <div className="pt-3 border-t border-slate-100">
               <AudioBackendSelector disabled={disabled} />
@@ -358,7 +342,6 @@ export function DeviceSelection({ selectedDevices, onDeviceChange, disabled = fa
         </div>
       </div>
 
-      {/* Info text */}
       <div className="text-xs text-slate-500 space-y-1">
         <p>• <strong>{t('Microphone:')}</strong> {t('Records your voice and ambient sound')}</p>
         <p>• <strong>{t('System Audio:')}</strong> {t('Records computer audio (music, calls, etc.)')}</p>

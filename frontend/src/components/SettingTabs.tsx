@@ -27,7 +27,7 @@ export function SettingTabs({
 }: SettingTabsProps) {
 
     const handleTabChange = () => {
-        setSaveSuccess(null); // Reset save success when tab changes
+        setSaveSuccess(null);
     };
 
     return (
@@ -50,7 +50,6 @@ onSave={onSave}
     <TranscriptSettings
     transcriptModelConfig={transcriptModelConfig}
     setTranscriptModelConfig={setTranscriptModelConfig}
-    // onSave={onSaveTranscript}
   />
   </TabsContent>
   <TabsContent value="recordingSettings">

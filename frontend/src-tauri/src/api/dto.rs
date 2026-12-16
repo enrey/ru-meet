@@ -55,7 +55,6 @@ pub struct MeetingTranscript {
     pub id: String,
     pub text: String,
     pub timestamp: String,
-    // Recording-relative timestamps for audio-transcript synchronization
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub audio_start_time: Option<f64>,

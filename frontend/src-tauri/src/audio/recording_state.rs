@@ -62,7 +62,6 @@ impl AudioError {
     /// Check if error is recoverable (can attempt reconnection)
     pub fn is_recoverable(&self) -> bool {
         match self {
-            // Device disconnect is now recoverable - we can attempt reconnection
             AudioError::DeviceDisconnected => true,
             AudioError::StreamFailed => true,
             AudioError::ProcessingFailed => true,
@@ -103,34 +102,26 @@ pub struct RecordingStats {
 
 /// Unified state management for audio recording
 pub struct RecordingState {
-    // Core recording state
     is_recording: AtomicBool,
     is_paused: AtomicBool,
     microphone_muted: AtomicBool,
     system_muted: AtomicBool,
 
-    // Audio devices
     microphone_device: Mutex<Option<Arc<AudioDevice>>>,
     system_device: Mutex<Option<Arc<AudioDevice>>>,
 
-    // Audio pipeline
     audio_sender: Mutex<Option<mpsc::UnboundedSender<AudioChunk>>>,
 
-    // Memory optimization
     buffer_pool: AudioBufferPool,
 
-    // Error handling
     error_count: AtomicU32,
     recoverable_error_count: AtomicU32,
     last_error: Mutex<Option<AudioError>>,
     error_callback: Mutex<Option<Box<dyn Fn(&AudioError) + Send + Sync>>>,
 
-    // Statistics
     stats: Mutex<RecordingStats>,
 
-    // Recording start time for accurate timestamps
     recording_start: Mutex<Option<Instant>>,
-    // Pause time tracking
     pause_start: Mutex<Option<Instant>>,
     total_pause_duration: Mutex<std::time::Duration>,
 }
@@ -145,7 +136,7 @@ impl RecordingState {
             microphone_device: Mutex::new(None),
             system_device: Mutex::new(None),
             audio_sender: Mutex::new(None),
-            buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
+            buffer_pool: AudioBufferPool::new(16, 48000),
             error_count: AtomicU32::new(0),
             recoverable_error_count: AtomicU32::new(0),
             last_error: Mutex::new(None),
@@ -157,7 +148,6 @@ impl RecordingState {
         })
     }
 
-    // Recording control
     pub fn start_recording(&self) -> Result<()> {
         let mutes = super::recording_sources::current();
         self.microphone_muted.store(mutes.microphone, Ordering::SeqCst);
@@ -175,13 +165,8 @@ impl RecordingState {
         self.is_paused.store(false, Ordering::SeqCst);
         self.microphone_muted.store(false, Ordering::SeqCst);
         self.system_muted.store(false, Ordering::SeqCst);
-        // Clear pause tracking when stopping
         *self.pause_start.lock().unwrap() = None;
-        // CRITICAL: Clear audio sender to close the pipeline channel
-        // This ensures the pipeline loop exits properly after processing all chunks
         *self.audio_sender.lock().unwrap() = None;
-        // CRITICAL: Clear device references to release microphone/speaker
-        // Without this, Arc<AudioDevice> references persist and keep the mic active
         *self.microphone_device.lock().unwrap() = None;
         *self.system_device.lock().unwrap() = None;
         log::info!("Recording stopped, device references cleared");
@@ -209,7 +194,6 @@ impl RecordingState {
             return Err(anyhow::anyhow!("Recording is not paused"));
         }
 
-        // Calculate pause duration and add to total
         if let Some(pause_start) = self.pause_start.lock().unwrap().take() {
             let pause_duration = pause_start.elapsed();
             *self.total_pause_duration.lock().unwrap() += pause_duration;
@@ -256,7 +240,6 @@ impl RecordingState {
         )
     }
 
-    // Device management
     pub fn set_microphone_device(&self, device: Arc<AudioDevice>) {
         *self.microphone_device.lock().unwrap() = Some(device);
     }
@@ -273,15 +256,13 @@ impl RecordingState {
         self.system_device.lock().unwrap().clone()
     }
 
-    // Audio pipeline management
     pub fn set_audio_sender(&self, sender: mpsc::UnboundedSender<AudioChunk>) {
         *self.audio_sender.lock().unwrap() = Some(sender);
     }
 
     pub fn send_audio_chunk(&self, chunk: AudioChunk) -> Result<()> {
-        // Don't send audio chunks when paused
         if self.is_paused() {
-            return Ok(()); // Silently discard chunks while paused
+            return Ok(());
         }
 
         if let Some(sender) = self.audio_sender.lock().unwrap().as_ref() {
@@ -289,20 +270,17 @@ impl RecordingState {
                 .send(chunk)
                 .map_err(|_| anyhow::anyhow!("Failed to send audio chunk"))?;
 
-            // Update statistics
             let mut stats = self.stats.lock().unwrap();
             stats.chunks_processed += 1;
             stats.last_activity = Some(Instant::now());
             Ok(())
         } else {
-            // Return an error when no sender is available (pipeline not ready)
             Err(anyhow::anyhow!(
                 "Audio pipeline not ready - no sender available"
             ))
         }
     }
 
-    // Error handling
     pub fn set_error_callback<F>(&self, callback: F)
     where
         F: Fn(&AudioError) + Send + Sync + 'static,
@@ -313,7 +291,6 @@ impl RecordingState {
     pub fn report_error(&self, error: AudioError) {
         let count = self.error_count.fetch_add(1, Ordering::SeqCst) + 1;
 
-        // Track recoverable vs non-recoverable errors separately
         if error.is_recoverable() {
             let recoverable_count = self.recoverable_error_count.fetch_add(1, Ordering::SeqCst) + 1;
             log::warn!(
@@ -322,7 +299,6 @@ impl RecordingState {
                 error
             );
 
-            // Allow more recoverable errors before stopping
             if recoverable_count >= 10 {
                 log::error!(
                     "Too many recoverable errors ({}), stopping recording",
@@ -332,18 +308,15 @@ impl RecordingState {
             }
         } else {
             log::error!("Non-recoverable audio error: {:?}", error);
-            // Stop immediately for non-recoverable errors
             self.stop_recording();
         }
 
         *self.last_error.lock().unwrap() = Some(error.clone());
 
-        // Call error callback if set
         if let Some(callback) = self.error_callback.lock().unwrap().as_ref() {
             callback(&error);
         }
 
-        // Fallback: stop recording after too many total errors
         if count >= 15 {
             log::error!(
                 "Too many total audio errors ({}), stopping recording",
@@ -373,7 +346,6 @@ impl RecordingState {
         }
     }
 
-    // Statistics
     pub fn get_stats(&self) -> RecordingStats {
         self.stats.lock().unwrap().clone()
     }
@@ -417,12 +389,10 @@ impl RecordingState {
         }
     }
 
-    // Memory management
     pub fn get_buffer_pool(&self) -> AudioBufferPool {
         self.buffer_pool.clone()
     }
 
-    // Cleanup
     pub fn cleanup(&self) {
         self.stop_recording();
         *self.microphone_device.lock().unwrap() = None;
@@ -437,7 +407,6 @@ impl RecordingState {
         self.error_count.store(0, Ordering::SeqCst);
         self.recoverable_error_count.store(0, Ordering::SeqCst);
 
-        // Clear buffer pool to free memory
         self.buffer_pool.clear();
     }
 }
@@ -452,7 +421,7 @@ impl Default for RecordingState {
             microphone_device: Mutex::new(None),
             system_device: Mutex::new(None),
             audio_sender: Mutex::new(None),
-            buffer_pool: AudioBufferPool::new(16, 48000), // Pool of 16 buffers with 48kHz samples capacity
+            buffer_pool: AudioBufferPool::new(16, 48000),
             error_count: AtomicU32::new(0),
             recoverable_error_count: AtomicU32::new(0),
             last_error: Mutex::new(None),
@@ -465,7 +434,6 @@ impl Default for RecordingState {
     }
 }
 
-// Thread-safe cloning for RecordingStats
 impl Clone for RecordingStats {
     fn clone(&self) -> Self {
         Self {

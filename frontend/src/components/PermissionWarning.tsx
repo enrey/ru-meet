@@ -21,12 +21,10 @@ export function PermissionWarning({
   const isLinux = useIsLinux();
   const { t } = useI18n();
 
-  // Don't show on Linux - permission handling is not needed
   if (isLinux) {
     return null;
   }
 
-  // Don't show if both permissions are granted
   if (hasMicrophone && hasSystemAudio) {
     return null;
   }
@@ -55,7 +53,6 @@ export function PermissionWarning({
 
   return (
     <div className="max-w-md mb-4 space-y-3">
-      {/* Combined Permission Warning - Show when either permission is missing */}
       {(!hasMicrophone || !hasSystemAudio) && (
         <Alert variant="destructive" className="border-amber-400 bg-amber-50">
           <AlertTriangle className="h-5 w-5 text-amber-600" />
@@ -66,7 +63,6 @@ export function PermissionWarning({
               {!hasMicrophone && !hasSystemAudio ? t('Permissions Required') : !hasMicrophone ? t('Microphone Permission Required') : t('System Audio Permission Required')}
             </div>
           </AlertTitle>
-          {/* Action Buttons */}
           <div className="mt-4 flex flex-wrap gap-2">
             {isMacOS && !hasMicrophone && (
               <button
@@ -96,7 +92,6 @@ export function PermissionWarning({
             </button>
           </div>
           <AlertDescription className="text-amber-800 mt-2">
-            {/* Microphone Warning */}
             {!hasMicrophone && (
               <>
                 <p className="mb-3">
@@ -113,7 +108,6 @@ export function PermissionWarning({
               </>
             )}
 
-            {/* System Audio Warning */}
             {!hasSystemAudio && (
               <>
                 <p className="mb-3">

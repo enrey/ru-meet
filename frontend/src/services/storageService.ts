@@ -21,7 +21,7 @@ export interface SaveMeetingResponse {
 export interface Meeting {
   id: string;
   title: string;
-  [key: string]: any; // Allow additional properties from backend
+  [key: string]: any;
 }
 
 export interface TranscriptSpeakerLabel {
@@ -78,5 +78,4 @@ export class StorageService {
   }
 }
 
-// Export singleton instance
 export const storageService = new StorageService();

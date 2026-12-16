@@ -143,8 +143,6 @@ async fn run<R: Runtime>(app: &AppHandle<R>, meeting_id: &str, requested: bool) 
     if need_summary {
         if !requested && first.stages.summary.state != StageState::Running
             && !automatic_summary_available(app, &pool).await? {
-            // Nothing is queued for later installation. Already completed
-            // stages stay saved.
             return Ok(if need_speakers { Outcome::Done { failed } } else { Outcome::NothingToDo });
         }
         set_step(app, meeting_id, Step::Summary);
@@ -276,7 +274,6 @@ async fn run_summary<R: Runtime>(
             StageState::Running => continue,
             StageState::Done => return Ok(Finished::Done),
             StageState::Failed => return Ok(Finished::Failed),
-            // Cancelled: the process is gone without a result.
             StageState::None => return Ok(Finished::Stopped),
         }
     }
@@ -366,7 +363,6 @@ mod tests {
         assert!(matches!(speakers_finished(Some(DiarizationOutcome::Done)), Finished::Done));
         assert!(matches!(speakers_finished(Some(DiarizationOutcome::Stopped)), Finished::Stopped));
         assert!(matches!(speakers_finished(Some(DiarizationOutcome::Failed)), Finished::Failed));
-        // A stopped run must never start the summary as if it had finished.
         assert!(matches!(speakers_finished(None), Finished::Failed));
     }
 }

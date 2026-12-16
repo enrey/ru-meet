@@ -31,9 +31,6 @@ export function About() {
     const [isFetchingReleases, setIsFetchingReleases] = useState(false);
     const [showLogs, setShowLogs] = useState(false);
 
-    // Local cache first; it is filled by update checks. A version installed
-    // without one (manual install) is missing from it: then GitHub is asked
-    // once for that version, not on every open.
     useEffect(() => {
         if (!currentVersion) return;
         let cancelled = false;
@@ -92,7 +89,6 @@ export function About() {
 
     return (
         <div className="p-4 space-y-4 h-[80vh] overflow-y-auto">
-            {/* Compact Header */}
             <div className="text-center">
                 <div className="mb-3">
                     <Image
@@ -140,7 +136,6 @@ export function About() {
                 </div>
             </div>
 
-            {/* Advantages */}
             <div className="space-y-2">
                 <h2 className="text-sm font-semibold text-slate-800">{t('Ru-Meet advantages')}</h2>
                 <ul className="space-y-1.5">
@@ -158,7 +153,6 @@ export function About() {
                 </ul>
             </div>
 
-            {/* Release notes */}
             <div className="space-y-2">
                 <div className="flex items-center gap-1">
                     <h2 className="text-sm font-semibold text-slate-800">{t("What's new")}</h2>
@@ -202,7 +196,6 @@ export function About() {
                 )}
             </div>
 
-            {/* Repository Link */}
             <div className="text-center">
                 <a
                     href="https://github.com/enrey/ru-meet"
@@ -214,7 +207,6 @@ export function About() {
                 </a>
             </div>
 
-            {/* Update Dialog */}
             <UpdateDialog
                 open={showUpdateDialog}
                 onOpenChange={setShowUpdateDialog}

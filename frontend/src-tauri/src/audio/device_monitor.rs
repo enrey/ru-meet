@@ -1,4 +1,3 @@
-// Audio device monitoring for disconnect/reconnect detection
 use anyhow::Result;
 use log::{debug, error, info, warn};
 use std::sync::Arc;
@@ -46,7 +45,6 @@ struct MonitoredDevice {
 
 impl MonitoredDevice {
     fn new(name: String, device_type: DeviceMonitorType) -> Self {
-        // Heuristic: check if device name contains bluetooth-related keywords
         let is_bluetooth = name.to_lowercase().contains("airpods")
             || name.to_lowercase().contains("bluetooth")
             || name.to_lowercase().contains("wireless");
@@ -61,11 +59,10 @@ impl MonitoredDevice {
 
     /// Get appropriate disconnect threshold based on device type
     fn disconnect_threshold(&self) -> u32 {
-        // Bluetooth devices get more grace period (they can briefly disconnect)
         if self.is_bluetooth {
-            3 // 3 polling cycles (6-15 seconds)
+            3
         } else {
-            2 // 2 polling cycles (4-10 seconds)
+            2
         }
     }
 
@@ -73,14 +70,12 @@ impl MonitoredDevice {
     #[allow(dead_code)]
     fn reconnect_interval(&self) -> Duration {
         if self.is_bluetooth {
-            Duration::from_secs(5) // Check every 5s for Bluetooth
+            Duration::from_secs(5)
         } else {
-            Duration::from_secs(3) // Check every 3s for wired devices
+            Duration::from_secs(3)
         }
     }
 }
-
-//---------- Core Audio callback-driven device detection (macOS)----------
 
 /// Callback data shared between the Core Audio listener and the monitor loop.
 #[cfg(target_os = "macos")]
@@ -110,13 +105,6 @@ impl Drop for DeviceChangeListenerGuard {
             device_list_changed_callback,
             ptr,
         );
-        // Deliberately leak the Box'd callback data (~100 bytes) instead of freeing it.
-        // AudioObjectRemovePropertyListener does not fence in-flight callbacks: a
-        // callback already dispatched on Core Audio's internal queue can still
-        // dereference this pointer after removal returns, so freeing here would be a
-        // use-after-free. The leak is bounded — one allocation per recording session,
-        // reclaimed at app exit.
-        // unsafe { let _ = Box::from_raw(self.data_ptr); }
         info!("Core Audio device change listener removed (1 listener, callback data intentionally leaked)");
     }
 }
@@ -144,7 +132,6 @@ fn register_device_change_listeners(
     let data_ptr = Box::into_raw(Box::new(ListenerCallbackData { notify }));
     let ptr = data_ptr as *mut ();
 
-    // Register HW_DEVICES listener (required — bail if fails)
     match ca::System::OBJ.add_prop_listener(
         &ca::PropSelector::HW_DEVICES.global_addr(),
         device_list_changed_callback,
@@ -291,13 +278,12 @@ impl AudioDeviceMonitor {
         device_update_mailbox: Arc<std::sync::Mutex<Option<(String, Option<String>)>>>,
     ) {
         let mut last_device_list = Vec::new();
-        let check_interval = Duration::from_secs(2); // Poll every 2 seconds
+        let check_interval = Duration::from_secs(2);
 
         #[cfg(target_os = "macos")]
         let _listener_guard = register_device_change_listeners(device_change_notify.clone());
 
         loop {
-            // Check for stop signal with timeout
             tokio::select! {
                 _ = stop_signal.notified() => {
                     info!("Device monitor received stop signal");
@@ -305,14 +291,11 @@ impl AudioDeviceMonitor {
                 }
                 _ = device_change_notify.notified() => {
                     debug!("Device monitor woken by Core Audio callback — checking devices immediately");
-                    // Fall through to poll/diff below
                 }
                 _ = tokio::time::sleep(check_interval) => {
-                    // Continue with monitoring check
                 }
             }
 
-            // Get current device list
             let current_devices = match list_audio_devices().await {
                 Ok(devices) => devices,
                 Err(e) => {
@@ -321,12 +304,6 @@ impl AudioDeviceMonitor {
                 }
             };
 
-            // Check for hot-swap device update from the mailbox.
-            // If a hot-swap completed since our last cycle, update our tracked
-            // devices so we stop polling for the dead ones and start watching
-            // the fallback devices instead. Rebuilding via MonitoredDevice::new
-            // re-derives is_bluetooth from the new name and resets
-            // consecutive_missing.
             if let Ok(mut mailbox) = device_update_mailbox.lock() {
                 if let Some((new_mic_name, new_system_name)) = mailbox.take() {
                     for dev in &mut monitored_devices {
@@ -355,7 +332,6 @@ impl AudioDeviceMonitor {
                 }
             }
 
-            // Check if device list changed
             if current_devices.len() != last_device_list.len() {
                 debug!(
                     "Device list changed: {} -> {} devices",
@@ -366,14 +342,11 @@ impl AudioDeviceMonitor {
             }
             last_device_list = current_devices.clone();
 
-            // Check each monitored device
             for monitored in &mut monitored_devices {
                 let device_found = current_devices.iter().any(|d| d.name == monitored.name);
 
                 if device_found {
-                    // Device is present
                     if monitored.consecutive_missing > 0 {
-                        // Device has reconnected!
                         info!(
                             "✅ Device '{}' reconnected after {} missing checks",
                             monitored.name, monitored.consecutive_missing
@@ -387,7 +360,6 @@ impl AudioDeviceMonitor {
                         monitored.consecutive_missing = 0;
                     }
                 } else {
-                    // Device is missing
                     monitored.consecutive_missing += 1;
 
                     debug!(
@@ -397,10 +369,6 @@ impl AudioDeviceMonitor {
                         monitored.disconnect_threshold()
                     );
 
-                    // Re-fire every `threshold` cycles while the device is still missing. A
-                    // successful hot-swap retargets us via the mailbox (resets the counter); a
-                    // FAILED swap leaves the dead device tracked, so this re-fire is what retries
-                    // it. Total attempts are bounded in trigger_mic_fallback_to_default. (P1 #2)
                     if monitored.consecutive_missing % monitored.disconnect_threshold() == 0 {
                         warn!(
                             "❌ Device '{}' ({:?}) disconnected!",
@@ -415,13 +383,11 @@ impl AudioDeviceMonitor {
                 }
             }
 
-            // Adjust check interval based on device states
-            // If any device is missing, check more frequently
             let has_missing = monitored_devices.iter().any(|d| d.consecutive_missing > 0);
             let next_interval = if has_missing {
-                Duration::from_secs(2) // Fast polling when device missing
+                Duration::from_secs(2)
             } else {
-                Duration::from_secs(5) // Slower polling when all devices present
+                Duration::from_secs(5)
             };
 
             if next_interval != check_interval {
@@ -439,7 +405,6 @@ impl Default for AudioDeviceMonitor {
 
 impl Drop for AudioDeviceMonitor {
     fn drop(&mut self) {
-        // Signal stop
         self.stop_signal.notify_one();
     }
 }
@@ -470,7 +435,6 @@ mod tests {
         let (mut monitor, _receiver) = AudioDeviceMonitor::new();
         assert!(monitor.monitor_handle.is_none());
 
-        // Stop should be safe even if not started
         monitor.stop_monitoring().await;
     }
 }

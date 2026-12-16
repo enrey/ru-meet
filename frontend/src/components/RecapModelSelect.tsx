@@ -31,7 +31,6 @@ function writePreference(value: string) {
   try {
     localStorage.setItem(PREFERENCE_KEY, value);
   } catch {
-    // The choice still applies to this page when persistence is unavailable.
   }
   window.dispatchEvent(new Event(PREFERENCE_EVENT));
 }

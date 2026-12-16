@@ -22,9 +22,9 @@ pub enum NotificationType {
     RecordingPaused,
     RecordingResumed,
     TranscriptionComplete,
-    MeetingReminder(u64), // Duration in minutes
+    MeetingReminder(u64),
     SystemError(String),
-    Test, // For testing notifications
+    Test,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,7 +130,6 @@ pub fn recording_started_body(meeting_name: Option<String>) -> String {
     }
 }
 
-// Helper functions for creating common notifications
 impl Notification {
     pub fn recording_started(meeting_name: Option<String>) -> Self {
         let body = recording_started_body(meeting_name);

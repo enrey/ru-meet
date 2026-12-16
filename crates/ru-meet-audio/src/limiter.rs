@@ -80,7 +80,6 @@ fn trailing_max(x: &[f64], size: usize) -> Vec<f64> {
         while deque.front().is_some_and(|&f| f + size <= i) {
             deque.pop_front();
         }
-        // the window reaches before the start, where matchering pads with zeros
         out[i] = x[*deque.front().unwrap()].max(0.0);
     }
     out
@@ -121,7 +120,6 @@ fn filtfilt_one_pole(c: f64, x: &[f64]) -> Vec<f64> {
     }
     let b0 = 1.0 - c;
     let run = |input: &[f64]| -> Vec<f64> {
-        // lfilter_zi of this section is c: a unit step settles at 1 from sample one
         let mut state = c * input[0];
         input
             .iter()
@@ -311,7 +309,7 @@ mod tests {
 
     #[test]
     fn speech_limiter_leaves_no_overs() {
-        let mut x = phrase(0.5, 4.0); // всплеск до ~1.97 = +6 дБ над полкой 0.985
+        let mut x = phrase(0.5, 4.0);
         let over = limit_mono(&mut x, SR, 0.985, &SPEECH);
         assert!(over > 0, "в тестовой фразе должны быть перегрузки");
         let peak = x.iter().fold(0.0f32, |p, v| p.max(v.abs()));
@@ -332,19 +330,15 @@ mod tests {
         let orig = phrase(0.5, 4.0);
         let mut x = orig.clone();
         limit_mono(&mut x, SR, 0.985, &SPEECH);
-        // Вне всплеска и хвоста release (200 мс) фраза звучит как была.
         let body = |t: f32| !(PLOSIVE_AT - 0.02..PLOSIVE_AT + 0.2).contains(&t);
         let body_db = 20.0 * (rms_of(&x, body) / rms_of(&orig, body)).log10();
         assert!(body_db.abs() < 0.1, "лимитер изменил громкость фразы вне пика: {body_db:.3} дБ");
-        // Целиком фраза теряет только энергию самого пика.
         let all_db = 20.0 * (rms_of(&x, |_| true) / rms_of(&orig, |_| true)).log10();
         assert!(all_db > -0.5, "лимитер съел громкость фразы: {all_db:.2} дБ");
     }
 
     #[test]
     fn speech_limiter_gain_has_no_steps() {
-        // Щелчок = скачок гейна между соседними сэмплами. У жёсткого клипа гейн на пике прыгает на
-        // каждом сэмпле; у лимитера кривая гладкая.
         let orig = phrase(0.5, 4.0);
         let peak: Vec<f64> = orig.iter().map(|v| v.abs() as f64).collect();
         let gain = gain_curve(&peak, SR, 0.985, &SPEECH).expect("есть перегрузки");

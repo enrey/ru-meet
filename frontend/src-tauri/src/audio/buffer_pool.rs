@@ -29,7 +29,6 @@ impl AudioBufferPool {
                 buffer
             }
             None => {
-                // Pool is empty, create a new buffer
                 Vec::with_capacity(self.buffer_capacity)
             }
         }
@@ -37,16 +36,13 @@ impl AudioBufferPool {
 
     /// Return a buffer to the pool for reuse
     pub fn return_buffer(&self, mut buffer: Vec<f32>) {
-        // Clear the buffer but keep its allocated capacity
         buffer.clear();
 
         let mut pool = self.pool.lock().unwrap();
 
-        // Only keep buffers if we haven't exceeded max pool size
         if pool.len() < self.max_size {
             pool.push_back(buffer);
         }
-        // If pool is full, let the buffer be dropped (deallocated)
     }
 
     /// Get current pool size (for monitoring)
@@ -139,13 +135,11 @@ mod tests {
         let pool = AudioBufferPool::new(3, 1024);
         assert_eq!(pool.pool_size(), 0);
 
-        // Get a buffer and return it
         let buffer = pool.get_buffer();
         assert_eq!(buffer.capacity(), 1024);
         pool.return_buffer(buffer);
         assert_eq!(pool.pool_size(), 1);
 
-        // Get it back
         let buffer2 = pool.get_buffer();
         assert_eq!(pool.pool_size(), 0);
         pool.return_buffer(buffer2);
@@ -160,7 +154,7 @@ mod tests {
             pooled.push(1.0);
             pooled.push(2.0);
             assert_eq!(pooled.len(), 2);
-        } // Buffer should be returned to pool here
+        }
 
         assert_eq!(pool.pool_size(), 1);
     }
@@ -169,14 +163,13 @@ mod tests {
     fn test_pool_max_size() {
         let pool = AudioBufferPool::new(2, 256);
 
-        // Fill the pool to capacity
         let buf1 = pool.get_buffer();
         let buf2 = pool.get_buffer();
         let buf3 = pool.get_buffer();
 
         pool.return_buffer(buf1);
         pool.return_buffer(buf2);
-        pool.return_buffer(buf3); // This one should be dropped since pool is full
+        pool.return_buffer(buf3);
 
         assert_eq!(pool.pool_size(), 2);
     }

@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Set the app version everywhere it is written down:
-//   pnpm version:set 0.9.0
-// package.json, src-tauri/Cargo.toml, src-tauri/tauri.conf.json (which CI and
-// build_portable.ps1 read) and the `meetily` entry of the workspace Cargo.lock.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +11,6 @@ if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) {
 
 const frontend = join(dirname(fileURLToPath(import.meta.url)), '..');
 const files = [
-  // [path, pattern matching the one version to replace]
   [join(frontend, 'package.json'), /^(  "version": ")[^"]+(",)$/m],
   [join(frontend, 'src-tauri', 'tauri.conf.json'), /^(    "version": ")[^"]+(",)$/m],
   [join(frontend, 'src-tauri', 'Cargo.toml'), /^(\[package\]\r?\nname = "meetily"\r?\nversion = ")[^"]+(")/m],

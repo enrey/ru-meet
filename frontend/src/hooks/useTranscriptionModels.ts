@@ -32,10 +32,8 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
   const [availableModels, setAvailableModels] = useState<ModelOption[]>([]);
   const [selectedModelKey, setSelectedModelKey] = useState<string>('');
   const [loadingModels, setLoadingModels] = useState(false);
-  // Track whether the user has manually changed the model selection
   const userSelectedRef = useRef(false);
 
-  // Wrap setSelectedModelKey to track user-initiated changes
   const setSelectedModelKeyWithTracking = useCallback((key: string) => {
     userSelectedRef.current = true;
     setSelectedModelKey(key);
@@ -58,7 +56,6 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
         return [];
       }
     };
-    // GigaAM first (Russian speech), Parakeet last.
     const [gigaam, whisper, parakeet] = await Promise.all([
       available('gigaam_get_available_models', 'gigaam', '🇷🇺 GigaAM v3'),
       available('whisper_get_available_models', 'whisper', '🏠 Whisper'),
@@ -68,12 +65,9 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
 
     setAvailableModels(allModels);
 
-    // Set default model based on user's saved configuration
     const configuredProvider = transcriptModelConfig?.provider || '';
     const configuredModel = transcriptModelConfig?.model || '';
 
-    // Try to match the configured model
-    // Note: 'localWhisper' in config maps to 'whisper' provider in model list
     const configuredMatch = allModels.find(
       (m) =>
         (configuredProvider === 'localWhisper' && m.provider === 'whisper' && m.name === configuredModel) ||
@@ -81,13 +75,10 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
         (configuredProvider === 'gigaam' && m.provider === 'gigaam' && m.name === configuredModel)
     );
 
-    // Only set default model if user hasn't manually selected one
     if (!userSelectedRef.current) {
       if (configuredMatch) {
-        // Use the configured model if available
         setSelectedModelKey(`${configuredMatch.provider}:${configuredMatch.name}`);
       } else if (allModels.length > 0) {
-        // Fall back to first available model
         setSelectedModelKey(`${allModels[0].provider}:${allModels[0].name}`);
       }
     }
@@ -95,7 +86,6 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
     setLoadingModels(false);
   }, [transcriptModelConfig]);
 
-  // Reset user selection tracking (call when dialog opens fresh)
   const resetSelection = useCallback(() => {
     userSelectedRef.current = false;
   }, []);
