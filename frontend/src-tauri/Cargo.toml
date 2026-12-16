@@ -1,6 +1,6 @@
 [package]
 name = "ru-meet"
-version = "0.10.1"
+version = "0.10.2"
 description = "Ru-Meet: local meeting recording, transcription and recaps"
 authors = ["Andrey K"]
 license = "MIT"

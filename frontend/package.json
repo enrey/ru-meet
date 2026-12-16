@@ -1,6 +1,6 @@
 {
   "name": "ru-meet",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
