@@ -107,7 +107,7 @@ graph TB
 | Компонент | Ответственность | Ключевые места |
 |---|---|---|
 | Композиция приложения | Плагины Tauri, managed state, `setup`, регистрация команд, закрытие окна в трей, очистка БД при выходе. | `lib.rs` `run()` (с `:366`) |
-| Хранилище путей | Каталог данных (Tauri `app_data_dir` под идентификатором `io.github.enrey.rumeet`, перенос из `com.meetily.ai` в `identifier_migration.rs` (ADR 0026), в dev можно переопределить `RU_MEET_DEV_DATA_DIR`), store-файлы, legacy-папки `Meetily`/`meetily-recordings`. | `paths.rs` |
+| Хранилище путей | Каталог данных (Tauri `app_data_dir` под идентификатором `io.github.enrey.rumeet`, перенос из `com.meetily.ai` в `identifier_migration.rs` (ADR 0026), в dev можно переопределить `RU_MEET_DEV_DATA_DIR`), store-файлы, модели (в том числе `models/diarization`) и шаблоны в одной папке данных; старые папки `Meetily`/`Ru-Meet` вливаются в неё при запуске; legacy-папка записей `meetily-recordings`. | `paths.rs` |
 | Сессия записи | Единственный владелец жизненного цикла записи: фазы `Idle/Starting/Recording/Paused/Stopping`, поколения, финализация. | `audio/recording_session.rs` (ADR 0001) |
 | Захват и конвейер | Устройства, микрофон/системный звук (WASAPI, Core Audio), микширование, путь записи и VAD-путь транскрипции. | `audio/capture/`, `audio/pipeline.rs`, `audio/recording_manager.rs` |
 | Сохранение записи | Чекпоинты, склейка ffmpeg, трёхпоточный `audio.mp4` (mix, microphone, system). | `audio/incremental_saver.rs`, `audio/recording_saver.rs`, `audio/encode.rs` (ADR 0005) |

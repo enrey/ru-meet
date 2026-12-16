@@ -1528,10 +1528,8 @@ pub(crate) fn models_root() -> Result<PathBuf> {
     if let Some(root) = WORKER_MODELS_ROOT.get() {
         return Ok(root.clone());
     }
-    Ok(crate::paths::data_root()
-        .cloned()
-        .or_else(|| dirs::data_local_dir().map(crate::paths::product_dir))
-        .ok_or_else(|| anyhow!("Could not resolve the local application-data directory"))?
+    Ok(crate::paths::default_data_dir()
+        .ok_or_else(|| anyhow!("Could not resolve the application data directory"))?
         .join("models")
         .join("diarization"))
 }

@@ -30,10 +30,7 @@
 //!
 //! # Custom Templates
 //!
-//! Users can add custom templates to:
-//! - macOS: `~/Library/Application Support/Ru-Meet/templates/`
-//! - Windows: `%APPDATA%\Ru-Meet\templates\`
-//! - Linux: `~/.config/Ru-Meet/templates/`
+//! Users can add custom templates to `templates/` in the app data folder.
 //!
 //! Custom templates must follow the JSON schema defined in `types::Template`.
 

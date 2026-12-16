@@ -80,6 +80,10 @@ pub fn run(identifier: &str) -> Report {
         }
     }
 
+    for legacy in legacy_product_dirs() {
+        merge_product_dir(&legacy, &to, &mut report);
+    }
+
     if from.exists() {
         return report;
     }
@@ -111,6 +115,102 @@ pub async fn finish_database(root: &Path, pool: &SqlitePool) {
         }
         Err(error) => log::error!("Could not rewrite database paths to the new data folder: {error}"),
     }
+}
+
+/// Folders `Meetily`/`Ru-Meet` beside the data folder, where diarization
+/// models and custom templates were kept before ADR 0026.
+fn legacy_product_dirs() -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for base in [dirs::data_local_dir(), dirs::data_dir()].into_iter().flatten() {
+        for name in crate::paths::LEGACY_PRODUCT_DIRS {
+            let path = base.join(name);
+            if path.is_dir() && !found.iter().any(|known| same_dir(known, &path)) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+fn same_dir(left: &Path, right: &Path) -> bool {
+    match (fs::canonicalize(left), fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left == right,
+    }
+}
+
+/// Moves `models/` and `templates/` of a legacy product folder into the data
+/// folder without replacing anything already there, then removes the legacy
+/// folder if nothing else is left in it.
+fn merge_product_dir(legacy: &Path, root: &Path, report: &mut Report) {
+    for name in ["models", "templates"] {
+        let source = legacy.join(name);
+        if source.is_dir() {
+            let started = Instant::now();
+            let kept = merge_into(&source, &root.join(name));
+            report.notes.push(format!(
+                "Merged {} into {} in {:?}{}",
+                source.display(),
+                root.join(name).display(),
+                started.elapsed(),
+                if kept.is_empty() { String::new() } else { format!(", kept {} already present", kept.len()) }
+            ));
+            for path in kept {
+                report.notes.push(format!("Left {} (already present in the data folder)", path.display()));
+            }
+        }
+    }
+    remove_empty_dirs(legacy);
+    if legacy.exists() {
+        report.notes.push(format!("{} still holds other files and is left", legacy.display()));
+    }
+}
+
+/// Moves every entry of `from` into `to`, recursing into folders both have.
+/// Returns the files left because `to` already has them.
+fn merge_into(from: &Path, to: &Path) -> Vec<PathBuf> {
+    if !to.exists() {
+        if let Some(parent) = to.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::rename(from, to).is_ok() {
+            return Vec::new();
+        }
+        if copy_tree(from, to).is_ok() && fs::remove_dir_all(from).is_ok() {
+            return Vec::new();
+        }
+    }
+    let mut kept = Vec::new();
+    let Ok(entries) = fs::read_dir(from) else {
+        return vec![from.to_path_buf()];
+    };
+    for entry in entries.flatten() {
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        if source.is_dir() && target.is_dir() {
+            kept.extend(merge_into(&source, &target));
+        } else if target.exists() {
+            kept.push(source);
+        } else if source.is_dir() {
+            kept.extend(merge_into(&source, &target));
+        } else if fs::rename(&source, &target).is_err()
+            && !(fs::copy(&source, &target).is_ok() && fs::remove_file(&source).is_ok())
+        {
+            kept.push(source);
+        }
+    }
+    kept
+}
+
+fn remove_empty_dirs(path: &Path) {
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                remove_empty_dirs(&entry.path());
+            }
+        }
+    }
+    let _ = fs::remove_dir(path);
 }
 
 /// Webview storage (localStorage, IndexedDB) lives outside the data folder.
@@ -368,6 +468,37 @@ mod tests {
         assert_eq!(move_folder(&from, &to, false, &mut report), Ok(true));
         assert!(to.join("EBWebView").is_dir());
         assert!(base.join("new.before-migration").join("logs").is_dir());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn legacy_product_folder_merges_into_data_folder() {
+        let base = scratch("product");
+        let legacy = base.join("Meetily");
+        let root = base.join("data");
+        fs::create_dir_all(legacy.join("models").join("diarization").join("speakrs")).unwrap();
+        fs::write(legacy.join("models").join("diarization").join("resnet34_int8.onnx"), b"old").unwrap();
+        fs::write(legacy.join("models").join("diarization").join("speakrs").join("seg.onnx"), b"seg").unwrap();
+        fs::create_dir_all(legacy.join("templates")).unwrap();
+        fs::write(legacy.join("templates").join("mine.json"), b"{}").unwrap();
+        fs::create_dir_all(root.join("models").join("gigaam")).unwrap();
+        fs::create_dir_all(root.join("models").join("diarization")).unwrap();
+        fs::write(root.join("models").join("diarization").join("resnet34_int8.onnx"), b"new").unwrap();
+
+        let mut report = Report::default();
+        merge_product_dir(&legacy, &root, &mut report);
+
+        let diarization = root.join("models").join("diarization");
+        assert_eq!(fs::read(diarization.join("resnet34_int8.onnx")).unwrap(), b"new");
+        assert_eq!(fs::read(diarization.join("speakrs").join("seg.onnx")).unwrap(), b"seg");
+        assert!(root.join("models").join("gigaam").is_dir());
+        assert!(root.join("templates").join("mine.json").is_file());
+        assert!(legacy.join("models").join("diarization").join("resnet34_int8.onnx").is_file());
+        assert!(!legacy.join("templates").exists());
+
+        fs::remove_file(legacy.join("models").join("diarization").join("resnet34_int8.onnx")).unwrap();
+        merge_product_dir(&legacy, &root, &mut report);
+        assert!(!legacy.exists());
         fs::remove_dir_all(&base).unwrap();
     }
 

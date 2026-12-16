@@ -15,18 +15,9 @@ pub fn set_bundled_templates_dir(path: PathBuf) {
     }
 }
 
-/// Get the user's custom templates directory path
-///
-/// Returns the platform-specific application data directory for custom templates:
-/// - macOS: ~/Library/Application Support/Ru-Meet/templates/
-/// - Windows: %APPDATA%\Ru-Meet\templates\
-/// - Linux: ~/.config/Ru-Meet/templates/
-/// (an existing pre-rename `Meetily` folder is kept, see `paths::product_dir`)
+/// `templates/` in the app data folder.
 fn get_custom_templates_dir() -> Option<PathBuf> {
-    if let Some(root) = crate::paths::data_root() {
-        return Some(root.join("templates"));
-    }
-    Some(crate::paths::product_dir(dirs::data_dir()?).join("templates"))
+    Some(crate::paths::default_data_dir()?.join("templates"))
 }
 
 /// Load a template from the bundled resources directory

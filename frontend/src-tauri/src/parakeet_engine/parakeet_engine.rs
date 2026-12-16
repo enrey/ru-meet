@@ -319,18 +319,8 @@ impl ParakeetEngine {
             if cfg!(debug_assertions) {
                 current_dir.join("models").join("parakeet")
             } else {
-                ({
-                    let base = crate::paths::data_root()
-                        .cloned()
-                        .or_else(dirs::data_dir)
-                        .or_else(|| dirs::home_dir())
-                        .ok_or_else(|| anyhow!("Could not find system data directory"))?;
-                    if crate::paths::data_root().is_some() {
-                        base
-                    } else {
-                        crate::paths::product_dir(base)
-                    }
-                })
+                crate::paths::default_data_dir()
+                    .ok_or_else(|| anyhow!("Could not find system data directory"))?
                     .join("models")
                     .join("parakeet")
             }

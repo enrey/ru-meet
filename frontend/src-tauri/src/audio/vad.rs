@@ -136,11 +136,9 @@ fn ensure_silero_model() -> Result<PathBuf> {
 
     let models_dir = match MODELS_DIR.lock().unwrap().clone() {
         Some(dir) => dir,
-        None => crate::paths::product_dir(
-            dirs::data_dir()
-                .ok_or_else(|| anyhow!("could not determine the application data directory"))?,
-        )
-        .join("models"),
+        None => crate::paths::default_data_dir()
+            .ok_or_else(|| anyhow!("could not determine the application data directory"))?
+            .join("models"),
     };
     let model_path = models_dir.join("silero_vad.onnx");
     if model_path.is_file() && verify_silero_model(&model_path) {

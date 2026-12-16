@@ -51,7 +51,7 @@
 
 ## Critical Invariants
 
-- Branding uses `productName`/`mainBinaryName = "ru_meet"`, Tauri `identifier = "io.github.enrey.rumeet"` and Cargo package `ru-meet` (ADR 0026). Data of the old `com.meetily.ai` identifier is moved once at startup by `identifier_migration.rs`; keep it and the NSIS `bundle.publisher = "meetily"` until ADR 0026 allows removal. Names that point at Meetily as an import source (`Meetily`/`meetily-recordings` folders, `meeting_minutes.db`, the import wizard) stay.
+- Branding uses `productName`/`mainBinaryName = "ru_meet"`, Tauri `identifier = "io.github.enrey.rumeet"` and Cargo package `ru-meet` (ADR 0026). Data of the old `com.meetily.ai` identifier is moved once at startup by `identifier_migration.rs`; keep it and the NSIS `bundle.publisher = "meetily"` until ADR 0026 allows removal. Names that point at Meetily as an import source (`meetily-recordings` folder, `meeting_minutes.db`, the import wizard) stay. Every model and template lives in the one data folder; `paths::default_data_dir()` gives it to code without an `AppHandle`.
 - Parakeet, GigaAM, and Silero VAD must share one compatible `ort` version and Windows ONNX Runtime bundle. After dependency changes, run `cargo tree -i ort` and confirm only one version.
 - Keep Windows dynamic ONNX Runtime loading and resource-relative DLL resolution aligned with `frontend/src-tauri/build/onnxruntime.rs` and `frontend/src-tauri/tauri.windows.conf.json`.
 - Keep Silero VAD pinned and hash/size verified in both `frontend/src-tauri/src/audio/vad.rs` and `frontend/src-tauri/build/silero_vad.rs`; validate a candidate model with real speech before upgrading it.
