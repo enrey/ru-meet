@@ -156,6 +156,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                                 onModelSelect={handleWhisperModelSelect}
                                 autoSave={true}
                             />
+                            <p className="mt-3 text-sm text-slate-600">{t('Automatic transcript improvement after recording works only with GigaAM.')}</p>
                         </div>
                     )}
 
@@ -166,6 +167,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                                 onModelSelect={handleParakeetModelSelect}
                                 autoSave={true}
                             />
+                            <p className="mt-3 text-sm text-slate-600">{t('Automatic transcript improvement after recording works only with GigaAM.')}</p>
                         </div>
                     )}
 

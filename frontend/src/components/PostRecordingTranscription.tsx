@@ -65,7 +65,7 @@ export function PostRecordingTranscription() {
     <section className="mt-4 space-y-3 rounded-xl border border-slate-200 p-4">
       <div className="flex min-h-11 items-center justify-between gap-4">
         <label className="text-sm font-medium" htmlFor={id}>
-          {t('Separate transcription and term correction after recording')}
+          {t('Automatically improve the transcript after the recording ends')}
         </label>
         <Switch id={id} checked={enabled ?? false} disabled={enabled === null || saving}
           aria-describedby={`${id}-model`} onCheckedChange={next => void update(next)} />

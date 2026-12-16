@@ -4,6 +4,11 @@
       "templates": "templates",
       "binaries/onnxruntime": ".",
       "binaries/silero": "silero"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
     }
   }
 }
