@@ -39,6 +39,7 @@ pub fn mic_clients() -> Result<Vec<AudioClient>, String> {
         clients.push(AudioClient {
             display: bundle_id.clone().unwrap_or_else(|| format!("pid {pid}")),
             identifiers: bundle_id.map(Identifier::BundleId).into_iter().collect(),
+            endpoint: None,
         });
     }
     Ok(clients)

@@ -7,6 +7,7 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_store::StoreExt;
 
 pub(crate) mod call_apps;
+mod call_devices;
 #[cfg(target_os = "macos")]
 mod macos;
 mod manual_silence;

@@ -206,6 +206,7 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
         let mut start_failures = 0u32;
         let mut retry_at: Option<Instant> = None;
         let mut last_error = None;
+        let mut follower = super::call_devices::Follower::default();
         loop {
             tokio::time::sleep(TICK).await;
             let settings = app
@@ -324,6 +325,18 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
             }
             crate::tray::refresh_tray_indicator(&app);
 
+            let following = owned
+                .as_ref()
+                .map(|current| (current.generation, true))
+                .or_else(|| RECORDING_SESSION.manual_generation().map(|generation| (generation, false)));
+            match (following, holders.as_ref().filter(|_| call_active)) {
+                (Some((generation, automatic)), Some(holders)) => {
+                    let call = super::call_devices::of_call(&app, holders).await;
+                    follower.follow(&app, generation, automatic, &call).await;
+                }
+                _ => follower.reset(),
+            }
+
             if let Some(current) = owned.as_mut() {
                 if RECORDING_SESSION.phase() == SessionPhase::Paused {
                     current.quiet_floor = now;
@@ -394,11 +407,20 @@ pub fn start<R: Runtime>(app: AppHandle<R>) {
                 let title = crate::audio::meeting_title::default_meeting_title(
                     call_active.then_some(call_app).flatten().as_deref(),
                 );
+                let devices = match holders.as_ref().filter(|_| call_active) {
+                    Some(holders) => super::call_devices::of_call(&app, holders).await,
+                    None => Default::default(),
+                };
                 log::info!(
-                    "Starting automatic recording (call: {call_active}, in-person: {in_person_start})"
+                    "Starting automatic recording (call: {call_active}, in-person: {in_person_start}, call devices: {devices:?})"
                 );
                 match RECORDING_SESSION
-                    .start_automatic(app.clone(), title.clone())
+                    .start_automatic(
+                        app.clone(),
+                        title.clone(),
+                        devices.microphone_request(),
+                        devices.system_request(),
+                    )
                     .await
                 {
                     Ok(generation) => {

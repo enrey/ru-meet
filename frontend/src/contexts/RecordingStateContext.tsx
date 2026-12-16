@@ -5,6 +5,7 @@ import { recordingService } from '@/services/recordingService';
 import { toast } from 'sonner';
 import { translate } from '@/lib/i18n';
 import { listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 
 /**
  * Recording state synchronized with backend
@@ -233,6 +234,31 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
           toast.error(translate('Automatic recording failed'), { description: payload });
         });
         unsubscribers.push(unlistenAutomaticError);
+
+        const unlistenDeviceMismatch = await listen<{ microphone: string | null; system: string | null }>('recording-device-mismatch', ({ payload }) => {
+          const devices = [payload.microphone, payload.system].filter(Boolean).join(', ');
+          toast.warning(translate('The call is using other devices than the recording'), {
+            description: translate('Call devices: {devices}', { devices }),
+            duration: 30000,
+            action: {
+              label: translate('Switch'),
+              onClick: async () => {
+                try {
+                  if (payload.microphone) {
+                    await invoke('switch_recording_microphone', { micDeviceName: payload.microphone });
+                  }
+                  if (payload.system) {
+                    await invoke('switch_recording_system_audio', { systemDeviceName: payload.system });
+                  }
+                  toast.success(translate('Recording switched to the call devices'));
+                } catch (error) {
+                  toast.error(translate('Could not switch recording devices'), { description: String(error) });
+                }
+              },
+            },
+          });
+        });
+        unsubscribers.push(unlistenDeviceMismatch);
 
         const unlistenPaused = await recordingService.onRecordingPaused(() => {
           console.log('[RecordingStateContext] Recording paused event');

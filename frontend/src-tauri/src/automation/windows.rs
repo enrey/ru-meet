@@ -6,13 +6,18 @@ use super::call_apps::{AudioClient, Identifier};
 use std::collections::{HashMap, HashSet};
 use windows::core::{Interface, PWSTR};
 use windows::Win32::{
+    Devices::Properties::DEVPKEY_Device_FriendlyName,
     Foundation::{CloseHandle, HANDLE},
     Media::Audio::{
         eCapture, eRender, AudioSessionStateActive, EDataFlow, IAudioSessionControl2,
-        IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+        IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
+        DEVICE_STATE_ACTIVE,
     },
     System::{
-        Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED},
+        Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+            STGM_READ,
+        },
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
             TH32CS_SNAPPROCESS,
@@ -22,6 +27,7 @@ use windows::Win32::{
             PROCESS_QUERY_LIMITED_INFORMATION,
         },
     },
+    UI::Shell::PropertiesSystem::PROPERTYKEY,
 };
 
 /// How far up the process tree a capture session is attributed: far enough
@@ -144,22 +150,44 @@ fn on_mta_thread<T: Send + 'static>(
         .map_err(|_| "Audio stream detection thread panicked".to_string())?
 }
 
-/// Process ids of active sessions on every active endpoint of `flow`.
-/// Must run on an MTA thread.
-fn active_session_pids(flow: EDataFlow) -> Result<Vec<u32>, String> {
+/// An active audio session: its process and the endpoint it runs on.
+struct Session {
+    pid: u32,
+    /// Endpoint friendly name, as cpal reports it ("Микрофон (2- fifine Microphone)").
+    endpoint: Option<String>,
+}
+
+fn endpoint_name(device: &IMMDevice) -> Option<String> {
+    let key = PROPERTYKEY {
+        fmtid: DEVPKEY_Device_FriendlyName.fmtid,
+        pid: DEVPKEY_Device_FriendlyName.pid,
+    };
+    let name = unsafe {
+        device
+            .OpenPropertyStore(STGM_READ)
+            .and_then(|store| store.GetValue(&key))
+            .ok()?
+            .to_string()
+    };
+    (!name.is_empty()).then_some(name)
+}
+
+/// Active sessions on every active endpoint of `flow`. Must run on an MTA thread.
+fn active_sessions(flow: EDataFlow) -> Result<Vec<Session>, String> {
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|e| e.to_string())?;
         let devices = enumerator
             .EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)
             .map_err(|e| e.to_string())?;
-        let mut pids = Vec::new();
+        let mut found = Vec::new();
         for index in 0..devices.GetCount().map_err(|e| e.to_string())? {
             let device = devices.Item(index).map_err(|e| e.to_string())?;
             let manager: IAudioSessionManager2 = device
                 .Activate(CLSCTX_ALL, None)
                 .map_err(|e| e.to_string())?;
             let sessions = manager.GetSessionEnumerator().map_err(|e| e.to_string())?;
+            let mut endpoint = None;
             for index in 0..sessions.GetCount().map_err(|e| e.to_string())? {
                 let control = sessions.GetSession(index).map_err(|e| e.to_string())?;
                 if control.GetState().map_err(|e| e.to_string())? != AudioSessionStateActive {
@@ -167,61 +195,82 @@ fn active_session_pids(flow: EDataFlow) -> Result<Vec<u32>, String> {
                 }
                 let control: IAudioSessionControl2 = control.cast().map_err(|e| e.to_string())?;
                 let pid = control.GetProcessId().map_err(|e| e.to_string())?;
-                if pid != 0 && !pids.contains(&pid) {
-                    pids.push(pid);
+                if pid == 0 {
+                    continue;
+                }
+                let endpoint = endpoint.get_or_insert_with(|| endpoint_name(&device)).clone();
+                if !found
+                    .iter()
+                    .any(|session: &Session| session.pid == pid && session.endpoint == endpoint)
+                {
+                    found.push(Session { pid, endpoint });
                 }
             }
         }
-        Ok(pids)
+        Ok(found)
     }
+}
+
+/// Processes other than Ru-Meet with an active session of `flow`, one entry
+/// per process and endpoint. Must run on an MTA thread.
+fn clients(flow: EDataFlow) -> Result<Vec<AudioClient>, String> {
+    let sessions = active_sessions(flow)?;
+    let table = process_table().map_err(|e| e.to_string())?;
+    let own = own_processes(&table);
+    let own_name = own_executable_name();
+    let mut clients = Vec::new();
+    for Session { pid, endpoint } in sessions {
+        if own.contains(&pid) {
+            continue;
+        }
+        let Some(entry) = table.get(&pid) else {
+            continue;
+        };
+        if own_name.as_deref() == Some(entry.name.as_str()) {
+            continue;
+        }
+        let mut identifiers = vec![Identifier::Executable(entry.name.clone())];
+        let mut parent = entry.parent;
+        let mut seen = HashSet::from([pid]);
+        while identifiers.len() <= ANCESTOR_DEPTH && seen.insert(parent) {
+            let Some(ancestor) = table.get(&parent) else {
+                break;
+            };
+            identifiers.push(Identifier::Executable(ancestor.name.clone()));
+            parent = ancestor.parent;
+        }
+        clients.push(AudioClient {
+            display: entry.name.clone(),
+            identifiers,
+            endpoint,
+        });
+    }
+    Ok(clients)
 }
 
 /// Processes other than Ru-Meet capturing from any active input device.
 pub fn mic_clients() -> Result<Vec<AudioClient>, String> {
-    on_mta_thread(|| {
-        let pids = active_session_pids(eCapture)?;
-        let table = process_table().map_err(|e| e.to_string())?;
-        let own = own_processes(&table);
-        let own_name = own_executable_name();
-        let mut clients = Vec::new();
-        for pid in pids {
-            if own.contains(&pid) {
-                continue;
-            }
-            let Some(entry) = table.get(&pid) else {
-                continue;
-            };
-            if own_name.as_deref() == Some(entry.name.as_str()) {
-                continue;
-            }
-            let mut identifiers = vec![Identifier::Executable(entry.name.clone())];
-            let mut parent = entry.parent;
-            let mut seen = HashSet::from([pid]);
-            while identifiers.len() <= ANCESTOR_DEPTH && seen.insert(parent) {
-                let Some(ancestor) = table.get(&parent) else {
-                    break;
-                };
-                identifiers.push(Identifier::Executable(ancestor.name.clone()));
-                parent = ancestor.parent;
-            }
-            clients.push(AudioClient {
-                display: entry.name.clone(),
-                identifiers,
-            });
-        }
-        Ok(clients)
-    })
+    on_mta_thread(|| clients(eCapture))
+}
+
+/// Processes other than Ru-Meet playing to any active output device.
+pub fn output_clients() -> Result<Vec<AudioClient>, String> {
+    on_mta_thread(|| clients(eRender))
 }
 
 /// Whether an app other than Ru-Meet and the exclusions is playing audio.
 pub fn has_active_playback(excluded_apps: &[String]) -> Result<bool, String> {
     let excluded_apps = excluded_apps.to_vec();
     on_mta_thread(move || {
-        let pids = active_session_pids(eRender)?;
+        let sessions = active_sessions(eRender)?;
         let table = process_table().map_err(|e| e.to_string())?;
         let own = own_processes(&table);
         let own_name = own_executable_name();
-        for pid in pids {
+        let mut checked = HashSet::new();
+        for Session { pid, .. } in sessions {
+            if !checked.insert(pid) {
+                continue;
+            }
             if own.contains(&pid) {
                 continue;
             }
@@ -252,5 +301,21 @@ mod tests {
         let clients = mic_clients().expect("Windows capture session enumeration must work");
         let own = own_executable_name();
         assert!(clients.iter().all(|client| Some(&client.display) != own.as_ref()));
+    }
+    #[test]
+    fn session_endpoints_carry_the_names_cpal_opens_them_by() {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let host = cpal::host_from_id(cpal::HostId::Wasapi).unwrap();
+        let names = |devices: Box<dyn Iterator<Item = cpal::Device>>| -> Vec<String> {
+            devices.filter_map(|device| device.name().ok()).collect()
+        };
+        let inputs = names(Box::new(host.input_devices().unwrap()));
+        let outputs = names(Box::new(host.output_devices().unwrap()));
+        for (clients, known) in [(mic_clients().unwrap(), &inputs), (output_clients().unwrap(), &outputs)] {
+            for client in clients {
+                let endpoint = client.endpoint.expect("every active session has an endpoint name");
+                assert!(known.contains(&endpoint), "{endpoint} is not among {known:?}");
+            }
+        }
     }
 }

@@ -25,6 +25,9 @@ pub(crate) struct AudioClient {
     /// The process itself first, then (Windows) its ancestors: new Teams
     /// captures through `msedgewebview2.exe`, Chrome through a child process.
     pub identifiers: Vec<Identifier>,
+    /// Friendly name of the endpoint the session runs on, where the system
+    /// tells it (Windows).
+    pub endpoint: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -38,12 +41,48 @@ pub struct MicHolder {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct MicHolders {
     pub holders: Vec<MicHolder>,
+    /// Input endpoints the calls capture from, in the order first seen.
+    pub call_microphones: Vec<String>,
+    /// The app each call is attributed to: the listed identifier that matched,
+    /// else the process itself.
+    call_apps: Vec<Identifier>,
 }
 
 impl MicHolders {
     pub(crate) fn call_active(&self) -> bool {
         self.holders.iter().any(|holder| holder.call)
     }
+
+    /// Output endpoints the call apps play to, in the order first seen.
+    pub(crate) fn call_outputs(&self, outputs: &[AudioClient]) -> Vec<String> {
+        let mut endpoints = Vec::new();
+        for client in outputs {
+            let Some(endpoint) = &client.endpoint else {
+                continue;
+            };
+            if client
+                .identifiers
+                .iter()
+                .any(|identifier| self.call_apps.contains(identifier))
+                && !endpoints.contains(endpoint)
+            {
+                endpoints.push(endpoint.clone());
+            }
+        }
+        endpoints
+    }
+}
+
+fn matching<'a>(
+    client: &AudioClient,
+    entries: impl IntoIterator<Item = &'a str> + Clone,
+) -> Option<&Identifier> {
+    client.identifiers.iter().find(|identifier| {
+        entries
+            .clone()
+            .into_iter()
+            .any(|entry| identifier_matches(identifier, entry))
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -149,14 +188,6 @@ fn identifier_matches(identifier: &Identifier, entry: &str) -> bool {
     }
 }
 
-fn belongs<'a>(client: &AudioClient, entries: impl IntoIterator<Item = &'a str> + Clone) -> bool {
-    client.identifiers.iter().any(|identifier| {
-        entries
-            .clone()
-            .into_iter()
-            .any(|entry| identifier_matches(identifier, entry))
-    })
-}
 
 /// The judgement itself, over a given list of clients, so it can be tested
 /// without asking the system.
@@ -166,13 +197,26 @@ pub(crate) fn evaluate(
     excluded_apps: &[String],
     any_app: bool,
 ) -> MicHolders {
-    let mut holders: Vec<MicHolder> = Vec::new();
+    let mut result = MicHolders::default();
+    let holders = &mut result.holders;
     for client in clients {
-        let ignored = belongs(client, ALWAYS_IGNORED.iter().copied())
-            || belongs(client, excluded_apps.iter().map(String::as_str));
-        let listed = belongs(client, DEFAULT_CALL_APPS.iter().copied())
-            || belongs(client, call_apps.iter().map(String::as_str));
-        let call = !ignored && (any_app || listed);
+        let ignored = matching(client, ALWAYS_IGNORED.iter().copied()).is_some()
+            || matching(client, excluded_apps.iter().map(String::as_str)).is_some();
+        let listed = matching(client, DEFAULT_CALL_APPS.iter().copied())
+            .or_else(|| matching(client, call_apps.iter().map(String::as_str)));
+        let call = !ignored && (any_app || listed.is_some());
+        if call {
+            if let Some(app) = listed.or(client.identifiers.first()) {
+                if !result.call_apps.contains(app) {
+                    result.call_apps.push(app.clone());
+                }
+            }
+            if let Some(endpoint) = &client.endpoint {
+                if !result.call_microphones.contains(endpoint) {
+                    result.call_microphones.push(endpoint.clone());
+                }
+            }
+        }
         match holders.iter_mut().find(|holder| holder.name == client.display) {
             Some(holder) => holder.call |= call,
             None => holders.push(MicHolder {
@@ -181,7 +225,7 @@ pub(crate) fn evaluate(
             }),
         }
     }
-    MicHolders { holders }
+    result
 }
 
 /// Normalise a user-entered app list: Windows takes `.exe` names, macOS
@@ -234,6 +278,7 @@ mod tests {
                 .iter()
                 .map(|name| Identifier::Executable((*name).into()))
                 .collect(),
+            endpoint: None,
         }
     }
 
@@ -241,6 +286,7 @@ mod tests {
         AudioClient {
             display: id.into(),
             identifiers: vec![Identifier::BundleId(id.into())],
+            endpoint: None,
         }
     }
 
@@ -293,6 +339,32 @@ mod tests {
     fn processes_of_one_app_are_listed_once() {
         let clients = [exe(&["chrome.exe"]), exe(&["chrome.exe"])];
         assert_eq!(evaluate(&clients, &[], &[], false).holders.len(), 1);
+    }
+
+    fn on(endpoint: &str, mut client: AudioClient) -> AudioClient {
+        client.endpoint = Some(endpoint.into());
+        client
+    }
+
+    #[test]
+    fn the_call_devices_are_the_endpoints_of_the_call_app() {
+        let capture = [
+            on("Headset Microphone", exe(&["msedgewebview2.exe", "ms-teams.exe"])),
+            on("Desk Microphone", exe(&["obs64.exe"])),
+            on("Headset Microphone", exe(&["zoom.exe"])),
+        ];
+        let holders = evaluate(&capture, &[], &[], false);
+        assert_eq!(holders.call_microphones, vec!["Headset Microphone"]);
+        let render = [
+            on("Speakers", exe(&["spotify.exe"])),
+            on("Headphones", exe(&["msedgewebview2.exe", "ms-teams.exe"])),
+            on("Headphones", exe(&["zoom.exe"])),
+            exe(&["zoom.exe"]),
+        ];
+        assert_eq!(holders.call_outputs(&render), vec!["Headphones"]);
+        let excluded = evaluate(&capture, &[], &["ms-teams.exe".into(), "zoom.exe".into()], false);
+        assert!(excluded.call_microphones.is_empty());
+        assert!(excluded.call_outputs(&render).is_empty());
     }
 
     #[cfg(not(target_os = "macos"))]

@@ -104,8 +104,10 @@ impl RecordingSession {
         &self,
         app: AppHandle<R>,
         meeting_name: String,
+        microphone: Option<String>,
+        system_audio: Option<String>,
     ) -> Result<u64, String> {
-        self.start_inner(app, None, None, Some(meeting_name), true)
+        self.start_inner(app, microphone, system_audio, Some(meeting_name), true)
             .await
     }
 

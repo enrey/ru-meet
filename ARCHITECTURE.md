@@ -225,7 +225,7 @@ graph LR
 
 ### 7.4 Автозапись
 
-`automation::initialize` читает `automation.json`, запускает `monitor` и `manual_silence`. Сигнал начала — приложение звонка из белого списка держит микрофон (WASAPI-сессии на Windows, Core Audio process objects на macOS 14.4+). Остановка: микрофон отпущен и 30 с без речи, 10 минут без речи, или 5 часов. OBSERVED (`automation/mod.rs:123`, файлы `windows.rs`, `macos.rs`, `call_apps.rs`); пороги DOCUMENTED (ADR 0004).
+`automation::initialize` читает `automation.json`, запускает `monitor` и `manual_silence`. Сигнал начала — приложение звонка из белого списка держит микрофон (WASAPI-сессии на Windows, Core Audio process objects на macOS 14.4+). Остановка: микрофон отпущен и 30 с без речи, 10 минут без речи, или 5 часов. OBSERVED (`automation/mod.rs:123`, файлы `windows.rs`, `macos.rs`, `call_apps.rs`); пороги DOCUMENTED (ADR 0004). На Windows автозапись открывает микрофон и выход, через которые идёт звонок, и следует за ними; ручной записи на других устройствах предлагается переключиться (`call_devices.rs`, ADR 0025).
 
 ### 7.5 Импорт и повторная транскрипция
 
