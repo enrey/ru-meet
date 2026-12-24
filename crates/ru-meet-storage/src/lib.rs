@@ -4,6 +4,7 @@
 //! app resolves the database path (`paths.rs`) and passes it in, and it
 //! performs the side effects of a write itself (ADR 0011).
 
+mod backup;
 mod migrate;
 pub mod models;
 mod records;
@@ -49,6 +50,7 @@ impl Storage {
     /// Open the database at `db_path`, creating it first if it does not exist:
     /// as a copy of `legacy` when that file exists, otherwise empty. Brings the
     /// schema up to date and fails summaries interrupted by the last shutdown.
+    /// An existing database is copied beside itself before it is migrated.
     pub async fn open(db_path: &Path, legacy: Option<&Path>) -> Result<Self> {
         if let Some(parent_dir) = db_path.parent() {
             if !parent_dir.exists() {
@@ -57,7 +59,8 @@ impl Storage {
         }
 
         let url = db_path.to_string_lossy();
-        if db_path.try_exists()? {
+        let existing = db_path.try_exists()?;
+        if existing {
             migrate::check_compatibility(db_path).await?;
         } else {
             match legacy.filter(|legacy| legacy.exists()) {
@@ -79,6 +82,9 @@ impl Storage {
         let pool = SqlitePool::connect_with(connect_options(db_path)).await?;
 
         migrate::repair_line_ending_checksums(&pool).await?;
+        if existing {
+            backup::before_migrations(&pool, db_path).await?;
+        }
         MIGRATOR.run(&pool).await?;
         Self::recover_interrupted_summary_processes(&pool).await?;
 
