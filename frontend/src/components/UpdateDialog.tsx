@@ -9,10 +9,9 @@ import {
   DialogTitle,
 } from './ui/dialog';
 import { Button } from './ui/button';
-import { UpdateInfo, UpdateProgress, ReleaseNotesEntry } from '@/services/updateService';
+import { updateService, UpdateInfo, UpdateProgress, ReleaseNotesEntry } from '@/services/updateService';
 import { check, Update } from '@tauri-apps/plugin-updater';
 import { ReleaseNotesList } from './ReleaseNotes';
-import { relaunch } from '@tauri-apps/plugin-process';
 import { toast } from 'sonner';
 import { getIntlLocale, translate, useI18n } from '@/lib/i18n';
 
@@ -22,6 +21,20 @@ interface UpdateDialogProps {
   updateInfo: UpdateInfo | null;
   /** Show the dialog with sample data; installing is disabled. */
   preview?: boolean;
+}
+
+const WAITING_TOAST = 'update-waits-for-recording';
+
+function showWaitingToast() {
+  toast.info(translate('The update will be installed when the recording ends'), {
+    id: WAITING_TOAST,
+    description: translate('The recording will be saved first, then the app will restart.'),
+    duration: Infinity,
+    action: {
+      label: translate('Do not install'),
+      onClick: () => updateService.cancelWaitingInstall(),
+    },
+  });
 }
 
 export function UpdateDialog({ open, onOpenChange, updateInfo, preview = false }: UpdateDialogProps) {
@@ -57,6 +70,11 @@ export function UpdateDialog({ open, onOpenChange, updateInfo, preview = false }
   }, [open, updateInfo, preview]);
 
   const handleDownloadAndInstall = async () => {
+    if (updateService.isInstallWaiting()) {
+      onOpenChange(false);
+      showWaitingToast();
+      return;
+    }
     let updateToUse: Update | null = update;
     if (!updateToUse) {
       try {
@@ -83,55 +101,15 @@ export function UpdateDialog({ open, onOpenChange, updateInfo, preview = false }
     setProgress({ downloaded: 0, total: 0, percentage: 0 });
 
     try {
-      let downloaded = 0;
-      let contentLength = 0;
-
-      await updateToUse.downloadAndInstall((event) => {
-        switch (event.event) {
-          case 'Started':
-            contentLength = event.data.contentLength || 0;
-            console.log(`[UpdateDialog] Started downloading ${contentLength} bytes`);
-            setProgress({
-              downloaded: 0,
-              total: contentLength,
-              percentage: 0,
-            });
-            break;
-
-          case 'Progress':
-            downloaded += event.data.chunkLength || 0;
-            const percentage = contentLength > 0
-              ? Math.round((downloaded / contentLength) * 100)
-              : 0;
-            console.log(`[UpdateDialog] Progress: ${downloaded} / ${contentLength} bytes (${percentage}%)`);
-            setProgress({
-              downloaded,
-              total: contentLength,
-              percentage,
-            });
-            break;
-
-          case 'Finished':
-            console.log('[UpdateDialog] Download finished');
-            setProgress({
-              downloaded: contentLength,
-              total: contentLength,
-              percentage: 100,
-            });
-            break;
-        }
+      await updateService.downloadAndInstall(updateToUse, setProgress, () => {
+        setIsDownloading(false);
+        onOpenChange(false);
+        showWaitingToast();
       });
-
-      console.log('[UpdateDialog] Update installed successfully');
-      toast.success(translate('Update installed successfully. The app will restart...'));
-
-      setIsDownloading(false);
-
-      handleOpenChange(false);
-
-      await relaunch();
+      toast.dismiss(WAITING_TOAST);
     } catch (err: any) {
       console.error('Update failed:', err);
+      toast.dismiss(WAITING_TOAST);
       setError(err.message || translate('Failed to download or install update'));
       setIsDownloading(false);
       toast.error(translate('Update failed: {error}', { error: err.message || translate('Unknown error') }));

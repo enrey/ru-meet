@@ -9,6 +9,7 @@ import { check, Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { getVersion } from '@tauri-apps/api/app';
 import { invoke } from '@tauri-apps/api/core';
+import { recordingService } from './recordingService';
 
 /** Notes of one published release, as listed in `latest.json` `releases`. */
 export interface ReleaseNotesEntry {
@@ -96,6 +97,8 @@ export interface UpdateProgress {
  * Singleton service for managing app updates
  */
 export class UpdateService {
+  private installWaiting = false;
+  private readonly RECORDING_POLL_MS = 1000;
   private updateCheckInProgress = false;
   private lastCheckTime: number | null = null;
   private readonly CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -157,19 +160,22 @@ export class UpdateService {
   }
 
   /**
-   * Download and install the available update
+   * Download the update, install it and restart the app. Installing closes the
+   * app at once, so it waits until a running recording is saved (ADR 0033).
    * @param update The update object from checkForUpdates
    * @param onProgress Optional progress callback
-   * @returns Promise that resolves when download completes
+   * @param onWaiting Called when the downloaded update starts waiting for the recording
+   * @returns `false` when the user cancelled the wait
    */
   async downloadAndInstall(
     update: Update,
-    onProgress?: (progress: UpdateProgress) => void
-  ): Promise<void> {
+    onProgress?: (progress: UpdateProgress) => void,
+    onWaiting?: () => void
+  ): Promise<boolean> {
     try {
       let downloaded = 0;
       let total = 0;
-      await update.downloadAndInstall((event) => {
+      await update.download((event) => {
         if (event.event === 'Started') total = event.data.contentLength ?? 0;
         if (event.event === 'Progress') downloaded += event.data.chunkLength;
         const percentage = event.event === 'Finished'
@@ -177,10 +183,37 @@ export class UpdateService {
           : total > 0 ? Math.min(100, Math.round(downloaded * 100 / total)) : 0;
         onProgress?.({ downloaded, total, percentage });
       });
+      if (!(await this.waitForRecording(onWaiting))) return false;
+      await update.install();
       await relaunch();
+      return true;
     } catch (error) {
       console.error('Failed to download/install update:', error);
       throw error;
+    }
+  }
+
+  /** Whether a downloaded update waits for the recording to be saved. */
+  isInstallWaiting(): boolean {
+    return this.installWaiting;
+  }
+
+  cancelWaitingInstall(): void {
+    this.installWaiting = false;
+  }
+
+  /** `is_recording` stays true until the stopped recording is saved. */
+  private async waitForRecording(onWaiting?: () => void): Promise<boolean> {
+    if (!(await recordingService.isRecording())) return true;
+    this.installWaiting = true;
+    onWaiting?.();
+    try {
+      while (this.installWaiting && (await recordingService.isRecording())) {
+        await new Promise((resolve) => setTimeout(resolve, this.RECORDING_POLL_MS));
+      }
+      return this.installWaiting;
+    } finally {
+      this.installWaiting = false;
     }
   }
 

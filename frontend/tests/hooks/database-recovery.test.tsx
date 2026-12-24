@@ -6,10 +6,12 @@ const originalProcess = { ...await import('@tauri-apps/plugin-process') };
 const originalUpdater = { ...await import('@tauri-apps/plugin-updater') };
 const invoke = mock(async (_command: string, _args?: unknown) => undefined);
 const relaunch = mock(async () => undefined);
-const downloadAndInstall = mock(async () => undefined);
-const check = mock(async (): Promise<{ available: boolean; downloadAndInstall: typeof downloadAndInstall } | null> => ({
+const download = mock(async () => undefined);
+const install = mock(async () => undefined);
+const check = mock(async (): Promise<{ available: boolean; download: typeof download; install: typeof install } | null> => ({
   available: true,
-  downloadAndInstall,
+  download,
+  install,
 }));
 
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
@@ -23,7 +25,8 @@ let view: ReactTestRenderer;
 afterEach(async () => {
   await act(async () => { view?.unmount(); });
   check.mockClear();
-  downloadAndInstall.mockClear();
+  download.mockClear();
+  install.mockClear();
   relaunch.mockClear();
   invoke.mockClear();
 });
@@ -39,9 +42,10 @@ test('installs an update and relaunches the installed app on schema mismatch', a
   await act(async () => { await view.root.findAllByType('button')[0].props.onClick(); });
 
   expect(check).toHaveBeenCalledTimes(1);
-  expect(downloadAndInstall).toHaveBeenCalledTimes(1);
+  expect(download).toHaveBeenCalledTimes(1);
+  expect(install).toHaveBeenCalledTimes(1);
   expect(relaunch).toHaveBeenCalledTimes(1);
-  expect(invoke).not.toHaveBeenCalled();
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(['is_recording']);
 });
 
 test('keeps recovery available when a newer update has not been published', async () => {
@@ -49,7 +53,7 @@ test('keeps recovery available when a newer update has not been published', asyn
   await act(async () => { view = create(<DatabaseRecovery error={incompatible} />); });
   await act(async () => { await view.root.findAllByType('button')[0].props.onClick(); });
 
-  expect(downloadAndInstall).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
   expect(relaunch).not.toHaveBeenCalled();
   expect(invoke).not.toHaveBeenCalled();
   expect(view.root.findAllByType('button')[0].props.disabled).toBe(false);
