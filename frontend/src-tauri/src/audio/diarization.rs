@@ -944,6 +944,10 @@ pub fn cancel_diarization<R: Runtime>(app: AppHandle<R>, meeting_id: String) -> 
         .lock()
         .map_err(|_| "Diarization cancellation lock is unavailable")?
         .insert(meeting_id.clone());
+    crate::tasks::forget_cancelled(crate::tasks::Action::Speakers {
+        meeting_id: meeting_id.clone(),
+        audio_path: PathBuf::new(),
+    });
     let _ = app.emit(
         "diarization-cancelling",
         serde_json::json!({"meetingId": meeting_id, "message": "Stopping speaker diarization…"}),

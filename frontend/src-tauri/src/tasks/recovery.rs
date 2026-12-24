@@ -1,4 +1,4 @@
-//! Failed jobs are durable; startup retries are dormant queue entries until the
+//! Failed and interrupted jobs are durable; startup retries are dormant queue entries until the
 //! grace period ends. No model or audio file is opened to discover these jobs.
 use super::{Action, Entry, Queue, Status, TaskView, QUEUE};
 use serde::{Deserialize, Serialize};
@@ -278,7 +278,12 @@ pub(crate) fn initialize<R: Runtime>(app: AppHandle<R>) {
             if let Err(error) = journal.save() {
                 log::warn!("Could not save restored failures: {error}");
             }
-            journal.failures.values().cloned().collect::<Vec<_>>()
+            journal
+                .failures
+                .iter()
+                .filter(|(key, _)| !session_keys.contains(*key))
+                .map(|(_, failure)| failure.clone())
+                .collect::<Vec<_>>()
         };
         let mut available_failures = Vec::new();
         for failure in failures {
@@ -381,6 +386,85 @@ mod tests {
         assert!(journaled());
         task.run(async { assert!(journaled()) }).await;
         assert!(!journaled());
+    }
+
+    fn journaled(key: &str) -> Option<String> {
+        JOURNAL
+            .lock()
+            .unwrap()
+            .failures
+            .get(key)
+            .map(|failure| failure.error.clone())
+    }
+
+    fn voice_match(meeting_id: &str) -> Action {
+        Action::VoiceMatch {
+            meeting_id: meeting_id.into(),
+        }
+    }
+
+    #[test]
+    fn work_closed_with_the_app_is_scheduled_again_after_a_restart() {
+        let speakers = || Action::Speakers {
+            meeting_id: "closed-with-the-app".into(),
+            audio_path: "audio.mp4".into(),
+        };
+        let task = super::super::Task::register(speakers());
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("failed-tasks.json");
+        let mut saved = Journal::open(path.clone()).unwrap();
+        let failure = JOURNAL.lock().unwrap().failures[&speakers().key()].clone();
+        saved.failures.insert(speakers().key(), failure);
+        saved.save().unwrap();
+        drop(task);
+
+        let restored = Journal::open(path).unwrap().failures[&speakers().key()].clone();
+        assert_eq!(restored.error, super::super::INTERRUPTED);
+        let mut queue = Queue::default();
+        queue.restore_failure(restored, "later");
+        assert!(queue.entries[0].view.status == Status::Scheduled);
+        assert!(matches!(&queue.entries[0].action, Some(Action::Speakers { audio_path, .. })
+            if audio_path == std::path::Path::new("audio.mp4")));
+        completed(speakers(), Status::Cancelled, None);
+    }
+
+    #[tokio::test]
+    async fn a_finished_task_keeps_the_record_of_its_queued_copy() {
+        let action = voice_match("queued-twice");
+        let key = action.key();
+        let first = super::super::Task::register(action.clone());
+        let second = super::super::Task::register(action);
+        first.run(async {}).await;
+        assert_eq!(journaled(&key).as_deref(), Some(super::super::INTERRUPTED));
+        second.run(async {}).await;
+        assert_eq!(journaled(&key), None);
+    }
+
+    #[tokio::test]
+    async fn dismissing_an_old_failure_keeps_the_record_of_the_new_task() {
+        let action = voice_match("dismissed-and-queued");
+        let key = action.key();
+        let old = super::super::Task::register(action.clone());
+        let old_id = old.0;
+        old.run(async { super::super::fail_current("old error") }).await;
+        assert_eq!(journaled(&key).as_deref(), Some("old error"));
+        let new = super::super::Task::register(action);
+        super::super::dismiss_task(old_id).unwrap();
+        assert_eq!(journaled(&key).as_deref(), Some(super::super::INTERRUPTED));
+        new.run(async {}).await;
+        assert_eq!(journaled(&key), None);
+    }
+
+    #[test]
+    fn a_cancelled_queued_task_does_not_return() {
+        let action = voice_match("cancelled-in-the-queue");
+        let key = action.key();
+        let task = super::super::Task::register(action.clone());
+        assert!(journaled(&key).is_some());
+        super::super::forget_cancelled(action.clone());
+        assert_eq!(journaled(&key), None);
+        drop(task);
+        completed(action, Status::Cancelled, None);
     }
 
     #[test]

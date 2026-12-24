@@ -664,6 +664,9 @@ pub async fn api_cancel_summary<R: Runtime>(
     .await
     {
         Ok(true) => {
+            crate::tasks::forget_cancelled(crate::tasks::Action::RecoverSummary {
+                meeting_id: meeting_id.clone(),
+            });
             if worker_notified {
                 log_info!(
                     "Successfully cancelled summary generation for meeting_id: {}",

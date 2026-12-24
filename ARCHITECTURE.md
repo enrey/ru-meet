@@ -116,7 +116,7 @@ graph TB
 | Пакетная транскрипция | Транскрипция сохранённого аудио, уточнение смешанных слов по дорожкам. | `audio/saved_transcription.rs`, `audio/retranscription.rs`, `audio/import.rs` (ADR 0008) |
 | Диаризация | `DiarizationEngine`: polyvoice (`pyannote-wespeaker`, по умолчанию), speakrs, Sortformer v2. | `audio/diarization.rs` |
 | Библиотека голосов | Отпечатки голосов, сопоставление спикеров встреч с людьми. | `audio/voiceprint.rs`, `crates/ru-meet-storage/src/repositories/voiceprint.rs` |
-| Очередь задач | FIFO атомарных заданий (`tts`, `diarization`, `summary`, `import`, `retranscription`, `voice-match`), отложенные повторы из `failed-tasks.json`. | `tasks.rs`, `tasks/recovery.rs` (ADR 0006 §4) |
+| Очередь задач | FIFO атомарных заданий (`tts`, `diarization`, `summary`, `import`, `retranscription`, `voice-match`), отложенные повторы из `failed-tasks.json`. | `tasks.rs`, `tasks/recovery.rs` (ADR 0006 §4, ADR 0032) |
 | Приоритет записи | `Scheduler`: запись резервирует машину и прерывает фоновую работу без ожидания. | `background_work.rs`, `background_process.rs`, `background_worker.rs` |
 | Цепочка обработки | После записи последовательно: спикеры → саммари → озвучивание, по настройкам. | `processing.rs` |
 | Саммари | Шаблоны, разбиение по секциям, провайдеры LLM, встроенная модель и менеджер её файлов. | `summary/`, `summary/summary_engine/`, `templates/` |
@@ -146,7 +146,7 @@ graph TB
 | Папка записей (по умолчанию `Music/ru-meet-recordings` на Windows, `<data root>/recordings` при `RU_MEET_DEV_DATA_DIR`) | Папка на встречу: `audio.mp4` с тремя потоками AAC; кэш озвучки саммари. | `audio/recording_preferences.rs:63`, ADR 0005 |
 | `<app data>/models/...` | Модели STT, диаризации (`speakrs`, `sortformer-v2`, ...), TTS (`tts/qwen/<variant>`), встроенной LLM. | `paths.rs`, движки |
 | Store-файлы Tauri | `automation.json`, `tts-settings`, настройки диаризации, записи и т.д. через `paths::store_path`. | `tauri-plugin-store` |
-| `<app data>/failed-tasks.json` | Сохранённые ошибки заданий для отложенного повтора. | `tasks/recovery.rs:210` |
+| `<app data>/failed-tasks.json` | Незаконченные задания и ошибки заданий для отложенного повтора. | `tasks/recovery.rs:210` |
 | Ресурсы бандла | `templates/`, `onnxruntime.dll` (Windows), Silero (`silero/`). | `tauri.windows.conf.json` |
 
 Таблицы (по `CREATE TABLE` в миграциях): `meetings`, `transcripts`, `transcript_chunks`, `summary_processes`, `meeting_notes`, `diarization_turns`, `meeting_speaker_profiles`, `voice_profiles`, `voice_samples`, `settings`, `transcript_settings`, `licensing`, `openai_compatible_connection`, `meeting_recap_titles`, `recap_projects`, `recap_sources`, `recap_texts`, `recap_voiceovers`. OBSERVED.

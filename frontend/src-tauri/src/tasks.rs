@@ -1,4 +1,4 @@
-//! Queue of atomic meeting jobs with delayed recovery of saved failures. FIFO admission is held for a whole
+//! Queue of atomic meeting jobs with delayed recovery of failed and interrupted ones. FIFO admission is held for a whole
 //! stage; `background_work` supplies the recording-aware safe boundaries inside it.
 mod recovery;
 
@@ -81,10 +81,10 @@ pub(crate) enum Action {
 const INTERRUPTED: &str = "The app closed before the task finished";
 
 impl Action {
-    /// Journaled as interrupted from the moment it is queued, until it ends:
-    /// a recording saved without a transcript must get one after a restart.
+    /// Journaled as interrupted from the moment it is queued, until it ends, so
+    /// closing the app does not lose it. Speech only plays while the app is open.
     fn outlives_the_app(&self) -> bool {
-        matches!(self, Self::Retranscription { .. })
+        !matches!(self, Self::Speech { .. })
     }
     fn kind(&self) -> &'static str {
         match self {
@@ -236,9 +236,6 @@ pub(crate) struct Task(u64);
 
 impl Task {
     pub(crate) fn register(action: Action) -> Self {
-        if action.outlives_the_app() {
-            recovery::completed(action.clone(), Status::Failed, Some(INTERRUPTED.into()));
-        }
         let mut queue = QUEUE.lock().unwrap_or_else(|error| error.into_inner());
         queue
             .entries
@@ -261,6 +258,9 @@ impl Task {
             progress: None,
             cost: None,
         };
+        if action.outlives_the_app() {
+            recovery::completed(action.clone(), Status::Failed, Some(INTERRUPTED.into()));
+        }
         queue.entries.push(Entry {
             key: action.key(),
             lane: Lane::of(&action),
@@ -301,17 +301,6 @@ impl Task {
             }
         }
         set_status(self.0, Status::Running, None);
-        let lasting = QUEUE
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .entries
-            .iter()
-            .find(|entry| entry.view.id == self.0)
-            .and_then(|entry| entry.action.clone())
-            .filter(|action| matches!(action, Action::RecapScenario(_)));
-        if let Some(action) = lasting {
-            recovery::completed(action, Status::Failed, Some(INTERRUPTED.into()));
-        }
         let result = CURRENT.scope(self.0, operation).await;
         finish(self.0, Status::Done);
         result
@@ -338,6 +327,28 @@ fn set_status(id: u64, status: Status, error: Option<String>) {
         entry.view.status = status;
         entry.view.error = error;
     }
+}
+
+/// Journal how `action` ended. An unfinished task with the same key keeps its
+/// own record instead: the journal holds one per key.
+fn settle(queue: &Queue, action: Action, status: Status, error: Option<String>) {
+    let key = action.key();
+    let unfinished = queue
+        .entries
+        .iter()
+        .find(|entry| !entry.finished && entry.key == key)
+        .and_then(|entry| entry.action.clone())
+        .filter(Action::outlives_the_app);
+    match unfinished {
+        Some(other) => recovery::completed(other, Status::Failed, Some(INTERRUPTED.into())),
+        None => recovery::completed(action, status, error),
+    }
+}
+
+/// The user cancelled this work: it must not return after a restart, even if
+/// the app closes before the queued task gets to notice the cancellation.
+pub(crate) fn forget_cancelled(action: Action) {
+    recovery::completed(action, Status::Cancelled, None);
 }
 
 fn finish(id: u64, fallback: Status) {
@@ -374,10 +385,10 @@ fn finish(id: u64, fallback: Status) {
     queue
         .entries
         .retain(|entry| !completed[..prune].contains(&entry.view.id));
-    drop(queue);
     if let Some((action, status, error)) = outcome {
-        recovery::completed(action, status, error);
+        settle(&queue, action, status, error);
     }
+    drop(queue);
     CHANGED.notify_waiters();
 }
 
@@ -496,7 +507,7 @@ pub fn get_tasks() -> Snapshot {
 /// after a restart either.
 #[tauri::command]
 pub fn dismiss_task(task_id: u64) -> Result<(), String> {
-    let action = {
+    {
         let mut queue = QUEUE.lock().map_err(|_| "The task queue is unavailable")?;
         let index = queue
             .entries
@@ -507,10 +518,9 @@ pub fn dismiss_task(task_id: u64) -> Result<(), String> {
         if !entry.finished || entry.retrying {
             return Err("Only finished tasks can be removed".into());
         }
-        queue.entries.remove(index).action
-    };
-    if let Some(action) = action {
-        recovery::completed(action, Status::Cancelled, None);
+        if let Some(action) = queue.entries.remove(index).action {
+            settle(&queue, action, Status::Cancelled, None);
+        }
     }
     CHANGED.notify_waiters();
     Ok(())
@@ -581,9 +591,8 @@ async fn retry_entry<R: Runtime>(
         entry.view.scheduled_at = None;
         entry.view.error = result.as_ref().err().cloned();
     }
-    drop(queue);
     if let Err(error) = &result {
-        recovery::completed(action, Status::Failed, Some(error.clone()));
+        settle(&queue, action, Status::Failed, Some(error.clone()));
     }
     result
 }
