@@ -117,6 +117,7 @@ describe("summary language local fallback", () => {
 
   test("rejects when folderless summary language cannot be persisted locally", async () => {
     const prefs = await import("../../src/lib/summary-language-preferences");
+    const { translate } = await import("../../src/lib/i18n");
     installFailingLocalStorage();
     invokeMock.mockResolvedValueOnce({
       language: null,
@@ -125,6 +126,6 @@ describe("summary language local fallback", () => {
 
     await expect(
       prefs.saveMeetingSummaryLanguage("meeting-1", "it"),
-    ).rejects.toThrow("Failed to save summary language on this device");
+    ).rejects.toThrow(translate("Failed to save summary language on this device"));
   });
 });

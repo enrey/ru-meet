@@ -6,9 +6,11 @@ import type { MeetingSummary, SummaryProcessResponse } from '../../src/types';
 
 const originalPreferences = { ...await import('../../src/lib/summary-language-preferences') };
 const originalToast = { ...await import('sonner') };
+const originalEvents = { ...await import('@tauri-apps/api/event') };
 afterAll(() => {
   mock.module('../../src/lib/summary-language-preferences', () => originalPreferences);
   mock.module('sonner', () => originalToast);
+  mock.module('@tauri-apps/api/event', () => originalEvents);
 });
 
 mock.module('next/navigation', () => ({ usePathname: () => '/meeting-details', useRouter: () => ({}) }));
@@ -27,6 +29,7 @@ const invoke = mock(async (command: string, args?: Record<string, unknown>): Pro
   throw new Error(`Unexpected command: ${command}`);
 });
 mock.module('@tauri-apps/api/core', () => ({ invoke }));
+mock.module('@tauri-apps/api/event', () => ({ ...originalEvents, listen: async () => () => {} }));
 mock.module('../../src/lib/summary-language-preferences', () => ({
   readCachedDetectedSummaryLanguage: async () => null,
   detectAndCacheSummaryLanguage: async () => ({ language: 'en' }),

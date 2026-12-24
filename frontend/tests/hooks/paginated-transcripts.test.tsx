@@ -3,6 +3,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import type { MeetingMetadata, PaginatedTranscriptsResponse } from '../../src/types';
 
 const originalCore = { ...await import('@tauri-apps/api/core') };
+const originalEvents = { ...await import('@tauri-apps/api/event') };
 type Request = {
   command: string;
   args: Record<string, unknown>;
@@ -14,8 +15,12 @@ const invoke = mock((command: string, args: Record<string, unknown>) => new Prom
   requests.push({ command, args, resolve, reject });
 }));
 mock.module('@tauri-apps/api/core', () => ({ ...originalCore, invoke }));
+mock.module('@tauri-apps/api/event', () => ({ ...originalEvents, listen: async () => () => {} }));
 const { usePaginatedTranscripts } = await import('../../src/hooks/usePaginatedTranscripts');
-afterAll(() => mock.module('@tauri-apps/api/core', () => originalCore));
+afterAll(() => {
+  mock.module('@tauri-apps/api/core', () => originalCore);
+  mock.module('@tauri-apps/api/event', () => originalEvents);
+});
 
 let state: ReturnType<typeof usePaginatedTranscripts>;
 let renderer: ReactTestRenderer | undefined;

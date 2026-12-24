@@ -1,6 +1,14 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { EmptyStateSummary } from '../../src/components/EmptyStateSummary';
+import { translate } from '../../src/lib/i18n';
+
+const originalConfig = { ...await import('../../src/contexts/ConfigContext') };
+mock.module('../../src/contexts/ConfigContext', () => ({
+  ...originalConfig,
+  useConfig: () => ({ isAutoSummary: false, toggleIsAutoSummary: () => {} }),
+}));
+const { EmptyStateSummary } = await import('../../src/components/EmptyStateSummary');
+afterAll(() => mock.module('../../src/contexts/ConfigContext', () => originalConfig));
 
 describe('empty summary state', () => {
   test('renders a persistent retryable error', () => {
@@ -14,6 +22,6 @@ describe('empty summary state', () => {
 
     expect(html).toContain('role="alert"');
     expect(html).toContain('Summary request failed');
-    expect(html).toContain('Retry summary');
+    expect(html).toContain(translate('Retry summary'));
   });
 });

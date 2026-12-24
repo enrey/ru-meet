@@ -15,6 +15,7 @@
 |---|---|
 | Install dependencies | `pnpm install --frozen-lockfile` |
 | Type-check frontend | `pnpm exec tsc --noEmit` |
+| Test frontend (needs Bun) | `pnpm test` |
 | Check Rust workspace | `cargo check --workspace --target-dir target/agent-validation` (from repository root) |
 | Test Rust workspace | `cargo test --workspace --target-dir target/agent-validation` (from repository root) |
 | Production build | `pnpm run tauri:build` |

@@ -9,6 +9,7 @@
     "export": "next export",
     "start": "next start -p 3118",
     "tauri": "tauri",
+    "test": "bun test --isolate ./tests",
     "version:set": "node scripts/set-version.mjs",
     "tauri:dev": "tauri dev",
     "tauri:dev:auto": "node scripts/tauri-auto.js dev",
