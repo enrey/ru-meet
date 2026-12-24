@@ -68,7 +68,7 @@ export function EmptyStateSummary({
                 onClick={onGenerate}
                 disabled={!hasModel || isGenerating}
                 size="lg"
-                className="gap-2 bg-indigo-600 text-white hover:bg-indigo-700"
+                className="gap-2 bg-indigo-600 text-on-accent hover:bg-indigo-700"
               >
                 <Sparkles className="w-4 h-4" />
                 {isGenerating ? t('Generating...') : error ? t('Retry summary') : t('Generate Summary')}

@@ -211,7 +211,7 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
       </div>
       {progress !== null && (
         <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200">
-          <div className="h-full bg-indigo-600 transition-all" style={{ width: `${progress}%` }} />
+          <div className="h-full bg-indigo-500 transition-all" style={{ width: `${progress}%` }} />
         </div>
       )}
     </div>

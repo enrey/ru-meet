@@ -59,6 +59,10 @@ module.exports = {
   				'5': 'hsl(var(--chart-5))'
   			}
   		},
+  		boxShadow: {
+  			sm: '0 0 #0000',
+  			DEFAULT: '0 0 #0000'
+  		},
   		borderRadius: {
   			lg: 'var(--radius)',
   			md: 'calc(var(--radius) - 2px)',

@@ -34,8 +34,8 @@ export function RealtimeTranscriptionSwitch() {
   };
   const locked = isRecording || isStartingRecording || isStopping || isSaving;
   return (
-    <div className="mx-auto w-full max-w-3xl rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-      <div className="flex min-h-11 items-center justify-between gap-4">
+    <div className="w-full rounded-xl border border-slate-200 bg-white p-3">
+      <div className="flex items-center justify-between gap-4">
         <label htmlFor={id} className={`text-sm font-medium leading-5 text-slate-800 ${locked ? 'cursor-default' : 'cursor-pointer'}`}>
           {t('Transcribe text in real time (higher load)')}
         </label>

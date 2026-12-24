@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 32 32">
+  <rect width="32" height="32" rx="4" fill="#0D0E10"/>
+  <!-- Material Symbols Outlined, graphic_eq (Google, Apache-2.0), 18px -->
+  <path transform="translate(7 25) scale(.01875)" fill="#B8FF3C" d="M280-240v-480h80v480h-80ZM440-80v-800h80v800h-80ZM120-400v-160h80v160h-80Zm480 160v-480h80v480h-80Zm160-160v-160h80v160h-80Z"/>
+</svg>

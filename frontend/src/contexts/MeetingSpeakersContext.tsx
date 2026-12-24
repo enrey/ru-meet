@@ -9,7 +9,7 @@ import { useI18n } from '@/lib/i18n';
 import { voiceprints, type VoiceLink } from '@/services/voiceprintService';
 
 /** One colour per speaker, shared by the timeline and the transcript. */
-export const SPEAKER_COLORS = ['#6366f1', '#06b6d4', '#f59e0b', '#ec4899', '#10b981', '#8b5cf6'];
+export const SPEAKER_COLORS = ['#7DBA16', '#06b6d4', '#f59e0b', '#ec4899', '#10b981', '#8b5cf6'];
 
 /** What a rename request turned out to need. */
 export type SpeakerRenameResult =

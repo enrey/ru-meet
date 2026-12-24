@@ -124,6 +124,8 @@ pub struct RecordingState {
     recording_start: Mutex<Option<Instant>>,
     pause_start: Mutex<Option<Instant>>,
     total_pause_duration: Mutex<std::time::Duration>,
+
+    marks: Mutex<Vec<f64>>,
 }
 
 impl RecordingState {
@@ -145,6 +147,7 @@ impl RecordingState {
             recording_start: Mutex::new(None),
             pause_start: Mutex::new(None),
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
+            marks: Mutex::new(Vec::new()),
         })
     }
 
@@ -154,6 +157,7 @@ impl RecordingState {
         self.system_muted.store(mutes.system, Ordering::SeqCst);
         self.is_recording.store(true, Ordering::SeqCst);
         *self.recording_start.lock().unwrap() = Some(Instant::now());
+        self.marks.lock().unwrap().clear();
         self.error_count.store(0, Ordering::SeqCst);
         self.recoverable_error_count.store(0, Ordering::SeqCst);
         *self.last_error.lock().unwrap() = None;
@@ -357,6 +361,17 @@ impl RecordingState {
             .map(|start| start.elapsed().as_secs_f64())
     }
 
+    /// Remembers the current point of the recording timeline (active time, pauses excluded).
+    pub fn add_mark(&self) -> Option<f64> {
+        let time = self.get_active_recording_duration()?.max(0.0);
+        self.marks.lock().unwrap().push(time);
+        Some(time)
+    }
+
+    pub fn marks(&self) -> Vec<f64> {
+        self.marks.lock().unwrap().clone()
+    }
+
     pub fn get_active_recording_duration(&self) -> Option<f64> {
         self.recording_start.lock().unwrap().map(|start| {
             let total_duration = start.elapsed().as_secs_f64();
@@ -430,6 +445,7 @@ impl Default for RecordingState {
             recording_start: Mutex::new(None),
             pause_start: Mutex::new(None),
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
+            marks: Mutex::new(Vec::new()),
         }
     }
 }

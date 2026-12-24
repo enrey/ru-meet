@@ -50,7 +50,7 @@ function SummaryChip({ state, error, t }: { state: MeetingSummaryState; error?: 
       );
     case 'ready':
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-800">
           <span className="h-1.5 w-1.5 rounded-full bg-current" />
           {t('Summary')}
         </span>
@@ -121,13 +121,13 @@ export function MeetingHeader({
   ].filter((fact): fact is string => Boolean(fact));
 
   return (
-    <header className="@container flex shrink-0 items-center gap-4 border-b border-slate-100 bg-white px-8 py-3">
+    <header className="@container flex shrink-0 items-center gap-4 border-b border-slate-200 bg-white px-6 py-3">
       <div className="flex min-w-0 flex-1 items-center gap-3">
         <button
           type="button"
           onClick={() => router.push('/meetings')}
           title={`${t('Back to meetings')} (Alt+←)`}
-          className="-ml-2 inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-sm text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-sm font-medium text-slate-700 transition-colors hover:border-slate-400 hover:text-slate-900"
         >
           <ArrowLeft className="h-4 w-4" />
           {t('Meetings')}
@@ -185,7 +185,7 @@ export function MeetingTabs({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex shrink-0 items-center justify-between gap-4 px-8 py-3">
+    <div className="flex shrink-0 items-center justify-between gap-4 px-6 py-3">
       <div role="tablist" aria-label={t('Meeting sections')} className="flex items-center gap-1">
         {TABS.map(({ value, label }) => {
           const selected = activeTab === value;
@@ -200,14 +200,14 @@ export function MeetingTabs({
               aria-controls={`meeting-panel-${value}`}
               onClick={() => onTabChange(value)}
               className={`flex items-center gap-2 rounded-lg border px-3.5 py-1.5 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
-                selected ? 'border-transparent bg-slate-100 font-semibold text-indigo-700'
+                selected ? 'border-indigo-600 bg-indigo-50 font-semibold text-slate-900 dark:bg-slate-100 dark:text-indigo-600'
                   : dashed ? 'border-dashed border-slate-300 text-slate-400 hover:bg-slate-50 hover:text-slate-700'
                   : 'border-transparent text-slate-500 hover:bg-slate-50 hover:text-slate-900'
               }`}
             >
               {t(label)}
               {value === 'transcript' && Boolean(transcriptCount) && (
-                <span className={`rounded-full px-1.5 font-mono text-[11px] tabular-nums ${selected ? 'bg-indigo-600/10 text-indigo-700' : 'bg-slate-100 text-slate-500'}`}>
+                <span className={`rounded-full px-1.5 font-mono text-[11px] tabular-nums ${selected ? 'bg-white text-slate-700' : 'bg-slate-100 text-slate-500'}`}>
                   {transcriptCount}
                 </span>
               )}

@@ -47,6 +47,7 @@ export function TranscriptRecovery({
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [isRecovering, setIsRecovering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -95,9 +96,11 @@ export function TranscriptRecovery({
   const handleDelete = async () => {
     if (!selectedMeetingId) return;
 
-    if (!confirm(translate('Are you sure you want to delete this meeting? This action cannot be undone.'))) {
+    if (confirmingDelete !== selectedMeetingId) {
+      setConfirmingDelete(selectedMeetingId);
       return;
     }
+    setConfirmingDelete(null);
 
     setIsDeleting(true);
     try {
@@ -282,7 +285,7 @@ export function TranscriptRecovery({
             ) : (
               <>
                 <Trash2 className="w-4 h-4 mr-2" />
-                {t('Delete')}
+                {confirmingDelete === selectedMeetingId ? t('Delete for good?') : t('Delete')}
               </>
             )}
           </Button>

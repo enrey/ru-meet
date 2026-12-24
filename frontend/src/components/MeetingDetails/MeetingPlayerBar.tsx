@@ -92,7 +92,7 @@ export function MeetingPlayerBar({
     <PlayerControls
       playback={playback}
       onSeek={recap ? undefined : (time) => onSeek?.(time, meetingSpeakers?.speakerAt(time))}
-      className="border-b border-slate-100 px-8 py-2"
+      className="border-b border-slate-200 !bg-slate-50 px-6 py-2"
       label={(
         <>
           <TrackBadge track={recap ? 'summary' : 'recording'} />
@@ -162,7 +162,7 @@ export function PlayerControls({
           onClick={playback.toggle}
           title={`${playback.isPlaying ? t('Pause') : t('Play')} (${t('Space')})`}
           aria-label={playback.isPlaying ? t('Pause') : t('Play')}
-          className="grid h-8 w-8 place-items-center rounded-full bg-indigo-600 text-white shadow-sm shadow-indigo-600/25 transition-transform enabled:hover:bg-indigo-700 enabled:active:scale-95 disabled:opacity-40"
+          className="grid h-8 w-8 place-items-center rounded-full border border-slate-900 bg-indigo-600 text-on-accent transition-transform enabled:hover:bg-indigo-700 enabled:active:scale-95 disabled:opacity-40"
         >
           {playback.isPlaying
             ? <Pause className="h-3.5 w-3.5 fill-current" />
@@ -243,11 +243,11 @@ export function PlayerControls({
         }}
       >
         <div className="h-[3px] w-full overflow-hidden rounded-full bg-slate-200 transition-[height] group-hover:h-1">
-          <div className="h-full rounded-full bg-indigo-600" style={{ width: `${percent}%` }} />
+          <div className="h-full rounded-full bg-indigo-500" style={{ width: `${percent}%` }} />
         </div>
         <div
           aria-hidden
-          className={`pointer-events-none absolute h-3 w-3 -translate-x-1/2 rounded-full bg-indigo-600 shadow-sm ring-2 ring-white transition-opacity ${canSeek ? 'group-hover:opacity-100 group-focus-visible:opacity-100' : 'hidden'} ${dragTime !== null ? 'opacity-100' : 'opacity-0'}`}
+          className={`pointer-events-none absolute h-3 w-3 -translate-x-1/2 rounded-full bg-indigo-500 shadow-sm ring-2 ring-white transition-opacity ${canSeek ? 'group-hover:opacity-100 group-focus-visible:opacity-100' : 'hidden'} ${dragTime !== null ? 'opacity-100' : 'opacity-0'}`}
           style={{ left: `${percent}%` }}
         />
       </div>
@@ -287,7 +287,7 @@ export function PlayerControls({
             value={playback.volume}
             onChange={(event) => playback.setVolume(Number(event.target.value))}
             aria-label={t('Volume')}
-            className="h-1 w-16 cursor-pointer accent-indigo-600"
+            className="h-1 w-16 cursor-pointer accent-indigo-500"
           />
         </div>
       </div>

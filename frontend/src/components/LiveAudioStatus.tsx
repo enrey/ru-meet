@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState, type HTMLAttributes } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { AlertTriangle, ChevronDown, ChevronUp, Cpu, GripHorizontal, Headphones, Loader2, Mic, Zap } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Cpu, Headphones, Loader2, Mic, Zap } from 'lucide-react';
 import { AudioLevelMeter } from './AudioLevelMeter';
 import type { AudioDevice, AudioLevelData, AudioLevelUpdate } from './DeviceSelection';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -28,10 +28,9 @@ const SYSTEM_SIGNAL_PEAK = 1e-4;
 const SYSTEM_SILENCE_WARNING_MS = 10_000;
 
 /** Shows capture health, not browser volume: both values come from active WASAPI/CPAL inputs. */
-export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVisible = false, disabled = false }: {
+export function LiveAudioStatus({ recording, devices, alwaysVisible = false, disabled = false }: {
   recording: boolean;
   devices?: Devices;
-  dragHandleProps?: HTMLAttributes<HTMLDivElement>;
   alwaysVisible?: boolean;
   disabled?: boolean;
 }) {
@@ -43,7 +42,6 @@ export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVis
   const [expandedDevice, setExpandedDevice] = useState<'microphone' | 'system' | null>(null);
   const [switching, setSwitching] = useState<'microphone' | 'system' | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
   const [sourceMutes, setSourceMutes] = useState<SourceMutes>({ microphone: false, system: false });
   const [togglingSource, setTogglingSource] = useState<'microphone' | 'system' | null>(null);
   const [providerStatus, setProviderStatus] = useState<ActiveProviderStatus | null>(null);
@@ -219,47 +217,45 @@ export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVis
     const isExpanded = expandedDevice === kind;
     const isMuted = sourceMutes[kind];
     const SourceIcon = kind === 'microphone' ? Mic : Headphones;
-    return <div className="space-y-1" key={label}>
-      <div className="flex items-center gap-1.5 text-xs font-medium">
-      <button
-        type="button"
-        onClick={() => toggleSource(kind)}
-        disabled={disabled || togglingSource !== null}
-        className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 transition-colors enabled:cursor-pointer enabled:hover:bg-slate-100 enabled:active:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-default disabled:opacity-50"
-        aria-pressed={!isMuted}
-        aria-label={isMuted ? t('Enable {source}', { source: label }) : t('Mute {source}', { source: label })}
-        title={isMuted ? t('Enable {source}', { source: label }) : t('Mute {source}', { source: label })}
-      >
-        <span className="relative inline-flex shrink-0">
+    return <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3" key={label}>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => toggleSource(kind)}
+          disabled={disabled || togglingSource !== null}
+          className={`relative grid h-7 w-7 shrink-0 place-items-center rounded-md border transition-colors enabled:cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-default disabled:opacity-50 ${isMuted ? 'border-slate-200 bg-slate-100 text-slate-400 enabled:hover:text-slate-700' : 'border-indigo-600 bg-indigo-50 text-slate-900 enabled:hover:bg-indigo-100'}`}
+          aria-pressed={!isMuted}
+          aria-label={isMuted ? t('Enable {source}', { source: label }) : t('Mute {source}', { source: label })}
+          title={isMuted ? t('Enable {source}', { source: label }) : t('Mute {source}', { source: label })}
+        >
           {togglingSource === kind ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <SourceIcon className="h-3.5 w-3.5" aria-hidden="true" />}
-          {isMuted && <span className="absolute left-[-1px] top-1/2 h-0.5 w-[18px] -rotate-45 rounded-full bg-red-500" aria-hidden="true" />}
-        </span>
-        {!isMuted && <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-green-500 ring-1 ring-white" aria-hidden="true" />}
-      </button>
-      <span className="text-slate-800">{label}</span>
+          {isMuted && <span className="absolute left-1/2 top-1/2 h-0.5 w-[18px] -translate-x-1/2 -translate-y-1/2 -rotate-45 rounded-full bg-red-500" aria-hidden="true" />}
+        </button>
+        <span className="text-sm font-semibold text-slate-900">{label}</span>
+        {isMuted && <span className="ml-auto text-xs text-slate-500">{t('Off')}</span>}
       </div>
       <button
         type="button"
         onClick={() => setExpandedDevice(isExpanded ? null : kind)}
         disabled={disabled || switching !== null}
-        className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left text-xs text-slate-600 hover:bg-slate-200"
+        className="flex w-full items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left text-sm text-slate-700 transition-colors enabled:hover:border-slate-400 disabled:opacity-60"
         aria-expanded={isExpanded}
       >
         <span className="truncate">{name || t('Default device')}</span>
-        <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
-      {isExpanded && <div className="border-t border-slate-200 pt-2">
-        <div className="max-h-40 overflow-y-auto rounded-md border border-slate-200 bg-white p-1">
+      {isExpanded && <div>
+        <div className="max-h-48 overflow-y-auto rounded-md border border-slate-200 bg-white p-1">
           {options.map((device) => <button
             key={device.name}
             type="button"
             disabled={disabled || switching !== null}
             onClick={() => switchDevice(kind, device.name)}
-            className={`block w-full rounded px-2 py-1.5 text-left text-xs hover:bg-slate-100 disabled:opacity-50 ${device.name === name ? 'bg-slate-100 font-medium text-slate-900' : 'text-slate-700'}`}
+            className={`block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-slate-100 disabled:opacity-50 ${device.name === name ? 'bg-indigo-50 font-medium text-slate-900' : 'text-slate-700'}`}
           >{device.name}</button>)}
         </div>
-        {switching === kind && <p className="mt-1 flex items-center gap-1 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('Switching…')}</p>}
       </div>}
+      {switching === kind && <p className="flex items-center gap-1 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> {t('Switching…')}</p>}
       <AudioLevelMeter
         rmsLevel={isMuted ? 0 : level?.rms_level || 0}
         peakLevel={isMuted ? 0 : level?.peak_level || 0}
@@ -270,12 +266,14 @@ export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVis
       {kind === 'system' && systemSilent && !isExpanded && <button
         type="button"
         onClick={() => setExpandedDevice('system')}
-        className="flex w-full flex-col items-center gap-1 rounded-md py-2 text-center text-xs text-red-700 hover:bg-red-50"
+        className="flex w-full items-start gap-2 rounded-md border border-red-200 bg-red-50 p-2 text-left text-xs text-red-700 hover:bg-red-100"
         role="alert"
       >
-        <AlertTriangle className="h-14 w-14 animate-pulse fill-red-500/20 text-red-600/70" aria-hidden="true" />
-        <span className="font-medium">{t('No sound on {device}', { device: name || t('Default device') })}</span>
-        <span className="text-red-600/80">{t('If you hear the call elsewhere, choose that output device')}</span>
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+        <span>
+          <span className="block font-semibold">{t('No sound on {device}', { device: name || t('Default device') })}</span>
+          <span className="block text-red-600/80">{t('If you hear the call elsewhere, choose that output device')}</span>
+        </span>
       </button>}
     </div>;
   };
@@ -286,63 +284,36 @@ export function LiveAudioStatus({ recording, devices, dragHandleProps, alwaysVis
     .map(({ provider, node_count }) => t('{provider}: {count} operations', { provider, count: node_count }))
     .join('\n');
   const isAccelerated = providerLabel?.startsWith('GPU') || providerLabel?.startsWith('CoreML');
-  return <div className={`${dragHandleProps ? '' : 'mt-3'} space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3`} aria-live="polite">
-    <div {...dragHandleProps} className={`flex items-center justify-between gap-2 ${dragHandleProps?.className ?? ''}`}>
-      {dragHandleProps && <GripHorizontal className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />}
-      {collapsed ? <button
-        type="button"
-        onClick={() => setCollapsed(false)}
-        className="text-left text-xs font-medium text-slate-700 hover:text-slate-900"
-        aria-expanded="false"
+  return <section className="space-y-2" aria-live="polite" aria-label={t('Live capture signal')}>
+    <div className="flex items-center justify-between gap-2">
+      <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">{t('Live capture signal')}</h2>
+      {recording && transcriptModelConfig.provider === 'gigaam' && <span
+        className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${
+          isAccelerated
+            ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
+            : 'border-slate-200 bg-white text-slate-500'
+        }`}
+        title={
+          !providerLabel
+            ? t('Detecting the active GigaAM execution mode…')
+            : [
+                providerLabel.includes('+ CPU')
+                  ? t('ONNX Runtime split the graph between {provider} and CPU', { provider: providerLabel.replace(' + CPU', '') })
+                  : isAccelerated
+                  ? t('All reported graph operations are assigned to {provider}', { provider: providerLabel })
+                  : providerStatus?.fallback_reason || t('All reported graph operations are assigned to {provider}', { provider: 'CPU' }),
+                providerAssignments,
+              ].filter(Boolean).join('\n')
+        }
       >
-        {t('Live capture signal')}
-      </button> : <p className="text-xs font-medium text-slate-700">{t('Live capture signal')}</p>}
-      <div className="flex items-center gap-2">
-        {!collapsed && recording && transcriptModelConfig.provider === 'gigaam' && <span
-          className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
-            isAccelerated
-              ? 'bg-purple-100 text-purple-700'
-              : providerLabel
-              ? 'bg-slate-100 text-slate-600'
-              : 'bg-slate-100 text-slate-400'
-          }`}
-          title={
-            !providerLabel
-              ? t('Detecting the active GigaAM execution mode…')
-              : [
-                  providerLabel.includes('+ CPU')
-                    ? t('ONNX Runtime split the graph between {provider} and CPU', { provider: providerLabel.replace(' + CPU', '') })
-                    : isAccelerated
-                    ? t('All reported graph operations are assigned to {provider}', { provider: providerLabel })
-                    : providerStatus?.fallback_reason || t('All reported graph operations are assigned to {provider}', { provider: 'CPU' }),
-                  providerAssignments,
-                ].filter(Boolean).join('\n')
-          }
-        >
-          {isAccelerated
-            ? <Zap className="h-3 w-3" aria-hidden="true" />
-            : <Cpu className="h-3 w-3" aria-hidden="true" />}
-          {providerLabel ?? t('Detecting…')}
-        </span>}
-        <button
-          type="button"
-          onClick={() => {
-            setExpandedDevice(null);
-            setCollapsed(previous => !previous);
-          }}
-          className="rounded p-0.5 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
-          aria-label={collapsed ? t('Expand live capture signal') : t('Collapse live capture signal')}
-          aria-expanded={!collapsed}
-          title={collapsed ? t('Expand') : t('Collapse')}
-        >
-          {collapsed ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
-        </button>
-      </div>
+        {isAccelerated
+          ? <Zap className="h-3 w-3" aria-hidden="true" />
+          : <Cpu className="h-3 w-3" aria-hidden="true" />}
+        {providerLabel ?? t('Detecting…')}
+      </span>}
     </div>
-    {!collapsed && <>
-      {row('microphone', t('Microphone'), mic, inputs)}
-      {row('system', t('System audio'), system, outputs)}
-      {switchError && <p className="mt-1 text-xs text-red-600">{switchError}</p>}
-    </>}
-  </div>;
+    {row('microphone', t('Microphone'), mic, inputs)}
+    {row('system', t('System audio'), system, outputs)}
+    {switchError && <p className="text-xs text-red-600">{switchError}</p>}
+  </section>;
 }

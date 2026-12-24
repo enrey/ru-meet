@@ -134,6 +134,10 @@ export default function PageContent({
   });
 
   useEffect(() => {
+    invoke('recording_folders_mark_seen', { meetingId: meeting.id }).catch(console.error);
+  }, [meeting.id]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault();
@@ -270,7 +274,7 @@ export default function PageContent({
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3, ease: 'easeOut' }}
-      className="@container -ml-8 flex h-full min-w-0 flex-col bg-white"
+      className="@container flex h-full min-w-0 flex-col bg-white"
     >
       <MeetingHeader
         title={meetingData.meetingTitle}

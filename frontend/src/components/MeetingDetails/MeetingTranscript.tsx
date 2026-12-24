@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, Copy, Play, Square } from 'lucide-react';
+import { Check, Copy, Pause, Play } from 'lucide-react';
 import { TranscriptSegmentData } from '@/types';
 import { formatPlaybackTime, useMeetingPlayback, type PlaybackControls } from '@/contexts/MeetingPlaybackContext';
 import { useI18n } from '@/lib/i18n';
@@ -167,7 +167,7 @@ const TurnRow = memo(function TurnRow({
   targetId,
   canPlay,
   onPlay,
-  onStop,
+  onPause,
   highlightQuery,
 }: {
   turn: Turn;
@@ -177,8 +177,8 @@ const TurnRow = memo(function TurnRow({
   /** The line a jump or search landed on, when it belongs to this turn. */
   targetId: string | null;
   canPlay: boolean;
-  onPlay: (time: number) => void;
-  onStop: () => void;
+  onPlay: (time?: number) => void;
+  onPause: () => void;
   highlightQuery?: string;
 }) {
   const { t } = useI18n();
@@ -186,8 +186,13 @@ const TurnRow = memo(function TurnRow({
   const active = activeId !== null;
   const silence = t('Silence');
   const playbackLabel = isTurnPlaying
-    ? t('Stop playback')
-    : t('Play from {time}', { time: formatPlaybackTime(turn.start) });
+    ? t('Pause')
+    : active ? t('Resume') : t('Play from {time}', { time: formatPlaybackTime(turn.start) });
+
+  const toggleTurn = () => {
+    if (isTurnPlaying) onPause();
+    else onPlay(active ? undefined : turn.start);
+  };
 
   const copy = () => {
     const text = turn.segments.map((segment) => cleanText(segment.text, silence)).join(' ');
@@ -198,7 +203,15 @@ const TurnRow = memo(function TurnRow({
   };
 
   return (
-    <div className={`group/turn flex items-start gap-3.5 rounded-xl px-3.5 py-3 transition-colors ${active ? 'bg-indigo-50/70' : 'hover:bg-slate-50'}`}>
+    <div
+      className={`group/turn flex items-start gap-3.5 rounded-xl px-3.5 py-3 transition-colors ${canPlay ? 'cursor-pointer' : ''} ${active ? 'bg-indigo-50/70' : 'hover:bg-slate-50'}`}
+      onClick={canPlay ? (event) => {
+        const target = event.target;
+        if (!(target instanceof Element) || !event.currentTarget.contains(target)) return;
+        if (target.closest('button, a, input, [role="button"]')) return;
+        if (window.getSelection()?.isCollapsed !== false) toggleTurn();
+      } : undefined}
+    >
       {turn.speaker ? <SpeakerAvatar speaker={turn.speaker} active={active} /> : <span className="w-7 shrink-0" />}
       <div className="min-w-0 flex-1">
         <div className="mb-1 flex min-h-5 items-center gap-2">
@@ -206,8 +219,8 @@ const TurnRow = memo(function TurnRow({
           <button
             type="button"
             disabled={!canPlay}
-            onClick={() => onPlay(turn.start)}
-            title={canPlay ? t('Play from {time}', { time: formatPlaybackTime(turn.start) }) : undefined}
+            onClick={toggleTurn}
+            title={canPlay ? playbackLabel : undefined}
             className={`rounded-sm font-mono text-xs tabular-nums transition-colors enabled:hover:text-indigo-600 focus:outline-none focus-visible:ring-1 focus-visible:ring-indigo-500 ${active ? 'font-medium text-indigo-600' : 'text-slate-400'}`}
           >
             {formatPlaybackTime(turn.start)}
@@ -229,9 +242,6 @@ const TurnRow = memo(function TurnRow({
                 {index > 0 && ' '}
                 <span
                   id={`segment-${segment.id}`}
-                  onClick={canPlay ? () => {
-                    if (window.getSelection()?.isCollapsed !== false) onPlay(segment.timestamp);
-                  } : undefined}
                   className={`rounded-sm box-decoration-clone transition-colors ${canPlay ? 'cursor-pointer hover:text-slate-950' : ''} ${
                     playing ? 'bg-indigo-50 text-slate-950' : target ? 'bg-indigo-50 ring-1 ring-indigo-300' : ''
                   }`}
@@ -247,12 +257,12 @@ const TurnRow = memo(function TurnRow({
         {canPlay && (
           <button
             type="button"
-            onClick={isTurnPlaying ? onStop : () => onPlay(turn.start)}
+            onClick={toggleTurn}
             title={playbackLabel}
             aria-label={playbackLabel}
             className={`grid h-7 w-7 place-items-center rounded-md text-slate-400 transition-opacity hover:bg-white hover:text-indigo-600 group-focus-within/actions:opacity-100 group-hover/turn:opacity-100 ${isTurnPlaying ? 'opacity-100' : 'opacity-0'}`}
           >
-            {isTurnPlaying ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {isTurnPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
           </button>
         )}
         <button
@@ -326,8 +336,8 @@ export function MeetingTranscript({
 
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
-  const play = useCallback((time: number) => playbackRef.current?.play(time), []);
-  const stop = useCallback(() => playbackRef.current?.pause(), []);
+  const play = useCallback((time?: number) => playbackRef.current?.play(time), []);
+  const pause = useCallback(() => playbackRef.current?.pause(), []);
 
   useEffect(() => {
     if (!scrollTarget) return;
@@ -417,7 +427,7 @@ export function MeetingTranscript({
                 targetId={target}
                 canPlay={canPlay}
                 onPlay={play}
-                onStop={stop}
+                onPause={pause}
                 highlightQuery={highlightQuery}
               />
             </div>

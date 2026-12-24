@@ -514,7 +514,7 @@ function ModelCard({
       }}
     >
       {isRecommended && (
-        <div className="absolute -top-2 -right-2 bg-indigo-600 text-white text-xs px-2 py-0.5 rounded-full font-medium">
+        <div className="absolute -top-2 -right-2 bg-indigo-600 text-on-accent text-xs px-2 py-0.5 rounded-full font-medium">
           {t('Recommended')}
         </div>
       )}
@@ -529,7 +529,7 @@ function ModelCard({
                 <motion.span
                   initial={{ scale: 0 }}
                   animate={{ scale: 1 }}
-                  className="bg-indigo-600 text-white px-2 py-0.5 rounded-full text-xs font-medium flex items-center gap-1"
+                  className="bg-indigo-600 text-on-accent px-2 py-0.5 rounded-full text-xs font-medium flex items-center gap-1"
                 >
                   ✓
                 </motion.span>
@@ -575,7 +575,7 @@ function ModelCard({
                   e.stopPropagation();
                   onDownload();
                 }}
-                className="bg-indigo-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-indigo-700 transition-colors"
+                className="bg-indigo-600 text-on-accent px-3 py-1.5 rounded-md text-sm font-medium hover:bg-indigo-700 transition-colors"
               >
                 {t('Download')}
               </button>
@@ -609,7 +609,7 @@ function ModelCard({
                     e.stopPropagation();
                     onDownload();
                   }}
-                  className="bg-indigo-600 text-white px-3 py-1.5 rounded-md text-sm font-medium hover:bg-indigo-700 transition-colors"
+                  className="bg-indigo-600 text-on-accent px-3 py-1.5 rounded-md text-sm font-medium hover:bg-indigo-700 transition-colors"
                 >
                   {t('Re-download')}
                 </button>

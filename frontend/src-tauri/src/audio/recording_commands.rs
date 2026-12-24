@@ -566,6 +566,36 @@ pub async fn resume_recording<R: Runtime>(app: AppHandle<R>) -> Result<(), Strin
     Ok(())
 }
 
+/// Marks the current moment of the active recording; returns its time on the recording timeline.
+#[tauri::command]
+pub async fn add_recording_mark() -> Result<f64, String> {
+    super::recording_session::RECORDING_SESSION
+        .with_manager(|manager| manager.add_mark())?
+        .ok_or_else(|| "No active recording".to_string())
+}
+
+/// Marks set so far in the active recording.
+#[tauri::command]
+pub async fn get_recording_marks() -> Vec<f64> {
+    super::recording_session::RECORDING_SESSION
+        .with_manager(|manager| manager.marks())
+        .unwrap_or_default()
+}
+
+/// Marks saved with a meeting, in seconds of its recording.
+#[tauri::command]
+pub async fn get_meeting_recording_marks(
+    state: tauri::State<'_, crate::state::AppState>,
+    meeting_id: String,
+) -> Result<Vec<f64>, String> {
+    crate::database::repositories::meeting::MeetingsRepository::get_recording_marks(
+        state.db_manager.pool(),
+        &meeting_id,
+    )
+    .await
+    .map_err(|error| format!("Failed to load recording marks: {error}"))
+}
+
 /// Check if recording is currently paused
 pub async fn is_recording_paused() -> bool {
     super::recording_session::RECORDING_SESSION.phase()
@@ -612,30 +642,6 @@ pub async fn get_meeting_folder_path() -> Result<Option<String>, String> {
                 .map(|p| p.to_string_lossy().to_string())
         })
         .unwrap_or(None))
-}
-
-/// Open the active recording's folder before the meeting is persisted.
-#[tauri::command]
-pub async fn open_active_recording_folder() -> Result<(), String> {
-    let folder_path = get_meeting_folder_path()
-        .await?
-        .ok_or_else(|| "Recording folder is not available".to_string())?;
-    if !std::path::Path::new(&folder_path).is_dir() {
-        return Err(format!("Recording folder not found: {folder_path}"));
-    }
-
-    #[cfg(target_os = "windows")]
-    let opener = "explorer";
-    #[cfg(target_os = "macos")]
-    let opener = "open";
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let opener = "xdg-open";
-
-    std::process::Command::new(opener)
-        .arg(&folder_path)
-        .spawn()
-        .map_err(|error| format!("Failed to open folder: {error}"))?;
-    Ok(())
 }
 
 /// Resolve a saved meeting's audio file so the transcript can play a phrase

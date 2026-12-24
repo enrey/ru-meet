@@ -24,8 +24,8 @@ const formatDbfs = (dbfs: number) => {
 };
 
 const getLevelColor = (dbfs: number) => {
-  if (dbfs < -12) return 'bg-green-500';
-  if (dbfs < -6) return 'bg-yellow-500';
+  if (dbfs < -12) return 'bg-indigo-500';
+  if (dbfs < -6) return 'bg-amber-500';
   return 'bg-red-500';
 };
 
@@ -47,59 +47,31 @@ export function AudioLevelMeter({
   const peakColor = getLevelColor(peakDbfs);
 
   const sizeClasses = {
-    small: {
-      container: 'h-2',
-      text: 'text-xs',
-      meter: 'h-1.5'
-    },
-    medium: {
-      container: 'h-3',
-      text: 'text-sm',
-      meter: 'h-2'
-    },
-    large: {
-      container: 'h-4',
-      text: 'text-base',
-      meter: 'h-3'
-    }
+    small: { container: 'h-1.5', text: 'text-xs' },
+    medium: { container: 'h-2', text: 'text-sm' },
+    large: { container: 'h-3', text: 'text-base' },
   };
 
   const sizes = sizeClasses[size];
 
   return (
-    <div className={`flex items-center space-x-2 ${className}`}>
-      <div className={`w-2 h-2 rounded-full ${
-        isActive ? 'bg-green-400 animate-pulse' : 'bg-slate-300'
-      }`} title={`${deviceName} - ${isActive ? 'Active' : 'Inactive'}`} />
-
-      <div
-        className={`flex-1 ${sizes.container} relative`}
-        title={`RMS ${formatDbfs(rmsDbfs)}, peak ${formatDbfs(peakDbfs)}`}
-      >
-        <div className="w-full h-full bg-slate-200 rounded-sm overflow-hidden">
+    <div className={`flex items-center gap-3 ${className}`} title={`${deviceName} · RMS ${formatDbfs(rmsDbfs)}, peak ${formatDbfs(peakDbfs)}`}>
+      <div className={`relative flex-1 ${sizes.container}`}>
+        <div className="h-full w-full overflow-hidden rounded-full bg-slate-100">
           <div
-            className={`${sizes.meter} ${rmsColor} transition-all duration-150 ease-out rounded-sm`}
+            className={`h-full ${rmsColor} ${isActive ? '' : 'opacity-60'} rounded-full transition-[width] duration-200 ease-out`}
             style={{ width: `${rmsPercent}%` }}
           />
-
-          {peakPercent > rmsPercent && (
-            <div
-              className={`absolute top-0 bottom-0 w-0.5 ${peakColor} transition-all duration-75`}
-              style={{ left: `${peakPercent}%` }}
-            />
-          )}
         </div>
-
-        {[-24, -12, -6].map(dbfs => (
+        {peakPercent > rmsPercent && (
           <div
-            key={dbfs}
-            className="pointer-events-none absolute inset-y-0 w-px bg-slate-500 opacity-30"
-            style={{ left: `${dbfsToMeterPercent(dbfs)}%` }}
+            className={`absolute inset-y-0 w-0.5 ${peakColor} transition-[left] duration-200`}
+            style={{ left: `${peakPercent}%` }}
           />
-        ))}
+        )}
       </div>
 
-      <div className={`${sizes.text} text-slate-600 font-mono min-w-[5.25rem] text-right`}>
+      <div className={`${sizes.text} min-w-[4.5rem] text-right font-medium tabular-nums text-slate-500`}>
         {formatDbfs(rmsDbfs)}
       </div>
     </div>
@@ -126,7 +98,7 @@ export function CompactAudioLevelMeter({
   return (
     <div className={`flex items-center space-x-1 ${className}`}>
       <div className={`w-1.5 h-1.5 rounded-full ${
-        isActive ? 'bg-green-400' : 'bg-slate-300'
+        isActive ? 'bg-indigo-500' : 'bg-slate-300'
       }`} />
 
       <div className="w-8 h-1.5 bg-slate-200 rounded-sm overflow-hidden">

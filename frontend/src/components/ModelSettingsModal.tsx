@@ -1145,7 +1145,7 @@ export function ModelSettingsModal({
                       variant="default"
                       size="sm"
                       onClick={() => invoke('open_external_url', { url: 'https://ollama.com/download' })}
-                      className="w-full bg-indigo-600 hover:bg-indigo-700"
+                      className="w-full border border-indigo-600 bg-indigo-600 text-on-accent hover:bg-indigo-700"
                     >
                       <ExternalLink className="mr-2 h-4 w-4" />
                       {t('Download Ollama')}
@@ -1282,8 +1282,8 @@ export function ModelSettingsModal({
       <div className="mt-6 flex justify-end">
         <Button
           className={cn(
-            'px-4 text-sm font-medium text-white rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500',
-            isDoneDisabled ? 'bg-slate-400 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700'
+            'px-4 text-sm font-medium rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500',
+            isDoneDisabled ? 'bg-slate-400 text-white cursor-not-allowed' : 'bg-indigo-600 text-on-accent hover:bg-indigo-700'
           )}
           onClick={handleSave}
           disabled={isDoneDisabled}

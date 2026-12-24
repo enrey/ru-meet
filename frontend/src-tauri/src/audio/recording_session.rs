@@ -365,6 +365,19 @@ impl RecordingSession {
             )
             .await
             .map_err(|error| format!("Failed to persist finalized recording: {error}"))?;
+        let marks = resources.manager.marks();
+        if !marks.is_empty() {
+            if let Err(error) =
+                crate::database::repositories::meeting::MeetingsRepository::add_recording_marks(
+                    app_state.db_manager.pool(),
+                    &meeting_id,
+                    &marks,
+                )
+                .await
+            {
+                warn!("Could not save recording marks for {meeting_id}: {error}");
+            }
+        }
         let config = crate::api::api::api_get_transcript_config(app.clone(), app.state(), None)
             .await
             .ok()

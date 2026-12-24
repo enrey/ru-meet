@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { Check, Loader2, Pencil, Play, ScanSearch, UserRoundCheck, UserRoundPlus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useMeetingSpeakers } from '@/contexts/MeetingSpeakersContext';
@@ -34,6 +35,18 @@ export function SpeakersRail({ onSelectTime }: { onSelectTime?: (speaker: string
   const [hover, setHover] = useState<{ y: number; time: number; speaker?: string } | null>(null);
   const [remembering, setRemembering] = useState<{ speaker: string; profileId?: string } | null>(null);
   const [searching, setSearching] = useState(false);
+  const [marks, setMarks] = useState<number[]>([]);
+  const meetingId = meetingSpeakers?.meetingId;
+
+  useEffect(() => {
+    setMarks([]);
+    if (!meetingId) return;
+    let cancelled = false;
+    invoke<number[]>('get_meeting_recording_marks', { meetingId })
+      .then((loaded) => { if (!cancelled) setMarks(loaded); })
+      .catch(console.error);
+    return () => { cancelled = true; };
+  }, [meetingId]);
 
   const stats = useMemo(() => {
     const turns = (meetingSpeakers?.turns ?? [])
@@ -181,10 +194,18 @@ export function SpeakersRail({ onSelectTime }: { onSelectTime?: (speaker: string
                 />
               ))}
             </div>
+            {duration > 0 && marks.filter((mark) => mark <= duration).map((mark, index) => (
+              <div
+                key={`mark-${index}`}
+                aria-hidden
+                className="pointer-events-none absolute left-1/2 h-0.5 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-400"
+                style={{ top: `${(mark / duration) * 100}%` }}
+              />
+            ))}
             {started && duration > 0 && (
               <div
                 aria-hidden
-                className="pointer-events-none absolute left-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-600 ring-2 ring-white"
+                className="pointer-events-none absolute left-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-500 ring-2 ring-white"
                 style={{ top: `${Math.min(100, (currentTime / duration) * 100)}%` }}
               />
             )}

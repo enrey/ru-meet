@@ -1,7 +1,7 @@
 'use client'
 
 import './globals.css'
-import Sidebar from '@/components/Sidebar'
+import TopNav from '@/components/TopNav'
 import { TasksProvider } from '@/contexts/TasksContext'
 import { SidebarProvider } from '@/components/Sidebar/SidebarProvider'
 import MainContent from '@/components/MainContent'
@@ -265,8 +265,8 @@ export default function RootLayout({
                               ) : (
                                 <TranscriptRecoveryProvider>
                                   <TasksProvider>
-                                  <div className="flex">
-                                    <Sidebar />
+                                  <div className="flex h-screen flex-col">
+                                    <TopNav />
                                     <MainContent>{children}</MainContent>
                                   </div>
                                   </TasksProvider>

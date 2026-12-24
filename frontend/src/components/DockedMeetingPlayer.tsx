@@ -32,7 +32,7 @@ export function DockedMeetingPlayer() {
     <div className="@container relative shrink-0 border-b border-slate-200">
       <PlayerControls
         playback={player}
-        className="py-2 pl-8 pr-12"
+        className="py-2 pl-6 pr-12"
         label={(
           <>
             <button

@@ -169,7 +169,7 @@ export function DiarizationSettings() {
                   aria-pressed={selected}
                 >
                   <div className="flex items-center gap-3">
-                    <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${selected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                    <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${selected ? 'bg-indigo-600 text-on-accent' : 'bg-slate-100 text-slate-600'}`}>
                       <Icon className="h-4 w-4" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -211,7 +211,7 @@ export function DiarizationSettings() {
 
                   {downloading && (
                     <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-indigo-100">
-                      <div className="h-full bg-indigo-600 transition-all" style={{ width: `${downloadProgress}%` }} />
+                      <div className="h-full bg-indigo-500 transition-all" style={{ width: `${downloadProgress}%` }} />
                     </div>
                   )}
                 </div>

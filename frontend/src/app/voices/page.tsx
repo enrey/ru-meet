@@ -89,7 +89,7 @@ export default function VoicesPage() {
   };
 
   return (
-    <div className="h-full overflow-y-auto pr-8 pb-12">
+    <div className="h-full overflow-y-auto px-6 pb-12">
       <div className="mx-auto max-w-4xl py-8">
         <header className="mb-7">
           <h1 className="text-3xl font-semibold tracking-tight text-slate-900">{t('Voice library')}</h1>

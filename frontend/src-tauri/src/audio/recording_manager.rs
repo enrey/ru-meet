@@ -488,6 +488,14 @@ impl RecordingManager {
     }
 
     /// Get active recording duration (excluding pauses)
+    pub fn add_mark(&self) -> Option<f64> {
+        self.state.add_mark()
+    }
+
+    pub fn marks(&self) -> Vec<f64> {
+        self.state.marks()
+    }
+
     pub fn get_active_recording_duration(&self) -> Option<f64> {
         self.state.get_active_recording_duration()
     }

@@ -34,7 +34,7 @@ export function ProgressIndicator({ current, total, onStepClick }: ProgressIndic
                   isCompleted
                     ? 'w-7 h-7 bg-green-600 rounded-full'
                     : isActive
-                      ? 'w-8 h-8 bg-indigo-600 rounded-full'
+                      ? 'w-8 h-8 border border-indigo-600 bg-indigo-600 rounded-full'
                       : 'w-6 h-6 bg-slate-300 rounded-full'
                 } ${isClickable ? 'cursor-pointer hover:scale-110 hover:shadow-md' : 'cursor-default'}`}
               >
@@ -43,7 +43,7 @@ export function ProgressIndicator({ current, total, onStepClick }: ProgressIndic
                 ) : (
                   <StepIcon
                     className={`transition-all duration-300 ${
-                      isActive ? 'w-4 h-4 text-white' : 'w-3 h-3 text-slate-600'
+                      isActive ? 'w-4 h-4 text-on-accent' : 'w-3 h-3 text-slate-600'
                     }`}
                   />
                 )}

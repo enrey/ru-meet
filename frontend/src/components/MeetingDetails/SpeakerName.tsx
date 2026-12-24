@@ -108,7 +108,7 @@ export function SpeakerRenamePopover({ speaker, children }: { speaker: string; c
                 {t('Cancel')}
               </button>
               <button type="button" disabled={saving} onClick={() => void merge()}
-                className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+                className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-on-accent hover:bg-indigo-700 disabled:opacity-50">
                 {t('Merge')}
               </button>
             </div>
@@ -140,7 +140,7 @@ export function SpeakerRenamePopover({ speaker, children }: { speaker: string; c
                 {t('Cancel')}
               </button>
               <button type="submit" disabled={saving}
-                className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+                className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-on-accent hover:bg-indigo-700 disabled:opacity-50">
                 {t('Save')}
               </button>
             </div>

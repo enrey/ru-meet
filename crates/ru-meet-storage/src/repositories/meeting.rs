@@ -123,6 +123,35 @@ impl MeetingsRepository {
         .await
     }
 
+    /// Stores the marks set while recording, in seconds of the recording timeline.
+    pub async fn add_recording_marks(
+        pool: &SqlitePool,
+        meeting_id: &str,
+        times: &[f64],
+    ) -> Result<(), SqlxError> {
+        let mut transaction = pool.begin().await?;
+        for time in times {
+            sqlx::query("INSERT INTO recording_marks (meeting_id, time) VALUES (?, ?)")
+                .bind(meeting_id)
+                .bind(time)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        transaction.commit().await
+    }
+
+    pub async fn get_recording_marks(
+        pool: &SqlitePool,
+        meeting_id: &str,
+    ) -> Result<Vec<f64>, SqlxError> {
+        sqlx::query_scalar::<_, f64>(
+            "SELECT time FROM recording_marks WHERE meeting_id = ? ORDER BY time",
+        )
+        .bind(meeting_id)
+        .fetch_all(pool)
+        .await
+    }
+
     pub async fn delete_meeting(pool: &SqlitePool, meeting_id: &str) -> Result<bool, SqlxError> {
         if meeting_id.trim().is_empty() {
             return Err(SqlxError::Protocol(
@@ -467,6 +496,18 @@ impl MeetingsRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn recording_marks_are_sorted_and_removed_with_the_meeting() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::MIGRATOR.run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO meetings (id, title, created_at, updated_at) VALUES ('m', 'Встреча', '2026-12-16', '2026-12-16')")
+            .execute(&pool).await.unwrap();
+        MeetingsRepository::add_recording_marks(&pool, "m", &[42.5, 3.0]).await.unwrap();
+        assert_eq!(MeetingsRepository::get_recording_marks(&pool, "m").await.unwrap(), vec![3.0, 42.5]);
+        assert!(MeetingsRepository::delete_meeting(&pool, "m").await.unwrap());
+        assert!(MeetingsRepository::get_recording_marks(&pool, "m").await.unwrap().is_empty());
+    }
 
     #[tokio::test]
     async fn recovery_matches_saved_recording_folder_without_matching_unrelated_drafts() {

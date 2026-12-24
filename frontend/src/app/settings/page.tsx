@@ -169,7 +169,7 @@ export default function SettingsPage() {
               })}
 
               <motion.div
-                className="absolute bottom-0 z-20 h-0.5 bg-indigo-600"
+                className="absolute bottom-0 z-20 h-0.5 bg-indigo-500"
                 aria-hidden="true"
                 animate={{ left: underlineStyle.left, width: underlineStyle.width }}
                 transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 400, damping: 40 }}

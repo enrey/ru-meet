@@ -78,7 +78,7 @@ export function PronunciationDictionary() {
                 aria-label={t('Use this correction')}
                 checked={entry.enabled}
                 onChange={(event) => update(index, { enabled: event.target.checked })}
-                className="h-4 w-4 shrink-0 cursor-pointer accent-indigo-600"
+                className="h-4 w-4 shrink-0 cursor-pointer accent-indigo-500"
               />
               <Input
                 aria-label={t('Word')}

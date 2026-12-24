@@ -364,7 +364,7 @@ export function RetranscribeDialog({
               <div className="relative">
                 <div className="w-full bg-slate-200 rounded-full h-3">
                   <div
-                    className="bg-indigo-600 h-3 rounded-full transition-all duration-300 ease-out"
+                    className="bg-indigo-500 h-3 rounded-full transition-all duration-300 ease-out"
                     style={{ width: `${Math.min(progress.progress_percentage, 100)}%` }}
                   />
                 </div>
@@ -390,7 +390,7 @@ export function RetranscribeDialog({
               </Button>
               <Button
                 onClick={handleStartRetranscription}
-                className="bg-indigo-600 hover:bg-indigo-700"
+                className="border border-indigo-600 bg-indigo-600 text-on-accent hover:bg-indigo-700"
                 disabled={!meetingFolderPath}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />

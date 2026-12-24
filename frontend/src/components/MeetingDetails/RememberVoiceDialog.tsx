@@ -183,7 +183,7 @@ export function RememberVoiceDialog({
                           checked={included}
                           disabled={saving}
                           onChange={() => toggle(clip)}
-                          className="h-4 w-4 accent-indigo-600"
+                          className="h-4 w-4 accent-indigo-500"
                         />
                         <button
                           type="button"
@@ -213,7 +213,7 @@ export function RememberVoiceDialog({
               <fieldset className="space-y-2" disabled={saving}>
                 <legend className="mb-1 text-xs font-medium text-slate-500">{t('Whose voice is it?')}</legend>
                 <label className="flex items-center gap-2 text-sm text-slate-700">
-                  <input type="radio" name="voice-profile-mode" checked={mode === 'new'} onChange={() => setMode('new')} className="accent-indigo-600" />
+                  <input type="radio" name="voice-profile-mode" checked={mode === 'new'} onChange={() => setMode('new')} className="accent-indigo-500" />
                   {t('New person')}
                 </label>
                 {mode === 'new' && (
@@ -230,7 +230,7 @@ export function RememberVoiceDialog({
                 {profiles.length > 0 && (
                   <>
                     <label className="flex items-center gap-2 text-sm text-slate-700">
-                      <input type="radio" name="voice-profile-mode" checked={mode === 'existing'} onChange={() => setMode('existing')} className="accent-indigo-600" />
+                      <input type="radio" name="voice-profile-mode" checked={mode === 'existing'} onChange={() => setMode('existing')} className="accent-indigo-500" />
                       {t('Add to an existing profile')}
                     </label>
                     {mode === 'existing' && (
@@ -260,7 +260,7 @@ export function RememberVoiceDialog({
             {t('Cancel')}
           </button>
           <button type="button" disabled={!canSave} onClick={() => void save()}
-            className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+            className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-on-accent hover:bg-indigo-700 disabled:opacity-50">
             {saving && <Loader2 className="h-4 w-4 motion-safe:animate-spin" />}
             {saving ? t('Analysing voice…') : t('Remember')}
           </button>

@@ -40,7 +40,7 @@ export function WelcomeStep() {
               role="radio"
               aria-checked={locale === option.value}
               onClick={() => setLocale(option.value as Locale)}
-              className={`rounded-full px-3 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${locale === option.value ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:text-slate-900'}`}
+              className={`rounded-full px-3 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${locale === option.value ? 'bg-indigo-600 text-on-accent' : 'text-slate-600 hover:text-slate-900'}`}
             >
               {option.label}
             </button>
@@ -68,7 +68,7 @@ export function WelcomeStep() {
         <div className="w-full max-w-xs space-y-3">
           <Button
             onClick={goNext}
-            className="w-full h-11 bg-indigo-600 hover:bg-indigo-700 text-white"
+            className="w-full h-11 bg-indigo-600 hover:bg-indigo-700 text-on-accent"
           >
             {t('Get Started')}
           </Button>

@@ -65,8 +65,6 @@ interface SidebarContextType {
   currentMeeting: CurrentMeeting | null;
   setCurrentMeeting: (meeting: CurrentMeeting | null) => void;
   /** Navigation rail shows icons only; expanded it also shows labels. */
-  isCollapsed: boolean;
-  toggleCollapse: () => void;
   meetings: MeetingListItem[];
   setMeetings: React.Dispatch<React.SetStateAction<MeetingListItem[]>>;
   isMeetingActive: boolean;
@@ -89,8 +87,6 @@ interface SidebarContextType {
 
 }
 
-const SIDEBAR_COLLAPSED_KEY = 'sidebarCollapsed';
-
 const SidebarContext = createContext<SidebarContextType | null>(null);
 
 export const useSidebar = () => {
@@ -103,7 +99,6 @@ export const useSidebar = () => {
 
 export function SidebarProvider({ children }: { children: React.ReactNode }) {
   const [currentMeeting, setCurrentMeeting] = useState<CurrentMeeting | null>({ id: 'intro-call', title: '+ New Call' });
-  const [isCollapsed, setIsCollapsed] = useState(true);
   const [meetings, setMeetings] = useState<MeetingListItem[]>([]);
   const [isMeetingActive, setIsMeetingActive] = useState(false);
   const [searchResults, setSearchResults] = useState<any[]>([]);
@@ -169,23 +164,6 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
       setTranscriptServerAddress('http://127.0.0.1:8178/stream');
     };
     fetchSettings();
-  }, []);
-
-  useEffect(() => {
-    try {
-      if (localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'false') setIsCollapsed(false);
-    } catch {
-    }
-  }, []);
-
-  const toggleCollapse = React.useCallback(() => {
-    setIsCollapsed((collapsed) => {
-      try {
-        localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(!collapsed));
-      } catch {
-      }
-      return !collapsed;
-    });
   }, []);
 
   useEffect(() => {
@@ -329,8 +307,6 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
     <SidebarContext.Provider value={{
       currentMeeting,
       setCurrentMeeting,
-      isCollapsed,
-      toggleCollapse,
       meetings,
       setMeetings,
       isMeetingActive,

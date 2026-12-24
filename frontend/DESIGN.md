@@ -1,59 +1,41 @@
 ---
-name: Ru-Meet Desktop
+name: Ru-Meet Studio
 colors:
-  background: '#f8fafc'
-  on-background: '#0f172a'
-  surface: '#ffffff'
-  surface-dim: '#f8fafc'
-  surface-container-low: '#f8fafc'
-  surface-container: '#f1f5f9'
-  surface-container-high: '#e2e8f0'
-  on-surface: '#0f172a'
-  on-surface-variant: '#64748b'
-  outline: '#e2e8f0'
-  outline-variant: '#f1f5f9'
-  outline-strong: '#cbd5e1'
-  primary: '#4f46e5'
-  primary-hover: '#4338ca'
-  on-primary: '#ffffff'
-  primary-container: '#eef2ff'
-  on-primary-container: '#4338ca'
-  primary-accent: '#6366f1'
-  focus-ring: '#e0e7ff'
-  focus-border: '#a5b4fc'
-  record: '#ef4444'
-  record-hover: '#dc2626'
-  on-record: '#ffffff'
-  text-primary: '#0f172a'
-  text-body: '#1e293b'
-  text-secondary: '#475569'
-  text-muted: '#64748b'
-  text-faint: '#94a3b8'
-  success: '#047857'
-  success-container: '#ecfdf5'
-  warning: '#f59e0b'
-  on-warning-container: '#b45309'
-  warning-container: '#fffbeb'
-  error: '#dc2626'
-  on-error-container: '#b91c1c'
-  error-container: '#fef2f2'
-  search-highlight: '#fef08a'
-  speaker-1: '#6366f1'
-  speaker-2: '#06b6d4'
-  speaker-3: '#f59e0b'
-  speaker-4: '#ec4899'
-  speaker-5: '#10b981'
-  speaker-6: '#8b5cf6'
-  dark-background: '#0f172a'
-  dark-surface: '#0f172a'
-  dark-surface-raised: '#1e293b'
-  dark-surface-subtle: '#172033'
-  dark-outline: '#1e293b'
-  dark-input: '#334155'
-  dark-on-surface: '#f1f5f9'
-  dark-on-surface-variant: '#94a3b8'
-  dark-primary-container: '#192142'
-  dark-on-primary-container: '#a5b4fc'
+  background: '#F6F5F0'
+  on-background: '#0D0E10'
+  surface: '#FFFFFF'
+  surface-container: '#EDECE6'
+  surface-container-high: '#E3E2DB'
+  on-surface: '#0D0E10'
+  on-surface-variant: '#52555C'
+  outline: '#CBCAC3'
+  outline-variant: '#DEDDD6'
+  primary: '#B8FF3C'
+  primary-hover: '#A7EF2A'
+  on-primary: '#0D0E10'
+  primary-container: '#F3FBE2'
+  on-primary-container: '#3A5A00'
+  record: '#DC2626'
+  on-record: '#FFFFFF'
+  warning: '#F59E0B'
+  warning-container: '#FFFBEB'
+  error: '#D93025'
+  error-container: '#FEF2F2'
+  search-highlight: '#FEF08A'
+  speaker-1: '#7DBA16'
+  speaker-2: '#06B6D4'
+  speaker-3: '#F59E0B'
+  speaker-4: '#EC4899'
+  speaker-5: '#10B981'
+  speaker-6: '#8B5CF6'
+  dark-background: '#0D0E10'
+  dark-surface: '#141619'
+  dark-surface-raised: '#1B1E22'
+  dark-outline: '#282B30'
+  dark-on-surface: '#F2F0E8'
+  dark-on-surface-variant: '#9A9CA2'
+  dark-primary-container: '#1E2A0A'
+  dark-on-primary-container: '#D5FF90'
 typography:
   page-title:
     fontFamily: Source Sans 3
@@ -138,10 +120,10 @@ spacing:
   xl: 20px
   2xl: 24px
   3xl: 32px
-  page-gutter: 32px
-  sidebar-collapsed: 64px
-  sidebar-expanded: 256px
-  nav-item-height: 44px
+  page-gutter: 24px
+  top-bar-height: 56px
+  nav-item-height: 36px
+  recorder-console-width: 380px
   table-row-height: 68px
   control-height: 40px
   control-height-compact: 32px
@@ -155,65 +137,54 @@ spacing:
 
 ## 1. Visual Theme & Atmosphere
 
-Ru-Meet feels like a calm, focused desktop utility — closer to a native productivity tool (Linear,
-Notion, Apple Notes) than a marketing web page. Surfaces are crisp white panels resting on an
-almost-white cool-slate canvas, separated by hairline borders rather than shadows. Neutrals are cool
-(one slate family throughout), whitespace is moderate and disciplined, and the interface leans
-information-dense where it matters: the meeting library is a real data table, the meeting page stacks
-a header, an audio player, a long transcript and a speakers column.
+Ru-Meet Studio: a calm studio instrument, after the Stitch concept "Minimalist voice recorder".
+Surfaces are white panels on a warm paper canvas (`#F6F5F0`), separated by 1px hairlines; there
+are no gradients and no small shadows (`shadow-sm` and `shadow` are flattened in `tailwind.config.js`,
+only floating layers keep `shadow-md/lg`). Ink is near-black graphite (`#0D0E10`), secondary text is cool grey.
 
-Color is used sparingly and with intent. **Indigo** marks "where you are" (active navigation, selected
-tab, selected row, focus halos). A single saturated **recording red** is reserved for the act of
-recording — the primary CTA of the whole app — and its live indicators. Amber, emerald and red pastel
-chips communicate processing state. A full **dark theme** mirrors every surface onto deep slate
-(`#0f172a`), turning pale tints into low-opacity color washes over the dark surface.
+A single **acid lime** (`#B8FF3C`) marks primary actions and "where you are"; it always carries ink
+text (`text-on-accent`), never white. **Red** is reserved for live recording and stop/destructive
+actions. Amber marks paused/processing states. The dark theme sits on `#0D0E10` with `#141619` panels.
 
 **Key characteristics**
-- Persistent left sidebar (icon rail ↔ labeled), content to the right, no top app bar.
-- Flat surfaces, 1px borders, `shadow-sm` only on cards, inputs and floating controls.
-- Rounded but not playful: 6–8px for controls, 12px for nav items and table cards, pills for chips.
-- Tabular numerals for every time, duration and count.
-- Motion is short (150–300ms color/width transitions) and respects `prefers-reduced-motion`.
+- Top app bar (no sidebar): brand, section tabs, recording control, theme and settings.
+- Flat surfaces, 1px borders, selected items = pale lime fill + ink border.
+- Rounded but not playful: 8px controls, 12px cards, pills for status chips and filters.
+- Tabular numerals for every time, duration and count. One font: Source Sans 3 (bundled, has Cyrillic);
+  the concept's pixel and dot-matrix fonts are deliberately not used.
+- No decorative audio visuals: level meters show the real RMS/peak only.
 
 ## 2. Color Palette & Roles
 
-### Primary Foundation
-- **Slate Canvas** (`#f8fafc`, slate-50) — app background behind every screen (home, library, settings, onboarding).
-- **Paper White** (`#ffffff`) — sidebar, table card, meeting header, transcript and summary panels, dialogs.
-- **Cool Wash** (`#f1f5f9`, slate-100) — table header band, empty-state icon tiles, neutral chips.
-- **Hairline Slate** (`#e2e8f0`, slate-200; inputs use slate-300 `#cbd5e1`) — all panel borders and dividers; row dividers use the lighter `#f1f5f9`.
+The palette is implemented in `theme-palette.js`: every neutral family (`slate`, `gray`, ...) maps to one
+warm-paper/graphite scale and `indigo` is the accent family, each as a CSS variable per role (bg/text/border)
+and theme. Components keep using raw Tailwind classes.
 
-### Accent & Interactive
-- **Focus Indigo** (`#6366f1`, indigo-500) — active tab underline, selected-row left bar, speaker #1.
-- **Deep Indigo** (`#4f46e5`, indigo-600; hover `#4338ca`) — **the single primary button style**: summary generation, dialog "Save", onboarding "Continue", any non-recording primary action.
-- **Indigo Mist** (`#eef2ff`, indigo-50) — active sidebar item fill (text `#4338ca`), selected table row (60% opacity), focus ring `#e0e7ff`.
-- **Indigo states** — settings tab indicator, switch "on", playing timestamp and transcript highlight all use indigo (500/600); focus = indigo-300 border + indigo-100 ring. *Blue is not part of the system.*
-- **Recording Red** (`#ef4444`, red-500; hover `#dc2626`) — "Start recording / New recording" buttons, live recording dot (pulsing). Never used decoratively.
+### Neutrals
+- **Paper** `#F6F5F0` (slate-50) — canvas; **White** `#FFFFFF` — panels, table, dialogs.
+- **Wash** `#EDECE6` (slate-100) — chips, tracks, table header band.
+- **Hairline** `#DEDDD6` (border slate-200), inputs `#CBCAC3`.
+- Text: ink `#0D0E10` (900), `#3D4045` (700), `#52555C` (600), `#6E7076` (500), faint `#909196` (400).
 
-### Typography & Text Hierarchy
-- **Slate Ink** (`#0f172a`) — page titles, meeting titles in rows.
-- **Graphite** (`#1e293b`, slate-800) — transcript body text.
-- **Steel** (`#475569`) — inactive nav labels, secondary body.
-- **Fog** (`#64748b`) — metadata, previews, captions, table headers.
-- **Faint** (`#94a3b8`) — icons in inputs, placeholders, timestamps at rest, separators "·".
+### Accent (indigo classes)
+- `bg-indigo-600` = **Acid Lime** `#B8FF3C` (hover 700 `#A7EF2A`) with `text-on-accent`; shadcn `--primary` is the same.
+- `bg-indigo-50/100` = pale lime `#F3FBE2` / `#E8F8C6` — selected tab, row hover and selection.
+- `border-indigo-500/600` = ink border of selected/accent elements (lime in dark).
+- `text-indigo-600/700` = olive `#456B00` / `#3A5A00` (lime in dark) for readable accent text and links.
+- `bg-indigo-500` = level meter and live dots `#9BD62A`.
 
 ### Functional States
-- **Done / Summary ready** — Emerald text `#047857` on `#ecfdf5`, with a 6px dot.
-- **Processing / Paused / Recoverable** — Amber text `#b45309` on `#fffbeb`; dot `#f59e0b`; spinner icon.
-- **Error / Destructive** — Red text `#b91c1c` on `#fef2f2`; destructive buttons `#dc2626`.
-- **Transcript-only (neutral)** — Slate text `#475569` on `#f1f5f9`.
-- **Search match** — Butter highlight `#fef08a` behind matched words; "Match:" label in amber `#d97706`.
+- **Recording / Stop / Error** — red (`bg-red-600`, chips `bg-red-50 text-red-700`).
+- **Paused / Processing / Recoverable** — amber.
+- **Summary ready** — pale lime chip with olive text.
 
 ### Speaker Palette (diarization)
-Ordered, cycling: Indigo `#6366f1`, Cyan `#06b6d4`, Amber `#f59e0b`, Pink `#ec4899`, Emerald `#10b981`, Violet `#8b5cf6`.
-Used for speaker dots and avatars, the talk-time bar and the vertical speaker timeline.
+Ordered, cycling: Lime `#7DBA16`, Cyan `#06b6d4`, Amber `#f59e0b`, Pink `#ec4899`, Emerald `#10b981`, Violet `#8b5cf6`.
 
 ### Dark Theme Mapping
-- Canvas and panels → **Midnight Slate** `#0f172a`; raised popovers/menus → `#1e293b`; subtle fills → `#172033`.
-- Borders → `#1e293b`; input borders → `#334155`.
-- Text → `#f1f5f9` primary, `#94a3b8` muted.
-- Pale tints become washes: indigo-50 → `#192142` with indigo-300 `#a5b4fc` text; emerald/amber/red pastels follow the same 12–20% wash rule.
-- Recording red, speaker colors and saturated buttons stay unchanged.
+- Canvas `#0D0E10`, panels `#141619`, raised `#1B1E22`, borders `#282B30`.
+- Text `#F2F0E8` primary, `#9A9CA2` muted.
+- Accent buttons (`bg-indigo-600`) become graphite `#1B1E22` with lime border and lime text (`text-on-accent`), like the active tab; lime fill stays only on switches, meters, dots and the active filter pill. The recorder timer turns lime. Pale lime becomes `#182109`.
 
 ## 3. Typography Rules
 
@@ -244,9 +215,9 @@ used only for transcript timestamps.
 ## 4. Component Stylings
 
 ### Buttons
-- **Record CTA (primary of the app):** Recording Red fill, white 14px semibold label with a mic icon, `rounded-lg` (8px), `px-4 py-2`, `shadow-sm`, hover darkens to `#dc2626`, focus ring red-300. In the sidebar it is a full-width 44px nav item (`rounded-xl`), becoming a red circle in the collapsed rail; while recording it shows a filled square "Stop".
-- **Secondary / outline:** white fill, 1px slate-200 border, slate-700 semibold text, `shadow-sm`, hover to slate-50.
-- **Primary (non-recording):** Deep Indigo fill, white 14px semibold text, `rounded-md` (6px), `shadow-sm`, hover `#4338ca`; heights sm 32px, default 36px, lg 40–44px, icon 36×36. Used for summary generation, dialog Save, onboarding Continue, settings Save. There is no black or blue primary.
+- **Primary:** Acid Lime fill, ink 14px semibold text, 1px ink-tone border, `rounded-lg`, hover `#A7EF2A`. "Start recording" is a lime primary with a small red dot, 48px, on the Диктофон page only.
+- **Stop / destructive:** red-600 fill, white text; while recording the top bar shows a red pill with the timer, pause and Stop.
+- **Secondary / outline:** white fill, 1px hairline border, ink semibold text, hover darkens the border.
 - **Ghost / icon:** transparent, 28–32px square, `rounded-md`, slate-500 icon, hover slate-100 fill. Row actions (rename/delete) are 32px bordered white squares that reveal on row hover; delete hover tints red.
 - **Destructive soft:** red-50 fill, red-200 border, red-700 text.
 - Disabled = 50–60% opacity. Transitions are color-only, 150ms.
@@ -254,25 +225,22 @@ used only for transcript timestamps.
 ### Cards & Containers
 - **Table card:** white, 1px slate-200 border, `rounded-xl` (12px), `shadow-sm`, fills remaining height with internal scroll.
 - **Onboarding card:** white, `rounded-lg`, slate-200 border, `shadow-sm`, 24px padding, max-width 448px.
-- **Dialogs:** shadcn dialog, white, rounded, centered; widths 425px (rename) to 560px (errors). Footer buttons right-aligned: outline/slate-100 "Cancel" + Deep Indigo "Save".
-- **Floating audio-status widget:** 320px wide, `rounded-md`, `shadow-lg`, draggable over the home transcript.
+- **Dialogs:** shadcn dialog, white, rounded, centered; widths 425px (rename) to 560px (errors). Footer buttons right-aligned: outline "Cancel" + lime "Save".
+- **Recorder console:** 380px paper column with state chip, 48px tabular timer, transport, source cards (mute toggle, device picker, thin RMS meter) and the recording-mode card.
 - **Status overlays:** centered spinner + message over content while processing/saving.
 
 ### Navigation
-- **Sidebar:** fixed left, full height, white with right hairline border, `py-4`. Collapsed = 64px icon rail (44×44 icon buttons, tooltips on the right); expanded = 256px with `px-3`, 20px lucide icons + 14px medium labels, optional second-line detail (e.g. "Идёт запись · 12:04") and trailing count.
-- Order: Logo (40px app icon + "Ru-Meet" + version) → Home → Meetings (count) → Import audio (beta) → **red Record button** → Interrupted meetings (amber, with count pill) → spacer → Settings → Theme toggle → Collapse.
-- **Active item:** Indigo Mist fill, indigo-700 text, `rounded-xl`. Inactive: slate-600, hover slate-100.
-- **Live badge:** 10px red pulsing dot (amber when paused) with a 2px white ring on the Home icon corner.
-- Width animates over 300ms; main content shifts margin in sync.
+- **Top bar:** 56px, white, bottom hairline. Left: app icon + "Ru-Meet" (opens About). Tabs: Диктофон (live timer while recording) → Записи (count) → Пересказы → Голоса → Задачи (count, red when failed). Right: interrupted meetings (amber), auto-record switch (live pill with pause/Stop while recording; starting a recording lives on the Диктофон page), theme toggle, settings.
+- **Active tab:** pale lime fill, ink border, ink text, `rounded-lg`. Inactive: slate-600, hover white with hairline border.
 - **Underline tabs (meeting page):** 14px semibold labels, 24px gap, 2px indigo-500 bottom border on active; inactive slate-500.
 - **Underline tabs (settings):** icon + label, indigo-600 active text with an animated 2px indigo-500 sliding indicator (same accent as meeting tabs).
-- **Segmented control (filters):** slate-200/70 track, `rounded-lg`, 4px padding; active segment white with `shadow-sm`, slate-900 text.
+- **Filter pills:** rounded-full, white with hairline border; active pill is ink-filled with white text.
 
 ### Inputs & Forms
 - **Search field:** 40px tall, max-width 448px, white, slate-200 border, `rounded-lg`, `shadow-sm`, leading search icon (spinner while searching), trailing "Ctrl K" kbd chip or clear ×. Focus: indigo-300 border + 2px indigo-100 ring.
 - **Compact search (in-meeting):** 32px tall, 288px wide, `rounded-md`, result counter "3/12" and up/down 28px icon buttons.
 - **Text input (dialogs):** slate-300 border, `rounded-md`, `px-3 py-2`; focus indigo-300 border + 2px indigo-100 ring (same as search).
-- **Switch:** shadcn switch, checked = indigo-600.
+- **Switch:** shadcn switch, checked = lime track with ink border and ink thumb.
 - **Selects/popovers/menus:** shadcn Radix defaults, 6px radius, white (dark: `#1e293b`).
 
 ### Meeting Library Table
@@ -305,10 +273,10 @@ Full-screen slate-50 overlay, centered stack: step indicator with arrows → 36p
 ## 5. Layout Principles
 
 ### Grid & Structure
-- Desktop shell: `[Sidebar 64|256px fixed] [Main: flex column, h-screen, overflow hidden]`.
-- Main content has a 32px left gutter (`pl-8`); library and meeting header use 32px side padding.
-- Settings content is centered with `max-w-6xl` (1152px); home transcript `max-w-[750px]`.
-- Screens never scroll as a whole: headers are fixed, inner panels scroll (thin 6px custom scrollbar, slate-300 thumb).
+- Desktop shell: `[Top bar 56px]` over `[Main: flex column, overflow hidden]` (`components/TopNav`).
+- Recorder (home): left console 380px (state, timer, transport, sources, recording mode) + transcript pane.
+- Library and meeting pages use 24px side padding; settings content `max-w-6xl`.
+- Screens never scroll as a whole: headers are fixed, inner panels scroll (thin 6px custom scrollbar).
 - Container queries (`@container`) drive compaction of meeting toolbars.
 
 ### Whitespace Strategy
@@ -319,13 +287,13 @@ Full-screen slate-50 overlay, centered stack: step indicator with arrows → 36p
 ### Alignment & Visual Balance
 - Left-aligned everything in work screens; centered only in onboarding, empty states and overlays.
 - Header rows: title left, actions pushed right (`ml-auto`), 8px gaps.
-- Visual weight concentrates on one red CTA per screen; everything else stays neutral.
+- Visual weight concentrates on one lime CTA per screen; red only while recording.
 
 ### Responsive Behavior & Touch
-- Desktop-first, minimum practical width ~900px; the sidebar collapses to a rail to give space.
+- Desktop-first, minimum practical width ~900px; top-bar labels shorten below `lg`.
 - Buttons/hit targets: 32px compact, 36–44px standard; nav items 44px.
 - Long Russian labels truncate with ellipsis; action-button labels hide below container breakpoints, leaving icons + tooltips.
-- Keyboard: visible focus rings everywhere (indigo), Ctrl+K focuses library search, Enter/Space opens rows.
+- Keyboard: visible focus rings everywhere (ink/lime), Ctrl+K focuses library search, Enter/Space opens rows.
 
 ## 6. Design System Notes for Stitch Generation
 
