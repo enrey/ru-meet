@@ -2,10 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
-import { AudioLines, FileText, Loader2, Mic, Pencil, ScanSearch, Search, Sparkles, Star, Trash2, Upload, UserRound, UsersRound, Volume2, WandSparkles, X, type LucideIcon } from 'lucide-react';
+import { useRecordingFolders } from './useRecordingFolders';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
+import { Ellipsis, GripVertical, AudioLines, FileText, Loader2, Mic, Pause, Pencil, Play, ScanSearch, Search, Sparkles, Star, Trash2, Upload, UserRound, UsersRound, Volume2, WandSparkles, X, type LucideIcon } from 'lucide-react';
 import { useSidebar, type MeetingListItem, type MeetingStages, type StageState } from '@/components/Sidebar/SidebarProvider';
 import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-modal';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -17,23 +19,22 @@ import { TASK_KIND_LABELS, useTasks, type BackgroundTask } from '@/contexts/Task
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { voiceprints } from '@/services/voiceprintService';
 import { useMeetingFavorite } from '@/hooks/useMeetingFavorite';
+import { deleteMeeting } from '@/services/meetingDeletion';
+import { useMeetingPlayer } from '@/contexts/MeetingPlaybackContext';
 import { getIntlLocale, useI18n, type TranslateFn } from '@/lib/i18n';
 import { groupByDate } from '@/lib/date-groups';
 
-type SummaryFilter = 'all' | 'with' | 'without' | 'favorites';
+type SummaryFilter = 'all' | 'with' | 'without';
 
 const FILTERS: { value: SummaryFilter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'with', label: 'With summary' },
   { value: 'without', label: 'Without summary' },
-  { value: 'favorites', label: 'Favorites' },
 ];
 
 const SEARCH_DEBOUNCE_MS = 250;
 const RUNNING_REFRESH_MS = 3000;
-const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_130px_110px_170px_120px_144px] items-center gap-4 px-5';
-/** Lines the speakers cell fits in a row. */
-const SPEAKER_LINES = 3;
+const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_108px] md:grid-cols-[minmax(0,1fr)_80px_124px_108px] lg:grid-cols-[minmax(0,1fr)_84px_60px_148px_150px] xl:grid-cols-[minmax(0,1fr)_100px_76px_170px_160px] items-center gap-2 px-3 xl:gap-4 xl:px-4';
 
 const sameName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' }) === 0;
 /** Confirmed names, then the voice library's suggestions; filters match both. */
@@ -45,9 +46,9 @@ const allSpeakerNames = (meeting: MeetingListItem) => [
 /** Row icon tint follows the summary state, so the list also scans by colour. */
 function rowIconClass(meeting: MeetingListItem): string {
   if (meeting.summaryStatus === 'pending' || meeting.summaryStatus === 'processing') return 'bg-amber-50 text-amber-600';
-  if (meeting.hasSummary) return 'bg-indigo-50 text-indigo-600';
+  if (meeting.hasSummary) return 'border border-indigo-600 bg-indigo-600 text-on-accent';
   if (meeting.summaryStatus === 'failed' || meeting.summaryStatus === 'error') return 'bg-red-50 text-red-600';
-  return 'bg-slate-100 text-slate-500';
+  return 'border border-slate-200 bg-slate-50 text-slate-500';
 }
 
 /** What is being done to a meeting now: a line per task or step. */
@@ -98,14 +99,63 @@ const SPARKS = [
  * The row icon while the meeting is being worked on: a wand throwing sparks,
  * or a resting wand when its tasks only wait in the queue. Hover tells what.
  */
+/** The row icon: hovering shows Play, a click plays the recording in the app player; while it plays, a click pauses. */
+function RowPlayButton({ meeting, t }: { meeting: MeetingListItem; t: TranslateFn }) {
+  const player = useMeetingPlayer();
+  const [loading, setLoading] = useState(false);
+  const current = player?.session?.meetingId === meeting.id && player.session.track === 'recording';
+  const playing = current && !!player?.isPlaying;
+
+  const click = async (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (!player) return;
+    if (playing) return player.pause();
+    if (current) return player.play();
+    setLoading(true);
+    try {
+      const path = await invoke<string | null>('get_meeting_audio_path', { meetingId: meeting.id });
+      if (!path) {
+        toast.info(t('This recording has no audio to play'));
+        return;
+      }
+      player.open({
+        meetingId: meeting.id,
+        track: 'recording',
+        title: meeting.title,
+        source: convertFileSrc(path),
+        fallbackDuration: meeting.durationSeconds ?? undefined,
+      });
+      player.play();
+    } catch (error) {
+      toast.error(t('This recording has no audio to play'), { description: String(error) });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const Idle = playing ? Pause : loading ? Loader2 : AudioLines;
+  return (
+    <button
+      type="button"
+      onClick={(event) => void click(event)}
+      title={t(playing ? 'Pause' : 'Play')}
+      aria-label={t(playing ? 'Pause' : 'Play')}
+      className={`group/play hidden h-8 w-8 shrink-0 place-items-center rounded outline-none ring-indigo-300 focus-visible:ring-2 lg:grid ${rowIconClass(meeting)} ${playing ? 'ring-2' : ''}`}
+    >
+      <Idle className={`h-4 w-4 ${loading ? 'animate-spin' : ''} ${playing || loading ? '' : 'group-hover/play:hidden'}`} />
+      {!playing && !loading && <Play className="hidden h-4 w-4 fill-current group-hover/play:block" />}
+    </button>
+  );
+}
+
 function ActivityIcon({ activity, t }: { activity: MeetingActivity; t: TranslateFn }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <div
           aria-label={activity.lines.map((line) => line.label).join(', ')}
-          className={`relative grid h-9 w-9 shrink-0 place-items-center rounded-lg ${
-            activity.working ? 'magic-glow text-white' : 'bg-violet-50 text-violet-400'
+          className={`relative hidden h-8 w-8 shrink-0 place-items-center rounded lg:grid ${
+            activity.working ? 'magic-glow' : 'bg-indigo-50 text-indigo-600'
           }`}
         >
           <WandSparkles className={`relative z-[1] h-4 w-4 ${activity.working ? 'magic-wand' : ''}`} />
@@ -257,7 +307,7 @@ function SpeakerFilter({
   };
 
   return (
-    <div className="relative w-full max-w-xs">
+    <div className="relative w-[25%] min-w-40">
       <div
         onClick={() => inputRef.current?.focus()}
         className="flex min-h-10 w-full cursor-text flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 shadow-sm focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-100"
@@ -339,10 +389,7 @@ function SpeakerFilter({
   );
 }
 
-/**
- * Named speakers, one per line, each a button that pins it as a filter; the
- * rest, unnamed or not fitting, as a "+N" line. Without names: the count.
- */
+/** Only named speakers can be used as filters across recordings. */
 function SpeakersCell({
   meeting,
   pinned,
@@ -359,27 +406,11 @@ function SpeakersCell({
     .filter((name, index, all) => !confirmed.some((known) => sameName(known, name))
       && all.findIndex((other) => sameName(other, name)) === index);
   const names = [...confirmed, ...suggested];
-  if (!names.length) {
-    return meeting.speakerCount > 0 ? (
-      <span className="inline-flex items-center gap-1.5 text-sm tabular-nums text-slate-700" title={t('{count} speakers', { count: meeting.speakerCount })}>
-        <UsersRound className="h-4 w-4 text-slate-400" />
-        {meeting.speakerCount}
-      </span>
-    ) : (
-      <span className="text-sm text-slate-400">—</span>
-    );
-  }
   const unnamed = Math.max(meeting.speakerCount - names.length, 0);
-  const fits = names.length + (unnamed > 0 ? 1 : 0) <= SPEAKER_LINES;
-  const shown = fits ? names : names.slice(0, SPEAKER_LINES - 1);
-  const rest = names.length - shown.length + unnamed;
-  const restTitle = [
-    ...names.slice(shown.length),
-    ...(unnamed > 0 ? [t('Unnamed speakers: {count}', { count: unnamed })] : []),
-  ].join('\n');
+  if (!names.length && !unnamed) return <span className="text-sm text-slate-400">—</span>;
   return (
     <div className="flex min-w-0 flex-col items-start">
-      {shown.map((name, index) => {
+      {names.map((name, index) => {
         const isPinned = pinned.some((pin) => sameName(pin, name));
         const isSuggested = index >= confirmed.length;
         const tone = isPinned
@@ -394,16 +425,16 @@ function SpeakersCell({
             title={isSuggested
               ? t('Probably {name}: open the meeting to confirm', { name })
               : isPinned ? name : t('Show only meetings with {name}', { name })}
-            className={`-mx-1 max-w-[calc(100%+0.5rem)] truncate rounded px-1 text-left text-xs leading-[18px] transition-colors hover:bg-indigo-50 hover:text-indigo-700 ${tone}`}
+            className={`-mx-1 max-w-[calc(100%+0.5rem)] break-words rounded px-1 text-left text-xs leading-[18px] transition-colors hover:bg-indigo-50 hover:text-indigo-700 ${tone}`}
           >
             {name}{isSuggested && '?'}
           </button>
         );
       })}
-      {rest > 0 && (
-        <span className="inline-flex items-center gap-1 text-xs leading-[18px] text-slate-400" title={restTitle}>
-          <UsersRound className="h-3 w-3" aria-hidden />
-          +{rest}
+      {unnamed > 0 && (
+        <span className="inline-flex items-center gap-1 text-xs tabular-nums text-slate-500" title={t('Unnamed speakers: {count}', { count: unnamed })}>
+          <UsersRound className="h-3.5 w-3.5" />
+          {names.length > 0 && '+'}{unnamed}
         </span>
       )}
     </div>
@@ -536,19 +567,23 @@ export default function MeetingsLibraryPage() {
     setSpeakerText('');
   }, []);
 
+  const removeMeetings = useCallback((ids: string[]) => {
+    setMeetings((current) => current.filter((m) => !ids.includes(m.id)));
+  }, [setMeetings]);
+  const { rail, selected, folders, assignments, inView, isNew, rowDrag, moveMenu } = useRecordingFolders(meetings, removeMeetings);
   const visibleMeetings = useMemo(() => {
     const needle = trimmedQuery.toLowerCase();
     const speakerNeedle = speakerText.trim().toLowerCase();
     return meetings.filter((meeting) => {
       if (filter === 'with' && !meeting.hasSummary) return false;
       if (filter === 'without' && meeting.hasSummary) return false;
-      if (filter === 'favorites' && !meeting.isFavorite) return false;
+      if (!inView(meeting)) return false;
       const names = allSpeakerNames(meeting);
       if (!pinnedSpeakers.every((pin) => names.some((name) => sameName(name, pin)))) return false;
       if (speakerNeedle && !names.some((name) => name.toLowerCase().includes(speakerNeedle))) return false;
       return !needle || meeting.title.toLowerCase().includes(needle) || matchContexts.has(meeting.id);
     });
-  }, [meetings, filter, trimmedQuery, matchContexts, pinnedSpeakers, speakerText]);
+  }, [meetings, inView, filter, trimmedQuery, matchContexts, pinnedSpeakers, speakerText]);
 
   const groups = useMemo(() => groupByDate(visibleMeetings, t), [visibleMeetings, t]);
   const timeFormat = useMemo(() => new Intl.DateTimeFormat(getIntlLocale(), { hour: '2-digit', minute: '2-digit' }), []);
@@ -577,7 +612,7 @@ export default function MeetingsLibraryPage() {
 
   const handleDelete = async (meetingId: string) => {
     try {
-      await invoke('api_delete_meeting', { meetingId });
+      await deleteMeeting(meetingId);
       setMeetings((current) => current.filter((m) => m.id !== meetingId));
       if (currentMeeting?.id === meetingId) {
         setCurrentMeeting({ id: 'intro-call', title: '+ New Call' });
@@ -617,248 +652,234 @@ export default function MeetingsLibraryPage() {
   };
 
   return (
-    <div className="-ml-8 flex h-full flex-col bg-slate-50 py-7 pl-8 pr-8">
-      <header className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('Meetings')}</h1>
-        <span className="rounded-full bg-slate-200/70 px-2.5 py-0.5 text-sm font-semibold tabular-nums text-slate-600">{meetings.length}</span>
-        <div className="ml-auto flex items-center gap-2">
-          {betaFeatures.importAudio && (
+    <div className="flex h-full bg-slate-50">
+      {rail}
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto p-4 xl:p-6">
+        <header className="flex flex-wrap items-center gap-3">
+          <h1 className="max-w-full truncate text-xl font-bold uppercase tracking-tight text-slate-900">{selected.name}</h1>
+          <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-sm font-semibold tabular-nums text-slate-600">{visibleMeetings.length}</span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {betaFeatures.importAudio && (
+              <button
+                type="button"
+                onClick={() => openImportDialog()}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13px] font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+              >
+                <Upload className="h-4 w-4" />
+                {t('Import Audio')}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => openImportDialog()}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+              onClick={() => void identifySpeakers()}
+              disabled={startingMatch || matchingVoices}
+              title={matchingVoices
+                ? t('Speakers are being identified by the voice library')
+                : t('Look for the voice library people among the speakers of all meetings')}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13px] font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-default disabled:opacity-70 disabled:hover:bg-white"
             >
-              <Upload className="h-4 w-4" />
-              {t('Import Audio')}
+              {startingMatch || matchingVoices
+                ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
+                : <ScanSearch className="h-4 w-4" />}
+              {t('Identify speakers')}
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void identifySpeakers()}
-            disabled={startingMatch || matchingVoices}
-            title={matchingVoices
-              ? t('Speakers are being identified by the voice library')
-              : t('Look for the voice library people among the speakers of all meetings')}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 disabled:cursor-default disabled:opacity-70 disabled:hover:bg-white"
-          >
-            {startingMatch || matchingVoices
-              ? <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
-              : <ScanSearch className="h-4 w-4" />}
-            {t('Identify speakers')}
-          </button>
-          <button
-            type="button"
-            onClick={isRecording ? () => router.push('/') : handleRecordingToggle}
-            className="inline-flex items-center gap-2 rounded-lg bg-red-500 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"
-          >
-            <Mic className="h-4 w-4" />
-            {isRecording ? t('Recording in progress...') : t('New recording')}
-          </button>
-        </div>
-      </header>
+            <button
+              type="button"
+              onClick={isRecording ? () => router.push('/') : handleRecordingToggle}
+              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 ${isRecording ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100' : 'border-indigo-600 bg-indigo-600 text-on-accent hover:bg-indigo-700'}`}
+            >
+              {isRecording ? <span aria-hidden className="h-2 w-2 rounded-full bg-red-500" /> : <Mic className="h-4 w-4" />}
+              {isRecording ? t('Recording in progress...') : t('New recording')}
+            </button>
+          </div>
+        </header>
 
-      <div className="mt-5 flex flex-wrap items-center gap-3">
-        <div className="flex h-10 w-full max-w-md items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 shadow-sm focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-100">
-          {isSearching ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : <Search className="h-4 w-4 text-slate-400" />}
-          <input
-            ref={searchInputRef}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => event.key === 'Escape' && setQuery('')}
-            placeholder={t('Search titles and transcripts')}
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <div className="flex h-10 min-w-44 flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 shadow-sm focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-100">
+            {isSearching ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : <Search className="h-4 w-4 text-slate-400" />}
+            <input
+              ref={searchInputRef}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => event.key === 'Escape' && setQuery('')}
+              placeholder={t('Search titles and transcripts')}
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+            />
+            {query ? (
+              <button type="button" onClick={() => setQuery('')} aria-label={t('Clear')} className="text-slate-400 hover:text-slate-600">
+                <X className="h-4 w-4" />
+              </button>
+            ) : (
+              <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-500">Ctrl K</kbd>
+            )}
+          </div>
+          <SpeakerFilter
+            pinned={pinnedSpeakers}
+            onPin={pinSpeaker}
+            onUnpin={unpinSpeaker}
+            onClear={clearSpeakers}
+            text={speakerText}
+            onTextChange={setSpeakerText}
+            knownNames={knownSpeakers}
+            t={t}
           />
-          {query ? (
-            <button type="button" onClick={() => setQuery('')} aria-label={t('Clear')} className="text-slate-400 hover:text-slate-600">
-              <X className="h-4 w-4" />
-            </button>
-          ) : (
-            <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-500">Ctrl K</kbd>
-          )}
-        </div>
-        <SpeakerFilter
-          pinned={pinnedSpeakers}
-          onPin={pinSpeaker}
-          onUnpin={unpinSpeaker}
-          onClear={clearSpeakers}
-          text={speakerText}
-          onTextChange={setSpeakerText}
-          knownNames={knownSpeakers}
-          t={t}
-        />
-        <div className="flex gap-1 rounded-lg bg-slate-200/70 p-1" role="tablist">
-          {FILTERS.map(({ value, label }) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={filter === value}
-              onClick={() => setFilter(value)}
-              className={`rounded-md px-3 py-1 text-sm font-semibold transition-colors ${
-                filter === value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {t(label)}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className={`${ROW_GRID} h-10 shrink-0 border-b border-slate-200 bg-slate-100/80 text-[11px] font-bold uppercase tracking-wider text-slate-500`}>
-          <div>{t('Title')}</div>
-          <div>{t('Date')}</div>
-          <div>{t('Duration')}</div>
-          <div>{t('Speakers')}</div>
-          <div>{t('Status')}</div>
-          <div />
+          <div className="flex gap-1.5" role="tablist">
+            {FILTERS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={filter === value}
+                onClick={() => setFilter(value)}
+                className={`rounded-full border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  filter === value ? 'border-slate-900 bg-slate-900 text-white dark:border-indigo-500 dark:bg-indigo-500 dark:text-slate-50' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400 hover:text-slate-900'
+                }`}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto">
-          {groups.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-10 text-center">
-              <div className="mb-1 grid h-14 w-14 place-items-center rounded-2xl bg-slate-100 text-slate-400">
-                <AudioLines className="h-7 w-7" />
+        <div className="mt-4 flex min-h-48 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className={`${ROW_GRID} h-10 shrink-0 border-b border-slate-200 bg-slate-100 font-mono text-[11px] font-bold uppercase tracking-wider text-slate-500`}>
+            <div>{t('Title and folder')}</div>
+            <div className="hidden md:block">{t('Date')}</div>
+            <div className="hidden lg:block">{t('Dur.')}</div>
+            <div className="hidden md:block">{t('Speakers')}</div>
+            <div className="text-right">{t('Actions')}</div>
+          </div>
+
+          <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto">
+            {groups.length === 0 ? (
+              <div className="flex h-full flex-col items-center justify-center gap-2 p-10 text-center">
+                <div className="mb-1 grid h-14 w-14 place-items-center rounded-2xl bg-slate-100 text-slate-400">
+                  <AudioLines className="h-7 w-7" />
+                </div>
+                <p className="font-semibold text-slate-700">
+                  {meetings.length === 0 ? t('No meetings yet') : t('Nothing found')}
+                </p>
+                <p className="text-sm text-slate-500">
+                  {meetings.length === 0
+                    ? t('Record a meeting or import audio, and it will appear here.')
+                    : t('Try a different query or filter.')}
+                </p>
               </div>
-              <p className="font-semibold text-slate-700">
-                {meetings.length === 0 ? t('No meetings yet') : t('Nothing found')}
-              </p>
-              <p className="text-sm text-slate-500">
-                {meetings.length === 0
-                  ? t('Record a meeting or import audio, and it will appear here.')
-                  : t('Try a different query or filter.')}
-              </p>
-            </div>
-          ) : (
-            groups.map((group) => (
-              <section key={group.label}>
-                <h2 className="sticky top-0 z-[1] flex items-center gap-2 border-b border-slate-100 bg-slate-50/95 px-5 py-2 text-xs font-semibold text-slate-600 backdrop-blur">
-                  {group.label}
-                  <span className="rounded-full bg-slate-200/70 px-1.5 text-[11px] font-medium tabular-nums text-slate-500">
-                    {group.items.length}
-                  </span>
-                </h2>
-                {group.items.map((meeting) => {
-                  const created = new Date(meeting.createdAt);
-                  const match = matchContexts.get(meeting.id);
-                  const isActive = currentMeeting?.id === meeting.id;
-                  const activity = meetingActivity(meeting, tasks, t);
-                  return (
-                    <div
-                      key={meeting.id}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => openMeeting(meeting)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          openMeeting(meeting);
-                        }
-                      }}
-                      className={`${ROW_GRID} group relative h-[68px] cursor-pointer border-b border-slate-100 outline-none transition-colors duration-150 last:border-b-0 hover:bg-slate-50 focus-visible:bg-indigo-50/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-200 ${
-                        isActive ? 'bg-indigo-50/60 before:absolute before:inset-y-2 before:left-0 before:w-1 before:rounded-r before:bg-indigo-500' : ''
-                      }`}
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        {activity ? (
-                          <ActivityIcon activity={activity} t={t} />
-                        ) : (
-                          <div className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${rowIconClass(meeting)}`}>
-                            <AudioLines className="h-4 w-4" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-semibold text-slate-900" title={meeting.title}>
-                            {meeting.title}
-                          </div>
-                          <div className="mt-0.5 truncate text-xs text-slate-500" title={match ?? meeting.preview ?? undefined}>
-                            {match ? (
-                              <>
-                                <span className="font-medium text-amber-600">{t('Match:')}</span> {match}
-                              </>
-                            ) : (
-                              meeting.preview ?? ' '
-                            )}
+            ) : (
+              groups.map((group) => (
+                <section key={group.label}>
+                  <h2 className="sticky top-0 z-[1] flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs font-semibold uppercase tracking-wider text-slate-700">
+                    {group.label}
+                    <span className="text-[11px] font-medium normal-case tabular-nums text-slate-500">
+                      {group.items.length}
+                    </span>
+                  </h2>
+                  {group.items.map((meeting) => {
+                    const folder = folders.find(f => f.id === assignments[meeting.id]);
+                    const created = new Date(meeting.createdAt);
+                    const match = matchContexts.get(meeting.id);
+                    const isActive = currentMeeting?.id === meeting.id;
+                    const activity = meetingActivity(meeting, tasks, t);
+                    return (
+                      <div
+                        key={meeting.id}
+                        role="button"
+                        tabIndex={0}
+                        {...rowDrag(meeting)}
+                        onClick={() => openMeeting(meeting)}
+                        onKeyDown={(event) => {
+                          if (event.target !== event.currentTarget) return;
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            openMeeting(meeting);
+                          }
+                        }}
+                        className={`${ROW_GRID} group relative min-h-[76px] touch-pan-y select-none py-3 cursor-grab active:cursor-grabbing border-b border-slate-200 outline-none transition-colors duration-100 last:border-b-0 hover:bg-indigo-50 focus-visible:bg-indigo-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-200 ${
+                          isActive ? 'bg-indigo-50 before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-slate-900' : ''
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <GripVertical size={16} aria-hidden className="shrink-0 text-slate-400" />
+                          {activity ? (
+                            <ActivityIcon activity={activity} t={t} />
+                          ) : (
+                            <RowPlayButton meeting={meeting} t={t} />
+                          )}
+                          <div className="min-w-0">
+                            <div className={`line-clamp-3 break-words text-[15px] leading-5 text-slate-900 ${isNew(meeting.id) ? 'font-bold' : 'font-semibold'}`} title={meeting.title}>
+                              {isNew(meeting.id) && <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-indigo-600 align-middle" aria-label={t('New')} />}
+                              {meeting.title}
+                            </div>
+                            <div className="mt-1 flex items-center gap-2">
+                              <span className={`max-w-[65%] shrink-0 truncate rounded px-1.5 py-0.5 text-[11px] font-medium ${folder ? 'bg-indigo-50 text-indigo-900' : 'bg-slate-100 text-slate-600'}`} title={folder?.name}>
+                                {folder?.name ?? t('Unfiled')}
+                              </span>
+                              <div className="truncate text-xs text-slate-500" title={match ?? meeting.preview ?? undefined}>
+                              {match ? (
+                                <>
+                                  <span className="font-medium text-amber-600">{t('Match:')}</span> {match}
+                                </>
+                              ) : (
+                                meeting.preview
+                              )}
+                              </div>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <div className="text-sm tabular-nums text-slate-800">
-                        {timeFormat.format(created)}
-                        <div className="text-xs text-slate-500">{dateFormat.format(created)}</div>
-                      </div>
-                      <div className="text-sm tabular-nums text-slate-700">{formatDuration(meeting.durationSeconds, t)}</div>
-                      <div className="min-w-0">
-                        <SpeakersCell meeting={meeting} pinned={pinnedSpeakers} onPin={pinSpeaker} t={t} />
-                      </div>
-                      <div>
-                        <StageIcons meeting={meeting} t={t} />
-                      </div>
-                      <div className="flex items-center justify-end gap-1">
-                      <div className="flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-                        {meeting.stages?.transcript?.state === 'done' && (
+                        <div className="hidden font-mono text-xs tabular-nums text-slate-800 md:block">
+                          {timeFormat.format(created)}
+                          <div className="text-xs text-slate-500">{dateFormat.format(created)}</div>
+                        </div>
+                        <div className="hidden text-[13px] tabular-nums text-slate-700 lg:block">{formatDuration(meeting.durationSeconds, t)}</div>
+                        <div className="min-w-0 max-md:col-span-2 max-md:row-start-2 max-md:pl-6">
+                          <SpeakersCell meeting={meeting} pinned={pinnedSpeakers} onPin={pinSpeaker} t={t} />
+                        </div>
+                        <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
+                          {!folder && moveMenu(meeting.id)}
+                          <DropdownMenu>
+                            <DropdownMenuTrigger className="rounded p-1.5 hover:bg-slate-100" aria-label={t('Actions')}><Ellipsis size={16}/></DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <div className="flex items-center justify-between gap-3 border-b p-2 text-xs">{t('Status')}<StageIcons meeting={meeting} t={t} /></div>
+                              {folder && moveMenu(meeting.id, true)}
+                              {meeting.stages?.transcript?.state === 'done' && (
+                                <DropdownMenuItem disabled={isProcessing(meeting)} onSelect={() => void processMeeting(meeting.id)}>
+                                  <Sparkles size={15}/>{t('Process recording')}
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuItem onSelect={() => setRenaming({ id: meeting.id, title: meeting.title })}>
+                                <Pencil size={15}/>{t('Rename')}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem className="text-red-600" onSelect={() => setPendingDeleteId(meeting.id)}>
+                                <Trash2 size={15}/>{t('Delete')}
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                           <button
                             type="button"
-                            aria-label={t('Process recording')}
-                            title={isProcessing(meeting) ? t('The recording is being processed') : t('Process recording: run the steps it is missing')}
-                            disabled={isProcessing(meeting)}
+                            aria-pressed={meeting.isFavorite}
+                            aria-label={meeting.isFavorite ? t('Remove from favorites') : t('Add to favorites')}
+                            title={meeting.isFavorite ? t('Remove from favorites') : t('Add to favorites')}
+                            onMouseDown={(event) => event.preventDefault()}
                             onClick={(event) => {
                               event.stopPropagation();
-                              void processMeeting(meeting.id);
+                              void toggleFavorite(meeting);
                             }}
-                            className="grid h-8 w-8 place-items-center rounded-md border border-slate-200 bg-white text-slate-500 shadow-sm transition-colors hover:border-indigo-200 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-500"
+                            className={`grid h-8 w-8 shrink-0 place-items-center rounded-md transition-colors hover:bg-amber-50 ${
+                              meeting.isFavorite ? 'text-amber-500' : 'text-slate-300 hover:text-amber-500'
+                            }`}
                           >
-                            <Sparkles className="h-3.5 w-3.5" />
+                            <Star className={`h-4 w-4 ${meeting.isFavorite ? 'fill-amber-400' : ''}`} />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={t('Rename')}
-                          title={t('Rename')}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setRenaming({ id: meeting.id, title: meeting.title });
-                          }}
-                          className="grid h-8 w-8 place-items-center rounded-md border border-slate-200 bg-white text-slate-500 shadow-sm transition-colors hover:border-indigo-200 hover:text-indigo-600"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t('Delete')}
-                          title={t('Delete')}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setPendingDeleteId(meeting.id);
-                          }}
-                          className="grid h-8 w-8 place-items-center rounded-md border border-slate-200 bg-white text-slate-500 shadow-sm transition-colors hover:border-red-200 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        </div>
                       </div>
-                        <button
-                          type="button"
-                          aria-pressed={meeting.isFavorite}
-                          aria-label={meeting.isFavorite ? t('Remove from favorites') : t('Add to favorites')}
-                          title={meeting.isFavorite ? t('Remove from favorites') : t('Add to favorites')}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void toggleFavorite(meeting);
-                          }}
-                          className={`grid h-8 w-8 shrink-0 place-items-center rounded-md transition-colors hover:bg-amber-50 ${
-                            meeting.isFavorite ? 'text-amber-500' : 'text-slate-300 hover:text-amber-500'
-                          }`}
-                        >
-                          <Star className={`h-4 w-4 ${meeting.isFavorite ? 'fill-amber-400' : ''}`} />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </section>
-            ))
-          )}
+                    );
+                  })}
+                </section>
+              ))
+            )}
+          </div>
         </div>
+
       </div>
 
       <ConfirmationModal
@@ -903,7 +924,7 @@ export default function MeetingsLibraryPage() {
             <button
               type="button"
               onClick={() => void handleRenameConfirm()}
-              className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700"
+              className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-indigo-700"
             >
               {t('Save')}
             </button>

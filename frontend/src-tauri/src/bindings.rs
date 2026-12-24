@@ -15,6 +15,10 @@ use crate::api::{
 };
 use crate::audio::voiceprint::{SpeakerProfileLinkDto, VoiceProfileDto, VoiceSampleDto};
 use crate::recaps::{RecapSourceDto, RecapVoiceoverDto, SourceKindDto};
+use crate::recording_folders::{
+    AssignmentSourceDto, FolderAssignmentDto, FolderMoveDto, FolderSuggestionDto, RecordingFolderDto,
+    RecordingLibraryDto,
+};
 
 /// Every exported type with its generated file; a new DTO goes here.
 fn generated() -> Vec<(PathBuf, String)> {
@@ -25,11 +29,17 @@ fn generated() -> Vec<(PathBuf, String)> {
     }
     let cfg = Config::new();
     vec![
+        file::<AssignmentSourceDto>(&cfg),
         file::<CustomOpenAIConfigDto>(&cfg),
+        file::<FolderAssignmentDto>(&cfg),
+        file::<FolderMoveDto>(&cfg),
+        file::<FolderSuggestionDto>(&cfg),
         file::<MeetingDetails>(&cfg),
         file::<MeetingTranscript>(&cfg),
         file::<RecapSourceDto>(&cfg),
         file::<RecapVoiceoverDto>(&cfg),
+        file::<RecordingFolderDto>(&cfg),
+        file::<RecordingLibraryDto>(&cfg),
         file::<RecordingRecoveryCandidateDto>(&cfg),
         file::<RecordingRecoveryMatchDto>(&cfg),
         file::<SourceKindDto>(&cfg),

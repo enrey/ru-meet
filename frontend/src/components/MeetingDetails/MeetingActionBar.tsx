@@ -46,6 +46,7 @@ import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { DiarizationProgress } from './DiarizationProgress';
 import { RetranscribeDialog } from './RetranscribeDialog';
 import { useProcessRecording } from '@/hooks/meeting-details/useProcessRecording';
+import { deleteMeeting } from '@/services/meetingDeletion';
 
 type SummaryStatus = 'idle' | 'processing' | 'summarizing' | 'regenerating' | 'completed' | 'error';
 
@@ -119,7 +120,7 @@ export function MeetingActionBar({
 
   const handleDelete = async () => {
     try {
-      await invoke('api_delete_meeting', { meetingId });
+      await deleteMeeting(meetingId);
       setMeetings((current) => current.filter((meeting) => meeting.id !== meetingId));
       setCurrentMeeting({ id: 'intro-call', title: '+ New Call' });
       toast.success(t('Meeting deleted successfully'), {
@@ -230,7 +231,7 @@ export function MeetingActionBar({
       ) : (
         <Button
           size="sm"
-          className="bg-indigo-600 text-white hover:bg-indigo-700"
+          className="bg-indigo-600 text-on-accent hover:bg-indigo-700"
           onClick={() => void processing.process()}
           disabled={processing.busy}
           title={isModelConfigLoading

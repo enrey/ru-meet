@@ -144,6 +144,7 @@ dashmap = "6.1.0"
 
 # Directories
 dirs = "5.0.1"
+trash = "5"
 
 # Additional dependencies for notification system
 url = "2.5.0"

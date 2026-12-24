@@ -83,7 +83,7 @@ pub(crate) async fn meeting_snapshot<R: Runtime>(
     }))
 }
 
-fn row_has_summary(row: &crate::database::models::MeetingListRow) -> bool {
+pub(crate) fn row_has_summary(row: &crate::database::models::MeetingListRow) -> bool {
     row.summary_status.as_deref() == Some("completed")
         && row
             .summary_markdown
@@ -653,13 +653,22 @@ pub async fn api_delete_meeting<R: Runtime>(
     );
 
     let pool = state.db_manager.pool();
+    let folder = MeetingsRepository::folder_path(pool, &meeting_id)
+        .await
+        .ok()
+        .flatten();
 
     match MeetingsRepository::delete_meeting(pool, &meeting_id).await {
         Ok(true) => {
             log_info!("Successfully deleted meeting {}", meeting_id);
+            let trashed = match folder {
+                Some(folder) => trash_recording_folder(pool, folder).await,
+                None => false,
+            };
             Ok(serde_json::json!({
                 "status": "success",
-                "message": "Meeting deleted successfully"
+                "message": "Meeting deleted successfully",
+                "folderTrashed": trashed
             }))
         }
         Ok(false) => {
@@ -672,6 +681,45 @@ pub async fn api_delete_meeting<R: Runtime>(
         Err(e) => {
             log_error!("Error deleting meeting {}: {}", meeting_id, e);
             Err(format!("Failed to delete meeting: {}", e))
+        }
+    }
+}
+
+/// Moves the folder of a deleted meeting (its audio, transcript and summary
+/// files) to the system trash, so the deletion can still be undone there. A
+/// folder that is not a directory, or that holds or is held by the folder of a
+/// remaining meeting, stays.
+async fn trash_recording_folder(pool: &ru_meet_storage::SqlitePool, folder: String) -> bool {
+    let path = std::path::PathBuf::from(&folder);
+    if folder.trim().is_empty() || !path.is_dir() {
+        return false;
+    }
+    let shared = match MeetingsRepository::get_meeting_list(pool).await {
+        Ok(rows) => rows.iter().filter_map(|row| row.folder_path.as_deref()).any(|other| {
+            let other = std::path::Path::new(other);
+            other.starts_with(&path) || path.starts_with(other)
+        }),
+        Err(error) => {
+            log_warn!("Kept the folder of the deleted meeting, the meeting list failed: {}", error);
+            return false;
+        }
+    };
+    if shared {
+        log_warn!("Kept {}: another meeting uses it", folder);
+        return false;
+    }
+    match tokio::task::spawn_blocking(move || trash::delete(&path)).await {
+        Ok(Ok(())) => {
+            log_info!("Moved the recording folder to the trash: {}", folder);
+            true
+        }
+        Ok(Err(error)) => {
+            log_warn!("Could not move {} to the trash: {}", folder, error);
+            false
+        }
+        Err(error) => {
+            log_warn!("Could not move {} to the trash: {}", folder, error);
+            false
         }
     }
 }

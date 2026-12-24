@@ -56,6 +56,7 @@ mod quit;
 mod recap_documents;
 mod recap_markup;
 mod recaps;
+mod recording_folders;
 pub mod release_notes;
 pub use audio::tts::server::run_if_requested as run_tts_server;
 pub use background_worker::run_if_requested as run_background_worker;
@@ -663,6 +664,14 @@ pub fn run() {
             recap_documents::read_recap_document_bytes,
             recap_documents::recap_media_extensions,
             recap_documents::stash_recap_media,
+            recording_folders::recording_folders_get,
+            recording_folders::recording_folder_save,
+            recording_folders::recording_folder_delete,
+            recording_folders::recording_folders_create_defaults,
+            recording_folders::recording_folders_move,
+            recording_folders::recording_folders_set_auto,
+            recording_folders::recording_folders_mark_seen,
+            recording_folders::recording_folders_classify,
             recaps::list_recaps,
             recaps::get_recap,
             recaps::meeting_recap_status,

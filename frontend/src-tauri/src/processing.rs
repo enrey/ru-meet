@@ -86,6 +86,9 @@ pub(crate) fn start<R: Runtime>(
             },
         };
         log::info!("Processing of {meeting_id} ended: {outcome:?}");
+        if matches!(outcome, Outcome::Done { .. }) {
+            crate::recording_folders::after_processing(app.clone(), meeting_id.clone());
+        }
         if let Ok(mut runs) = RUNS.lock() {
             runs.remove(&meeting_id);
         }
@@ -282,7 +285,7 @@ async fn run_summary<R: Runtime>(
 /// The transcript as the summary reads it: one line per speaker turn,
 /// consecutive segments of the same speaker merged - as the meeting page
 /// builds it - plus the plain segment texts for language detection.
-async fn transcript_for_summary(
+pub(crate) async fn transcript_for_summary(
     pool: &ru_meet_storage::SqlitePool,
     meeting_id: &str,
 ) -> Result<(String, Vec<String>), String> {

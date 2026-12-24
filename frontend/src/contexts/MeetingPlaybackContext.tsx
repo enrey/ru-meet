@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { getRecapSpeechOptions } from '@/lib/recap-speech-options';
+import { MEETING_DELETED } from '@/services/meetingDeletion';
 
 export const PLAYBACK_RATES = [0.9, 1, 1.25, 1.5, 2] as const;
 
@@ -342,6 +343,14 @@ export function MeetingPlayerProvider({ children }: { children: ReactNode }) {
     setCurrentTime(0);
     setMediaDuration(0);
   }, [audio, leaveQueue]);
+
+  useEffect(() => {
+    const onDeleted = (event: Event) => {
+      if (sessionRef.current?.meetingId === (event as CustomEvent<string>).detail) close();
+    };
+    window.addEventListener(MEETING_DELETED, onDeleted);
+    return () => window.removeEventListener(MEETING_DELETED, onDeleted);
+  }, [close]);
 
   const setTitle = useCallback((meetingId: string, title: string, track?: PlaybackTrack) => {
     setSession((current) => (
