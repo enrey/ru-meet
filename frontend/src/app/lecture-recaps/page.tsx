@@ -11,28 +11,12 @@ import { formatPlaybackTime, useMeetingPlayer } from '@/contexts/MeetingPlayback
 import { groupByDate } from '@/lib/date-groups';
 import { getIntlLocale, useI18n, type TranslateFn } from '@/lib/i18n';
 import { CreateRecapDialog, SOURCE_TYPES } from './create-recap-dialog';
+import { recapStatus, useRecapsLibrary, type RecapListItem } from './recaps-library';
+import type { RecapStatus } from './useRecapFolders';
 
 type SourceKind = keyof typeof SOURCE_TYPES;
 
-interface RecapListItem {
-  id: string;
-  title: string;
-  createdAt: string;
-  audio: { path: string; duration: number } | null;
-  sources: string[];
-  hasText: boolean;
-}
-
-type RecapStatus = 'voiced' | 'text' | 'draft';
-type StatusFilter = 'all' | RecapStatus;
 type SourceFilter = 'all' | SourceKind;
-
-const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'voiced', label: 'Voiced' },
-  { value: 'text', label: 'Text ready' },
-  { value: 'draft', label: 'Drafts' },
-];
 
 const STATUS: Record<RecapStatus, { label: string; icon: LucideIcon; badge: string; row: string }> = {
   voiced: { label: 'Voiced', icon: Volume2, badge: 'bg-emerald-50 text-emerald-700 ring-emerald-200', row: 'bg-indigo-50 text-indigo-600' },
@@ -43,14 +27,9 @@ const STATUS: Record<RecapStatus, { label: string; icon: LucideIcon; badge: stri
 const SOURCE_KINDS = Object.keys(SOURCE_TYPES) as SourceKind[];
 const isSourceKind = (kind: string): kind is SourceKind => kind in SOURCE_TYPES;
 
-const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_130px_110px_150px_130px_96px] items-center gap-4 px-5';
+const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_108px] md:grid-cols-[minmax(0,1fr)_110px_130px_108px] xl:grid-cols-[minmax(0,1fr)_120px_90px_130px_120px_108px] items-center gap-3 px-4 xl:gap-4 xl:px-5';
 
 const recapHref = (id: string) => `/lecture-recaps/detail?id=${encodeURIComponent(id)}`;
-
-function recapStatus(recap: RecapListItem): RecapStatus {
-  if (recap.audio) return 'voiced';
-  return recap.hasText ? 'text' : 'draft';
-}
 
 /** Each source kind once, with how many sources of it the recap has. */
 function SourcesCell({ recap, t }: { recap: RecapListItem; t: TranslateFn }) {
@@ -113,28 +92,11 @@ export default function LectureRecapsPage() {
   const { t } = useI18n();
   const router = useRouter();
   const player = useMeetingPlayer();
-  const [recaps, setRecaps] = useState<RecapListItem[] | null>(null);
-  const [error, setError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
+  const { recaps, error, reload, setRecaps, selected, inView, rowDrag, moveMenu, folderName } = useRecapsLibrary();
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    let disposed = false;
-    void invoke<RecapListItem[]>('list_recaps').then((result) => {
-      if (disposed) return;
-      setRecaps(result);
-      setError(false);
-    }, (reason) => {
-      if (disposed) return;
-      console.error('Could not load recaps:', reason);
-      setError(true);
-    });
-    return () => { disposed = true; };
-  }, [attempt]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -151,11 +113,11 @@ export default function LectureRecapsPage() {
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return (recaps ?? []).filter((recap) => {
-      if (statusFilter !== 'all' && recapStatus(recap) !== statusFilter) return false;
+      if (!inView({ id: recap.id, title: recap.title, status: recapStatus(recap) })) return false;
       if (sourceFilter !== 'all' && !recap.sources.includes(sourceFilter)) return false;
       return !needle || recap.title.toLowerCase().includes(needle);
     });
-  }, [recaps, query, statusFilter, sourceFilter]);
+  }, [recaps, query, sourceFilter, inView]);
 
   const groups = useMemo(() => groupByDate(visible, t), [visible, t]);
   const timeFormat = useMemo(() => new Intl.DateTimeFormat(getIntlLocale(), { hour: '2-digit', minute: '2-digit' }), []);
@@ -189,20 +151,20 @@ export default function LectureRecapsPage() {
   const total = recaps?.length ?? 0;
 
   return (
-    <div className="-ml-8 flex h-full flex-col bg-slate-50 py-7 pl-8 pr-8">
+    <div className="flex h-full min-w-0 flex-col p-4 xl:p-6">
       <header className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{t('Lecture recaps')}</h1>
-        <span className="rounded-full bg-slate-200/70 px-2.5 py-0.5 text-sm font-semibold tabular-nums text-slate-600">{total}</span>
+        <h1 className="max-w-full truncate text-xl font-bold uppercase tracking-tight text-slate-900">{selected.name}</h1>
+        <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-sm font-semibold tabular-nums text-slate-600">{visible.length}</span>
         <div className="ml-auto flex items-center gap-2">
           <CreateRecapDialog onCreated={(id) => {
-            setAttempt((value) => value + 1);
+            reload();
             openRecap(id);
           }} />
         </div>
       </header>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        <div className="flex h-10 w-full max-w-md items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 shadow-sm focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-100">
+        <div className="flex h-10 min-w-44 max-w-md flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 shadow-sm focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-100">
           <Search className="h-4 w-4 text-slate-400" />
           <input
             ref={searchInputRef}
@@ -220,12 +182,6 @@ export default function LectureRecapsPage() {
             <kbd className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-500">Ctrl K</kbd>
           )}
         </div>
-        <SegmentedFilter
-          label={t('Status')}
-          value={statusFilter}
-          onChange={setStatusFilter}
-          options={STATUS_FILTERS.map(({ value, label }) => ({ value, label: t(label) }))}
-        />
         <SegmentedFilter label={t('Sources')} value={sourceFilter} onChange={setSourceFilter} options={sourceOptions} />
       </div>
 
@@ -234,7 +190,7 @@ export default function LectureRecapsPage() {
           <p>{t('Could not load recaps')}</p>
           <button
             type="button"
-            onClick={() => { setError(false); setAttempt((value) => value + 1); }}
+            onClick={reload}
             className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm font-semibold text-red-700 shadow-sm hover:bg-red-50"
           >
             {t('Retry')}
@@ -244,11 +200,11 @@ export default function LectureRecapsPage() {
 
       <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className={`${ROW_GRID} h-10 shrink-0 border-b border-slate-200 bg-slate-100/80 text-[11px] font-bold uppercase tracking-wider text-slate-500`}>
-          <div>{t('Title')}</div>
-          <div>{t('Date')}</div>
-          <div>{t('Duration')}</div>
-          <div>{t('Sources')}</div>
-          <div>{t('Status')}</div>
+          <div>{t('Title and folder')}</div>
+          <div className="hidden md:block">{t('Date')}</div>
+          <div className="hidden xl:block">{t('Duration')}</div>
+          <div className="hidden xl:block">{t('Sources')}</div>
+          <div className="hidden md:block">{t('Status')}</div>
           <div />
         </div>
 
@@ -279,6 +235,7 @@ export default function LectureRecapsPage() {
                 </h2>
                 {group.items.map((recap) => {
                   const { id, title, audio } = recap;
+                  const folder = folderName(id);
                   const created = new Date(recap.createdAt);
                   const status = STATUS[recapStatus(recap)];
                   const StatusIcon = status.icon;
@@ -300,6 +257,7 @@ export default function LectureRecapsPage() {
                   return (
                     <div
                       key={id}
+                      {...rowDrag({ id, title, status: recapStatus(recap) })}
                       role="button"
                       tabIndex={0}
                       onClick={() => openRecap(id)}
@@ -310,7 +268,7 @@ export default function LectureRecapsPage() {
                           openRecap(id);
                         }
                       }}
-                      className={`${ROW_GRID} group relative h-[60px] cursor-pointer border-b border-slate-100 outline-none transition-colors duration-150 last:border-b-0 hover:bg-slate-50 focus-visible:bg-indigo-50/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-200 ${
+                      className={`${ROW_GRID} group relative min-h-[60px] cursor-pointer py-2 border-b border-slate-100 outline-none transition-colors duration-150 last:border-b-0 hover:bg-slate-50 focus-visible:bg-indigo-50/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-200 ${
                         active ? 'bg-indigo-50/60 before:absolute before:inset-y-2 before:left-0 before:w-1 before:rounded-r before:bg-indigo-500' : ''
                       }`}
                     >
@@ -318,25 +276,34 @@ export default function LectureRecapsPage() {
                         <div className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${status.row}`}>
                           <NotebookText className="h-4 w-4" />
                         </div>
-                        <div className="truncate text-sm font-semibold text-slate-900" title={title}>{title}</div>
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-semibold text-slate-900" title={title}>{title}</div>
+                          <span
+                            className={`mt-1 inline-block max-w-full truncate rounded px-1.5 py-0.5 text-[11px] font-medium ${folder ? 'bg-indigo-50 text-indigo-900' : 'bg-slate-100 text-slate-600'}`}
+                            title={folder}
+                          >
+                            {folder ?? t('Unfiled')}
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-sm tabular-nums text-slate-800">
+                      <div className="hidden text-sm tabular-nums text-slate-800 md:block">
                         {timeFormat.format(created)}
                         <div className="text-xs text-slate-500">{dateFormat.format(created)}</div>
                       </div>
-                      <div className="text-sm tabular-nums text-slate-700">
+                      <div className="hidden text-sm tabular-nums text-slate-700 xl:block">
                         {audio ? formatPlaybackTime(audio.duration) : <span className="text-slate-400">—</span>}
                       </div>
-                      <div className="min-w-0">
+                      <div className="hidden min-w-0 xl:block">
                         <SourcesCell recap={recap} t={t} />
                       </div>
-                      <div>
+                      <div className="hidden md:block">
                         <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${status.badge}`}>
                           <StatusIcon aria-hidden className="h-3 w-3" />
                           {t(status.label)}
                         </span>
                       </div>
                       <div className="flex items-center justify-end gap-1">
+                        {moveMenu(id)}
                         <button
                           type="button"
                           aria-label={t('Rename')}
@@ -361,7 +328,7 @@ export default function LectureRecapsPage() {
                               togglePlayback();
                             }}
                             className={`grid h-8 w-8 shrink-0 place-items-center rounded-full transition-colors ${
-                              playing ? 'bg-indigo-600 text-white hover:bg-indigo-700' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                              playing ? 'bg-indigo-600 text-on-accent hover:bg-indigo-700' : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
                             }`}
                           >
                             <PlayIcon aria-hidden className="h-3.5 w-3.5" />
@@ -408,7 +375,7 @@ export default function LectureRecapsPage() {
             <button
               type="button"
               onClick={() => void handleRenameConfirm()}
-              className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700"
+              className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-on-accent transition-colors hover:bg-indigo-700"
             >
               {t('Save')}
             </button>

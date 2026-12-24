@@ -56,6 +56,7 @@ pub mod processing;
 mod quit;
 mod recap_documents;
 mod recap_markup;
+mod recap_folders;
 mod recaps;
 mod recording_folders;
 pub mod release_notes;
@@ -666,6 +667,10 @@ pub fn run() {
             recap_documents::read_recap_document_bytes,
             recap_documents::recap_media_extensions,
             recap_documents::stash_recap_media,
+            recap_folders::recap_folders_get,
+            recap_folders::recap_folder_save,
+            recap_folders::recap_folder_delete,
+            recap_folders::recap_folders_move,
             recording_folders::recording_folders_get,
             recording_folders::recording_folder_save,
             recording_folders::recording_folder_delete,
