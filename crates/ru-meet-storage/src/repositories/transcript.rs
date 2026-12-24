@@ -371,55 +371,50 @@ impl TranscriptsRepository {
         folder_path: Option<String>,
     ) -> Result<String, SqlxError> {
         let meeting_id = format!("meeting-{}", Uuid::new_v4());
+        let mut transaction = pool.begin_with(crate::WRITE_TRANSACTION).await?;
+        Self::insert_meeting(
+            &mut transaction,
+            &meeting_id,
+            meeting_title,
+            Utc::now(),
+            transcripts,
+            folder_path.as_deref(),
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(meeting_id)
+    }
 
-        let mut conn = pool.acquire().await?;
-        let mut transaction = conn.begin_with(crate::WRITE_TRANSACTION).await?;
-
-        let now = Utc::now();
-
-        let result = sqlx::query(
+    /// Dropping the transaction after an error rolls all of it back.
+    pub(crate) async fn insert_meeting(
+        transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        meeting_id: &str,
+        title: &str,
+        created_at: chrono::DateTime<Utc>,
+        segments: &[TranscriptSegment],
+        folder_path: Option<&str>,
+    ) -> Result<(), SqlxError> {
+        sqlx::query(
             "INSERT INTO meetings (id, title, created_at, updated_at, folder_path) VALUES (?, ?, ?, ?, ?)",
         )
-        .bind(&meeting_id)
-        .bind(meeting_title)
-        .bind(now)
-        .bind(now)
-        .bind(&folder_path)
-        .execute(&mut *transaction)
-        .await;
-
-        if let Err(e) = result {
-            error!("Failed to create meeting '{}': {}", meeting_title, e);
-            transaction.rollback().await?;
-            return Err(e);
+        .bind(meeting_id)
+        .bind(title)
+        .bind(created_at)
+        .bind(Utc::now())
+        .bind(folder_path)
+        .execute(&mut **transaction)
+        .await
+        .inspect_err(|error| error!("Failed to create meeting {meeting_id}: {error}"))?;
+        for segment in segments {
+            let id = format!("transcript-{}", Uuid::new_v4());
+            Self::insert_segment(transaction, meeting_id, &id, segment)
+                .await
+                .inspect_err(|error| {
+                    error!("Failed to save a transcript segment of {meeting_id}: {error}")
+                })?;
         }
-
-        info!("Successfully created meeting with id: {}", meeting_id);
-
-        for segment in transcripts {
-            let transcript_id = format!("transcript-{}", Uuid::new_v4());
-            let result =
-                Self::insert_segment(&mut transaction, &meeting_id, &transcript_id, segment).await;
-
-            if let Err(e) = result {
-                error!(
-                    "Failed to save transcript segment for meeting {}: {}",
-                    meeting_id, e
-                );
-                transaction.rollback().await?;
-                return Err(e);
-            }
-        }
-
-        info!(
-            "Successfully saved {} transcript segments for meeting {}",
-            transcripts.len(),
-            meeting_id
-        );
-
-        transaction.commit().await?;
-
-        Ok(meeting_id)
+        info!("Saving meeting {meeting_id} with {} transcript segments", segments.len());
+        Ok(())
     }
 
     pub(crate) async fn insert_segment(

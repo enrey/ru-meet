@@ -488,6 +488,33 @@ pub struct RetranscriptionStarted {
     pub message: String,
 }
 
+/// Queue a recording saved without text, with the configured engine.
+pub(crate) async fn start_for_saved_recording<R: Runtime>(
+    app: &AppHandle<R>,
+    meeting_id: String,
+    folder: String,
+) {
+    let config = crate::api::api::api_get_transcript_config(app.clone(), app.state(), None)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(crate::api::api::TranscriptConfig::local_default);
+    let transcription = start_with_followup(
+        app.clone(),
+        meeting_id.clone(),
+        folder,
+        crate::get_language_preference_internal(),
+        Some(config.model),
+        Some(config.provider),
+        true,
+    );
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = transcription.await {
+            log::warn!("Transcription of {meeting_id} failed: {error}");
+        }
+    });
+}
+
 #[tauri::command]
 pub async fn start_retranscription_command<R: Runtime>(
     app: AppHandle<R>,

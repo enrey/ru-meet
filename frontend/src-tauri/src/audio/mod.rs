@@ -20,6 +20,7 @@ pub mod buffer_pool;
 pub mod device_monitor;
 pub mod hardware_detector;
 pub mod incremental_saver;
+pub mod interrupted_recordings;
 pub mod level_monitor;
 pub mod pipeline;
 pub mod playback_monitor;

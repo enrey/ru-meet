@@ -1,4 +1,5 @@
 use log::info;
+use ru_meet_storage::repositories::recording::RecordingsRepository;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::manager;
@@ -22,6 +23,11 @@ pub async fn initialize_database_on_startup(app: &AppHandle) -> Result<(), ru_me
         });
     } else {
         let db_manager = manager::open(app).await?;
+
+        let interrupted = RecordingsRepository::interrupt_all(db_manager.pool()).await?;
+        if interrupted > 0 {
+            info!("Recordings interrupted by the last exit: {interrupted}");
+        }
 
         app.manage(AppState { db_manager });
         info!("Database initialized successfully");

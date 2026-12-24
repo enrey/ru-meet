@@ -13,6 +13,9 @@ use crate::api::{
     CustomOpenAIConfigDto, MeetingDetails, MeetingTranscript, RecordingRecoveryCandidateDto,
     RecordingRecoveryMatchDto, TranscriptSearchResult,
 };
+use crate::audio::interrupted_recordings::{
+    InterruptedLineDto, InterruptedRecordingDto, RecoveredRecordingDto,
+};
 use crate::audio::voiceprint::{SpeakerProfileLinkDto, VoiceProfileDto, VoiceSampleDto};
 use crate::recap_folders::{RecapFolderAssignmentDto, RecapFolderDto, RecapLibraryDto};
 use crate::recaps::{RecapCost, RecapSourceDto, RecapVoiceoverDto, SourceKindDto};
@@ -35,6 +38,8 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<FolderAssignmentDto>(&cfg),
         file::<FolderMoveDto>(&cfg),
         file::<FolderSuggestionDto>(&cfg),
+        file::<InterruptedLineDto>(&cfg),
+        file::<InterruptedRecordingDto>(&cfg),
         file::<MeetingDetails>(&cfg),
         file::<MeetingTranscript>(&cfg),
         file::<RecapFolderAssignmentDto>(&cfg),
@@ -47,6 +52,7 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<RecordingLibraryDto>(&cfg),
         file::<RecordingRecoveryCandidateDto>(&cfg),
         file::<RecordingRecoveryMatchDto>(&cfg),
+        file::<RecoveredRecordingDto>(&cfg),
         file::<SourceKindDto>(&cfg),
         file::<SpeakerProfileLinkDto>(&cfg),
         file::<TranscriptSearchResult>(&cfg),

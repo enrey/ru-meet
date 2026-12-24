@@ -28,6 +28,23 @@ pub struct TranscriptSegment {
     pub words: Vec<crate::audio::word_timing::WordTiming>,
 }
 
+impl From<&TranscriptSegment> for crate::api::TranscriptSegment {
+    fn from(segment: &TranscriptSegment) -> Self {
+        Self {
+            id: segment.id.clone(),
+            text: segment.text.clone(),
+            timestamp: segment.display_time.clone(),
+            audio_start_time: Some(segment.audio_start_time),
+            audio_end_time: Some(segment.audio_end_time),
+            duration: Some(segment.duration),
+            speaker: segment.speaker.clone(),
+            words: segment.words.clone(),
+            recording_source: None,
+            term_corrections: Vec::new(),
+        }
+    }
+}
+
 /// Meeting metadata structure
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeetingMetadata {

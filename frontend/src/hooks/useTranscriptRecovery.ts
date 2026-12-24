@@ -2,16 +2,19 @@
  * useTranscriptRecovery Hook
  *
  * Orchestrates transcript recovery operations for interrupted meetings.
- * Provides functionality to detect, preview, and recover meetings from IndexedDB.
+ * Interrupted recordings come from the core (ADR 0031); browser drafts only
+ * cover recordings the core does not know.
  */
 
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { indexedDBService, MeetingMetadata, StoredTranscript } from '@/services/indexedDBService';
 import { storageService } from '@/services/storageService';
 import { applyPinnedSummaryLanguageToMeeting } from '@/lib/summary-language-preferences';
 import { toast } from 'sonner';
 import { translate } from '@/lib/i18n';
+import type { InterruptedRecordingDto } from '@/bindings/InterruptedRecordingDto';
+import type { RecoveredRecordingDto } from '@/bindings/RecoveredRecordingDto';
 
 interface AudioRecoveryStatus {
   status: string;
@@ -19,6 +22,40 @@ interface AudioRecoveryStatus {
   estimated_duration_seconds: number;
   audio_file_path?: string;
   message: string;
+}
+
+/** What the core knows about an interrupted recording, as the dialog shows it. */
+function asMeeting(recording: InterruptedRecordingDto): MeetingMetadata {
+  const startTime = Date.parse(recording.startedAt);
+  return {
+    meetingId: recording.id,
+    title: recording.title,
+    startTime,
+    lastUpdated: startTime,
+    transcriptCount: recording.transcriptCount,
+    savedToSQLite: false,
+    folderPath: recording.hasAudio ? recording.folderPath ?? undefined : undefined,
+  };
+}
+
+async function listInterrupted(): Promise<InterruptedRecordingDto[]> {
+  try {
+    return await invoke<InterruptedRecordingDto[]>('list_interrupted_recordings');
+  } catch (error) {
+    console.warn('Could not list interrupted recordings:', error);
+    return [];
+  }
+}
+
+async function pinSummaryLanguage(meetingId: string): Promise<void> {
+  try {
+    await applyPinnedSummaryLanguageToMeeting(meetingId);
+  } catch (error) {
+    console.warn('Failed to apply pinned summary language to recovered meeting:', error);
+    toast.warning(translate('Could not apply default summary language'), {
+      description: translate('The recovered meeting was saved, but the default summary language was not applied.'),
+    });
+  }
 }
 
 interface SavedRecordingMatch { draftId: string; meetingId: string; }
@@ -45,14 +82,20 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
   const [recoverableMeetings, setRecoverableMeetings] = useState<MeetingMetadata[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isRecovering, setIsRecovering] = useState(false);
+  const interruptedRef = useRef(new Map<string, InterruptedRecordingDto>());
 
   /**
-   * Check for recoverable meetings in IndexedDB
+   * Interrupted recordings of the core, then drafts of any others
    */
   const checkForRecoverableTranscripts = useCallback(async () => {
     setIsLoading(true);
+    const interrupted = await listInterrupted();
+    interruptedRef.current = new Map(interrupted.map(recording => [recording.id, recording]));
+    const known = interrupted.map(asMeeting);
+    const knownFolders = new Set(interrupted.map(recording => recording.folderPath).filter(Boolean));
     try {
-      const meetings = await indexedDBService.getAllMeetings();
+      const meetings = (await indexedDBService.getAllMeetings())
+        .filter(meeting => !meeting.folderPath || !knownFolders.has(meeting.folderPath));
 
       const cutoffTime = Date.now() - (7 * 24 * 60 * 60 * 1000);
       const secondsAgo = Date.now() - (2 * 1000);
@@ -95,10 +138,10 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
       );
 
 
-      setRecoverableMeetings(meetingsWithAudioStatus);
+      setRecoverableMeetings([...known, ...meetingsWithAudioStatus]);
     } catch (error) {
       console.error('Failed to check for recoverable transcripts:', error);
-      setRecoverableMeetings([]);
+      setRecoverableMeetings(known);
     } finally {
       setIsLoading(false);
     }
@@ -108,6 +151,18 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
    * Load transcripts for preview
    */
   const loadMeetingTranscripts = useCallback(async (meetingId: string): Promise<StoredTranscript[]> => {
+    const interrupted = interruptedRef.current.get(meetingId);
+    if (interrupted) {
+      return interrupted.preview.map((line, index) => ({
+        meetingId,
+        text: line.text,
+        timestamp: 'live',
+        confidence: 1,
+        sequenceId: index,
+        storedAt: 0,
+        audio_start_time: line.startSeconds,
+      }));
+    }
     try {
       const transcripts = await indexedDBService.getTranscripts(meetingId);
       transcripts.sort((a, b) => (a.sequenceId || 0) - (b.sequenceId || 0));
@@ -124,6 +179,25 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
   const recoverMeeting = useCallback(async (meetingId: string): Promise<RecoveryResult> => {
     setIsRecovering(true);
     try {
+      if (interruptedRef.current.has(meetingId)) {
+        const recovered = await invoke<RecoveredRecordingDto>('recover_interrupted_recording', { id: meetingId })
+          .catch(reason => { throw new Error(translate(String(reason))); });
+        await pinSummaryLanguage(recovered.meetingId);
+        interruptedRef.current.delete(meetingId);
+        setRecoverableMeetings(prev => prev.filter(meeting => meeting.meetingId !== meetingId));
+        return {
+          success: true,
+          meetingId: recovered.meetingId,
+          audioRecoveryStatus: {
+            status: recovered.hasAudio ? 'success' : 'none',
+            chunk_count: 0,
+            estimated_duration_seconds: 0,
+            message: '',
+          },
+          transcription: recovered.transcribing ? 'started' : undefined,
+        };
+      }
+
       const metadata = await indexedDBService.getMeetingMetadata(meetingId);
       if (!metadata) {
         throw new Error(translate('Meeting metadata not found'));
@@ -193,14 +267,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
 
       const savedMeetingId = saveResponse.meeting_id;
 
-      try {
-        await applyPinnedSummaryLanguageToMeeting(savedMeetingId);
-      } catch (error) {
-        console.warn('Failed to apply pinned summary language to recovered meeting:', error);
-        toast.warning(translate('Could not apply default summary language'), {
-          description: translate('The recovered meeting was saved, but the default summary language was not applied.'),
-        });
-      }
+      await pinSummaryLanguage(savedMeetingId);
 
       await indexedDBService.markMeetingSaved(meetingId);
 
@@ -251,7 +318,18 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
    */
   const deleteRecoverableMeeting = useCallback(async (meetingId: string): Promise<void> => {
     try {
-      await indexedDBService.deleteMeeting(meetingId);
+      const interrupted = interruptedRef.current.get(meetingId);
+      if (interrupted) {
+        for (const draft of await indexedDBService.getAllMeetings()) {
+          if (draft.folderPath && draft.folderPath === interrupted.folderPath) {
+            await indexedDBService.deleteMeeting(draft.meetingId);
+          }
+        }
+        await invoke('discard_interrupted_recording', { id: meetingId });
+        interruptedRef.current.delete(meetingId);
+      } else {
+        await indexedDBService.deleteMeeting(meetingId);
+      }
       setRecoverableMeetings(prev => prev.filter(m => m.meetingId !== meetingId));
     } catch (error) {
       console.error('Failed to delete meeting:', error);

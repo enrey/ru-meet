@@ -1,6 +1,7 @@
 use std::sync::{atomic::Ordering, Arc, LazyLock, Mutex, MutexGuard};
 
 use log::{info, warn};
+use ru_meet_storage::repositories::recording::RecordingsRepository;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::task::JoinHandle;
@@ -26,6 +27,8 @@ pub enum SessionPhase {
 struct SessionData {
     phase: SessionPhase,
     generation: u64,
+    /// The row in `recordings` and the id of the meeting to be (ADR 0031).
+    recording_id: String,
     manager: Option<RecordingManager>,
     transcription_task: Option<JoinHandle<()>>,
     device_recovery_task: Option<JoinHandle<()>>,
@@ -39,6 +42,7 @@ impl Default for SessionData {
         Self {
             phase: SessionPhase::Idle,
             generation: 0,
+            recording_id: String::new(),
             manager: None,
             transcription_task: None,
             device_recovery_task: None,
@@ -57,6 +61,7 @@ pub struct RecordingSession {
 
 pub struct StopResources {
     pub generation: u64,
+    pub recording_id: String,
     pub manager: RecordingManager,
     pub transcription_task: Option<JoinHandle<()>>,
     pub device_recovery_task: Option<JoinHandle<()>>,
@@ -183,7 +188,7 @@ impl RecordingSession {
             || !realtime_transcription;
         let effective_meeting_name =
             meeting_name.unwrap_or_else(|| super::meeting_title::default_meeting_title(None));
-        manager.set_meeting_name(Some(effective_meeting_name));
+        manager.set_meeting_name(Some(effective_meeting_name.clone()));
         manager.set_automatic(automatic);
 
         let app_for_error = app.clone();
@@ -202,6 +207,12 @@ impl RecordingSession {
         let device_event_receiver = manager.take_device_event_receiver();
         let state = manager.get_state().clone();
         let transcript_target = manager.transcript_target();
+        let recording_id = RecordingsRepository::new_id();
+        self.lock().recording_id = recording_id.clone();
+        let folder = manager
+            .get_meeting_folder()
+            .map(|path| path.to_string_lossy().to_string());
+        register_recording(&app, &recording_id, &effective_meeting_name, folder.as_deref()).await;
         self.activate(generation, manager)?;
 
         if let Some(receiver) = device_event_receiver {
@@ -283,10 +294,32 @@ impl RecordingSession {
     async fn finalize_stop<R: Runtime>(
         &self,
         app: AppHandle<R>,
-        mut resources: StopResources,
+        resources: StopResources,
         detected_duration: Option<f64>,
     ) -> Result<Option<FinalizedRecording>, String> {
         let _stop_guard = StopGuard(self, resources.generation);
+        let recording_id = resources.recording_id.clone();
+        let result = self.save_stopped(app.clone(), resources, detected_duration).await;
+        if let Some(state) = app.try_state::<crate::state::AppState>() {
+            let pool = state.db_manager.pool();
+            let updated = match &result {
+                Err(_) => RecordingsRepository::interrupt(pool, &recording_id).await,
+                Ok(None) => RecordingsRepository::remove(pool, &recording_id).await,
+                Ok(Some(_)) => Ok(()),
+            };
+            if let Err(error) = updated {
+                warn!("Could not update recording {recording_id}: {error}");
+            }
+        }
+        result
+    }
+
+    async fn save_stopped<R: Runtime>(
+        &self,
+        app: AppHandle<R>,
+        mut resources: StopResources,
+        detected_duration: Option<f64>,
+    ) -> Result<Option<FinalizedRecording>, String> {
 
         let _ = app.emit("recording-shutdown-progress", serde_json::json!({"stage":"stopping_audio", "message":"Stopping audio capture...", "progress":20}));
         resources
@@ -340,31 +373,22 @@ impl RecordingSession {
         let segments = resources.manager.get_transcript_segments();
         let database_segments: Vec<crate::api::TranscriptSegment> = segments
             .iter()
-            .map(|segment| crate::api::TranscriptSegment {
-                id: segment.id.clone(),
-                text: segment.text.clone(),
-                timestamp: segment.display_time.clone(),
-                audio_start_time: Some(segment.audio_start_time),
-                audio_end_time: Some(segment.audio_end_time),
-                duration: Some(segment.duration),
-                speaker: segment.speaker.clone(),
-                words: segment.words.clone(),
-                recording_source: None,
-                term_corrections: Vec::new(),
-            })
+            .map(Into::into)
             .collect();
         let app_state = app
             .try_state::<crate::state::AppState>()
             .ok_or_else(|| "Database is unavailable; recording files were preserved".to_string())?;
-        let meeting_id =
-            crate::database::repositories::transcript::TranscriptsRepository::save_transcript(
-                app_state.db_manager.pool(),
-                &meeting_name,
-                &database_segments,
-                folder_path.clone(),
-            )
-            .await
-            .map_err(|error| format!("Failed to persist finalized recording: {error}"))?;
+        let meeting_id = resources.recording_id.clone();
+        RecordingsRepository::finish(
+            app_state.db_manager.pool(),
+            &meeting_id,
+            &meeting_name,
+            chrono::Utc::now(),
+            &database_segments,
+            folder_path.as_deref(),
+        )
+        .await
+        .map_err(|error| format!("Failed to persist finalized recording: {error}"))?;
         let marks = resources.manager.marks();
         if !marks.is_empty() {
             if let Err(error) =
@@ -404,25 +428,15 @@ impl RecordingSession {
 
             diarization_status
         } else {
-            let app_for_job = app.clone();
-            let id = meeting_id.clone();
             let folder = folder_path
                 .clone()
                 .ok_or_else(|| "Saved recording folder is unavailable".to_string())?;
-            let transcription = crate::audio::retranscription::start_with_followup(
-                app_for_job,
-                id.clone(),
+            crate::audio::retranscription::start_for_saved_recording(
+                &app,
+                meeting_id.clone(),
                 folder,
-                crate::get_language_preference_internal(),
-                Some(config.model),
-                Some(config.provider),
-                true,
-            );
-            tauri::async_runtime::spawn(async move {
-                if let Err(error) = transcription.await {
-                    log::warn!("Deferred transcription failed for {id}: {error}");
-                }
-            });
+            )
+            .await;
             "queued".to_string()
         };
 
@@ -535,6 +549,7 @@ impl RecordingSession {
         let duration = manager.get_recording_duration().unwrap_or(0.0);
         Ok(Some(StopResources {
             generation: data.generation,
+            recording_id: data.recording_id.clone(),
             manager,
             transcription_task: data.transcription_task.take(),
             device_recovery_task: data.device_recovery_task.take(),
@@ -651,6 +666,30 @@ impl RecordingSession {
 }
 
 pub static RECORDING_SESSION: LazyLock<RecordingSession> = LazyLock::new(RecordingSession::new);
+
+/// A recording must not depend on the database to start, so a failure here
+/// only costs the row; saving works without it.
+async fn register_recording<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    title: &str,
+    folder: Option<&str>,
+) {
+    let Some(state) = app.try_state::<crate::state::AppState>() else {
+        warn!("Database is unavailable; recording {id} is not registered");
+        return;
+    };
+    let registered = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        RecordingsRepository::start(state.db_manager.pool(), id, title, folder),
+    )
+    .await;
+    match registered {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => warn!("Could not register recording {id}: {error}"),
+        Err(_) => warn!("Could not register recording {id}: the database is busy"),
+    }
+}
 
 /// An automatic recording with less speech than this was never a meeting:
 /// a microphone check, a call nobody joined (ADR 0004).
