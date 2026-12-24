@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import Link from 'next/link';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
-import { AlignLeft, AudioLines, Download, FileText, List, Loader2, Pause, Play, RefreshCw, SlidersHorizontal, Square, Trash2, X } from 'lucide-react';
+import { AlignLeft, AudioLines, Download, List, Loader2, Pause, Play, RefreshCw, SlidersHorizontal, Square, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { EditablePageTitle } from '@/components/EditablePageTitle';
@@ -24,7 +24,7 @@ import { RecapBlockSettings, voicingSummary, type TtsVoice } from './recap-block
 import { recapBlockElementId, useRecapBlockKaraoke } from './recap-karaoke';
 import { parseBlockVoicing, withBlockVoicing, type BlockVoicing } from '@/lib/recap-expression';
 import { useRecapSpeechOptions } from '@/lib/recap-speech-options';
-import { sourceName, voiceoverSources, type RecapVoiceover, type VoiceoverGuard } from './voiceovers';
+import { type RecapVoiceover, type VoiceoverGuard } from './voiceovers';
 
 export interface SavedAudioFile {
   path: string;
@@ -59,7 +59,7 @@ export function VoiceoverEditor({
   guardRef,
   onChange,
   onDelete,
-  onShowSource,
+  sourceFilter,
 }: {
   recapId: string;
   recapTitle: string;
@@ -74,7 +74,8 @@ export function VoiceoverEditor({
   guardRef: MutableRefObject<VoiceoverGuard | null>;
   onChange: (voiceover: RecapVoiceover) => void;
   onDelete: () => void;
-  onShowSource: (sourceId: string) => void;
+  /** Show only the blocks written from this source. */
+  sourceFilter: string | null;
 }) {
   const { t } = useI18n();
   const voiceoverId = voiceover.id;
@@ -113,7 +114,6 @@ export function VoiceoverEditor({
   const lastReadyBlock = player?.lastReadyRecapBlock;
   const playingBlock = ownBlock(player?.session?.recapBlock) ? player?.session?.recapBlock ?? null : null;
   const blockAudioError = ownBlock(player?.recapAudioError) ? player?.recapAudioError?.message ?? null : null;
-  const linkedSources = voiceoverSources(voiceover, sources);
 
   useEffect(() => {
     if (lastReadyBlock && ownBlock(lastReadyBlock)) {
@@ -153,6 +153,14 @@ export function VoiceoverEditor({
   const blocks = useMemo(() => parseRecapBlocks(draft), [draft]);
   const spanText = useCallback((span: RecapTextSpan) => blockEdits.get(span.start)?.text ?? span.text, [blockEdits]);
   const blockTexts = useMemo(() => blocks.map((block) => recapBlockText(block, spanText)), [blocks, spanText]);
+  /** The source each block was written from: the last `source` tag at or before it. */
+  const blockSources = useMemo(() => {
+    let current: string | undefined;
+    return blocks.map((block) => {
+      current = parseBlockVoicing(spanText(settingsSpan(block))).voicing.source ?? current;
+      return current;
+    });
+  }, [blocks, spanText]);
   const text = useMemo(() => blockEdits.size ? applyRecapEdits(draft, blockEdits.values()) : draft, [draft, blockEdits]);
   const activeIndex = Math.min(selectedIndex, blocks.length - 1);
   const settingsOpen = settingsIndex !== null && settingsIndex < blocks.length;
@@ -528,21 +536,6 @@ export function VoiceoverEditor({
             </Button>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
-          <span>{t('Written from:')}</span>
-          {linkedSources.length ? linkedSources.map((source) => (
-            <button
-              key={source.id}
-              type="button"
-              onClick={() => onShowSource(source.id)}
-              title={t('Show the source')}
-              className="flex min-w-0 max-w-[18rem] items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:text-indigo-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500"
-            >
-              <FileText aria-hidden className="h-3 w-3 shrink-0" />
-              <span className="truncate">{sourceName(source, t)}</span>
-            </button>
-          )) : <span className="italic text-slate-500">{t('its sources were removed')}</span>}
-        </div>
         {saveError && <p role="alert" className="text-sm text-red-700">{t('Could not save recap')}</p>}
         <Dialog open={leavingTo !== null} onOpenChange={(open) => { if (!open && !saving) setLeavingTo(null); }}>
           <DialogContent className="max-w-md rounded-2xl border-slate-200">
@@ -656,6 +649,7 @@ export function VoiceoverEditor({
             {format === 'paragraphs' && blocks.length > 0 && (
               <ul className="space-y-2 pb-1 pl-0.5 pt-0.5">
                 {blocks.map((block, index) => {
+                  if (sourceFilter && blockSources[index] !== sourceFilter) return null;
                   const label = t('Block {number}', { number: index + 1 });
                   const editing = editingIndex === index;
                   const spoken = blockTexts[index];

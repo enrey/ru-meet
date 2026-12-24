@@ -43,7 +43,7 @@ export function RecapBlockSettings({
   const voiceName = (voice: TtsVoice | undefined) => !voice ? '' : voice.builtIn ? t('Standard voice') : voice.name;
   const recapVoiceName = voiceName(voices.find((voice) => voice.id === recapVoice) ?? voices.find((voice) => voice.builtIn));
   const set = (key: keyof BlockVoicing, value: string) => onChange({ ...voicing, [key]: value === NONE ? undefined : value });
-  const customized = Object.values(voicing).some(Boolean);
+  const customized = Object.entries(voicing).some(([key, value]) => key !== 'source' && Boolean(value));
 
   const choice = (key: keyof BlockVoicing, label: string, values: readonly string[], noneLabel: string) => (
     <div className="space-y-1">
@@ -93,7 +93,7 @@ export function RecapBlockSettings({
         {choice('style', 'Style', STYLES, 'Ordinary speech')}
       </fieldset>
 
-      <Button type="button" variant="outline" size="sm" disabled={!customized} onClick={() => onChange({})}>
+      <Button type="button" variant="outline" size="sm" disabled={!customized} onClick={() => onChange({ source: voicing.source })}>
         {t('Reset paragraph settings')}
       </Button>
     </div>

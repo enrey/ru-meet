@@ -14,7 +14,7 @@ use crate::api::{
     RecordingRecoveryMatchDto, TranscriptSearchResult,
 };
 use crate::audio::voiceprint::{SpeakerProfileLinkDto, VoiceProfileDto, VoiceSampleDto};
-use crate::recaps::{RecapSourceDto, RecapVoiceoverDto, SourceKindDto};
+use crate::recaps::{RecapCost, RecapSourceDto, RecapVoiceoverDto, SourceKindDto};
 use crate::recording_folders::{
     AssignmentSourceDto, FolderAssignmentDto, FolderMoveDto, FolderSuggestionDto, RecordingFolderDto,
     RecordingLibraryDto,
@@ -38,6 +38,7 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<MeetingTranscript>(&cfg),
         file::<RecapSourceDto>(&cfg),
         file::<RecapVoiceoverDto>(&cfg),
+        file::<RecapCost>(&cfg),
         file::<RecordingFolderDto>(&cfg),
         file::<RecordingLibraryDto>(&cfg),
         file::<RecordingRecoveryCandidateDto>(&cfg),

@@ -3,9 +3,9 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { invoke } from '@tauri-apps/api/core';
-import { AlertCircle, AudioLines, CheckCircle2, Clock3, Download, FileText, FileVideo, ListTodo, Loader2, Pause, RotateCcw, ScanSearch, Upload, UsersRound, Volume2, X, XCircle, type LucideIcon } from 'lucide-react';
+import { AlertCircle, AudioLines, PenLine, CheckCircle2, Clock3, CloudDownload, Download, FileText, FileVideo, ListTodo, Loader2, Pause, RotateCcw, ScanSearch, Upload, UsersRound, Volume2, X, XCircle, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { TASK_KIND_LABELS, useTasks, type BackgroundTask, type TaskStatus } from '@/contexts/TasksContext';
+import { TASK_KIND_LABELS, useTasks, type BackgroundTask, type TaskStatus, formatCost } from '@/contexts/TasksContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
 import { Button } from '@/components/ui/button';
 import { getIntlLocale, useI18n, type TranslateFn } from '@/lib/i18n';
@@ -17,8 +17,10 @@ const KINDS: Record<BackgroundTask['kind'], { label: string; icon: LucideIcon }>
   import: { label: TASK_KIND_LABELS.import, icon: Upload },
   retranscription: { label: TASK_KIND_LABELS.retranscription, icon: AudioLines },
   'voice-match': { label: TASK_KIND_LABELS['voice-match'], icon: ScanSearch },
+  'recap-download': { label: TASK_KIND_LABELS['recap-download'], icon: CloudDownload },
   'recap-transcription': { label: TASK_KIND_LABELS['recap-transcription'], icon: FileVideo },
   'recap-audio': { label: TASK_KIND_LABELS['recap-audio'], icon: Download },
+  'recap-scenario': { label: TASK_KIND_LABELS['recap-scenario'], icon: PenLine },
 };
 const STATUSES: Record<TaskStatus, { label: string; icon: LucideIcon; style: string }> = {
   scheduled: { label: 'Scheduled retry', icon: Clock3, style: 'bg-sky-50 text-sky-700' },
@@ -139,6 +141,9 @@ export default function TasksPage() {
         {task.progress && !task.finishedAt && (
           <span className="shrink-0 text-xs tabular-nums text-slate-500">{t('{done} of {total}', { done: task.progress[0], total: task.progress[1] })}</span>
         )}
+        {task.cost && (
+          <span className="shrink-0 text-xs tabular-nums text-slate-600" title={t('Cost of the model requests')}>{formatCost(task.cost, getIntlLocale(locale))}</span>
+        )}
         <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${status.style}`}><StatusIcon aria-hidden className={`h-3 w-3 ${task.status === 'running' ? 'motion-safe:animate-spin' : ''}`} />{t(status.label)}</span>
         {(task.status === 'failed' || task.status === 'scheduled') && <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={!task.canRetry || retrying !== null} onClick={() => void retry(task)}><RotateCcw aria-hidden className={`mr-1.5 h-3.5 w-3.5 ${retrying === task.id ? 'motion-safe:animate-spin' : ''}`} />{task.status === 'scheduled' ? t('Run now') : t('Retry')}</Button>}
         {!['queued', 'running', 'paused'].includes(task.status) && (
@@ -163,7 +168,7 @@ export default function TasksPage() {
     );
   };
   return (
-    <div className="h-full overflow-y-auto pr-8 pb-12">
+    <div className="h-full overflow-y-auto px-6 pb-12">
       <div className="mx-auto max-w-5xl py-8">
         <header className="mb-7 flex flex-wrap items-start justify-between gap-4">
           <div><h1 className="text-3xl font-semibold tracking-tight text-slate-900">{t('Tasks')}</h1><p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">{t('Tasks run from top to bottom, one at a time. Recording pauses background work.')}</p></div>

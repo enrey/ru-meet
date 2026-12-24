@@ -1,8 +1,10 @@
 /**
  * A recap block's own voicing settings, kept as tags at the start of its text
  * (`frontend/src-tauri/src/audio/tts/expression.rs` reads them):
- * `<|voice:id|>` names the voice reading the block instead of the recap's, and
- * Higgs Audio v3's sentence-level tags color every sentence of the block.
+ * `<|source:id|>` names the recap source the block and those after it were
+ * written from, `<|voice:id|>` the voice reading the block instead of the
+ * recap's, and Higgs Audio v3's sentence-level tags color every sentence of
+ * the block.
  */
 
 export const EMOTIONS = [
@@ -16,6 +18,7 @@ export const EXPRESSIVENESS = ['expressive_low', 'expressive_high'] as const;
 export const STYLES = ['whispering', 'shouting', 'singing'] as const;
 
 export interface BlockVoicing {
+  source?: string;
   voice?: string;
   emotion?: string;
   speed?: string;
@@ -33,7 +36,8 @@ export function parseBlockVoicing(text: string): { voicing: BlockVoicing; rest: 
   for (let match = TAG.exec(rest); match; match = TAG.exec(rest)) {
     const [whole, rawCategory, value] = match;
     const category = rawCategory.toLowerCase();
-    if (category === 'voice') voicing.voice = value;
+    if (category === 'source') voicing.source = value;
+    else if (category === 'voice') voicing.voice = value;
     else if (category === 'emotion') voicing.emotion = value;
     else if (category === 'style') voicing.style = value;
     else if (category === 'prosody' && value.startsWith('speed_')) voicing.speed = value;
@@ -49,6 +53,7 @@ export function parseBlockVoicing(text: string): { voicing: BlockVoicing; rest: 
 export function withBlockVoicing(text: string, voicing: BlockVoicing): string {
   const { rest } = parseBlockVoicing(text);
   const tags = [
+    voicing.source && `<|source:${voicing.source}|>`,
     voicing.voice && `<|voice:${voicing.voice}|>`,
     voicing.emotion && `<|emotion:${voicing.emotion}|>`,
     voicing.speed && `<|prosody:${voicing.speed}|>`,

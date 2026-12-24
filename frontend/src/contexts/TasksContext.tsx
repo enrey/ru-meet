@@ -5,11 +5,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import { useI18n } from '@/lib/i18n';
+import { type RecapCost } from '@/bindings/RecapCost';
+import { type RecapVoiceoverDto } from '@/bindings/RecapVoiceoverDto';
 
 export type TaskStatus = 'queued' | 'scheduled' | 'running' | 'paused' | 'failed' | 'done' | 'cancelled';
 export interface BackgroundTask {
   id: number;
-  kind: 'tts' | 'diarization' | 'summary' | 'import' | 'retranscription' | 'voice-match' | 'recap-transcription' | 'recap-audio';
+  kind: 'tts' | 'diarization' | 'summary' | 'import' | 'retranscription' | 'voice-match' | 'recap-download' | 'recap-transcription' | 'recap-audio' | 'recap-scenario';
   meetingId: string | null;
   title: string | null;
   status: TaskStatus;
@@ -24,6 +26,27 @@ export interface BackgroundTask {
   recapId: string | null;
   /** Steps done of all, for work that counts them. */
   progress: [number, number] | null;
+  /** What the model requests of the task cost, when the server reports it. */
+  cost: RecapCost | null;
+}
+
+/** The end of a recap scenario task, sent as `recap-scenario-written`. */
+export interface ScenarioWritten {
+  recapId: string;
+  title: string;
+  voiceover: RecapVoiceoverDto | null;
+  cost: RecapCost | null;
+  error: string | null;
+}
+
+/** A price as the model's server billed it, in its own currency. */
+export function formatCost(cost: RecapCost, locale?: string): string {
+  return new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency: cost.currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: cost.amount < 1 ? 4 : 2,
+  }).format(cost.amount);
 }
 /** English source text of each kind's name; pass it through `t`. */
 export const TASK_KIND_LABELS: Record<BackgroundTask['kind'], string> = {
@@ -33,8 +56,10 @@ export const TASK_KIND_LABELS: Record<BackgroundTask['kind'], string> = {
   import: 'Audio import',
   retranscription: 'Retranscription',
   'voice-match': 'Speaker identification by voice library',
+  'recap-download': 'Download for a recap',
   'recap-transcription': 'Transcription for a recap',
   'recap-audio': 'Saving recap audio',
+  'recap-scenario': 'Writing a recap scenario',
 };
 interface Snapshot {
   tasks: BackgroundTask[];
@@ -74,6 +99,7 @@ export function TasksProvider({ children }: { children: React.ReactNode }) {
   return (
     <TasksContext.Provider value={{ ...snapshot, loading, error, refresh }}>
       <RecapAudioNotifier onDone={refresh} />
+      <ScenarioNotifier onDone={refresh} />
       {children}
     </TasksContext.Provider>
   );
@@ -95,6 +121,38 @@ function RecapAudioNotifier({ onDone }: { onDone: () => Promise<void> }) {
         toast.error(t('Could not save the audio of «{title}»', { title: payload.title }), { description: t(payload.error) });
       } else {
         toast.success(t('The audio of «{title}» is saved', { title: payload.title }), { description: payload.path });
+      }
+      void done.current();
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+  return null;
+}
+
+/** Says when a recap's scenario is written, and what it cost, on whatever page is open. */
+function ScenarioNotifier({ onDone }: { onDone: () => Promise<void> }) {
+  const { t } = useI18n();
+  const translate = useRef(t);
+  translate.current = t;
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<ScenarioWritten>('recap-scenario-written', ({ payload }) => {
+      const t = translate.current;
+      if (payload.error) {
+        toast.error(t('Could not write the scenario of «{title}»', { title: payload.title }), { description: t(payload.error) });
+      } else {
+        toast.success(t('The scenario of «{title}» is written', { title: payload.title }), {
+          description: payload.cost ? t('Cost: {cost}', { cost: formatCost(payload.cost) }) : undefined,
+        });
       }
       void done.current();
     }).then((stop) => {

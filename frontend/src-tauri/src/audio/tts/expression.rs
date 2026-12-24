@@ -1,9 +1,10 @@
 //! Expression tags in a recap's text: `<|category:value|>`.
 //!
 //! Most are Higgs Audio v3's own (`emotion`, `prosody`, `style`, `sfx`): Higgs
-//! reads them, every other model has them removed. `voice` is the app's: put
-//! at the start of a block, it names the voice that reads the block instead
-//! of the recap's.
+//! reads them, every other model has them removed. `voice` and `source` are
+//! the app's: put at the start of a block, `voice` names the voice that reads
+//! the block instead of the recap's, and `source` the recap source the block
+//! and those after it were written from. Speech skips `source`.
 //!
 //! Tags at the very start of a block are its settings. A sentence-level Higgs
 //! tag there (emotion, speed, pitch, expressiveness, style) colors only the
@@ -37,6 +38,7 @@ pub fn leading(text: &str) -> Leading<'_> {
         let (category, value) = (captures[1].to_ascii_lowercase(), captures[2].to_string());
         if category == "voice" {
             found.voice = Some(value);
+        } else if category == "source" {
         } else if sentence_level(&category, &value) {
             found.tags.push_str(&format!("<|{category}:{value}|>"));
         } else {
@@ -107,7 +109,7 @@ mod tests {
 
     #[test]
     fn a_block_opens_with_its_settings() {
-        let block = leading(" <|voice:ru-male-oleg|><|emotion:awe|> <|prosody:speed_slow|><|sfx:sigh|>Эх, текст.");
+        let block = leading(" <|source:4e4ee1c5-6515-443d-91e3-a2345d8099e2|><|voice:ru-male-oleg|><|emotion:awe|> <|prosody:speed_slow|><|sfx:sigh|>Эх, текст.");
         assert_eq!(block.voice.as_deref(), Some("ru-male-oleg"));
         assert_eq!(block.tags, "<|emotion:awe|><|prosody:speed_slow|>");
         assert_eq!(block.rest, "<|sfx:sigh|>Эх, текст.");

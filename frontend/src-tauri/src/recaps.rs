@@ -8,16 +8,14 @@ use crate::database::repositories::recap::{
 };
 use crate::database::repositories::setting::SettingsRepository;
 use crate::state::AppState;
-use crate::summary::llm_client::{generate_summary, LLMProvider};
+use crate::summary::llm_client::{generate_summary_once, LLMProvider};
 use crate::summary::processor::{clean_llm_markdown_detailed, require_visible_markdown};
 use crate::summary::summary_engine::{commands, models};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
-use tokio::io::AsyncWriteExt;
 
 const SCENARIO_SYSTEM: &str = concat!(
     "Ты пишешь сценарий аудиопересказа для озвучки. Исходник после указаний пользователя — материал ",
@@ -69,7 +67,7 @@ pub enum RecapSourceInput {
     Text { text: String },
     Transcript { meeting_id: String },
     MediaFile { path: String },
-    VideoLink { url: String },
+    VideoLinks { urls: Vec<String> },
 }
 
 /// A local file: a document already converted to text by `read_recap_document*`,
@@ -120,6 +118,10 @@ pub struct RecapSourceDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     media_path: Option<String>,
+    /// The web link still being fetched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    link: Option<String>,
     /// Why the transcription failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -134,6 +136,7 @@ impl From<&RecapSource> for RecapSourceDto {
             text: source.text.clone(),
             title: source.title.clone(),
             media_path: source.media_path.clone(),
+            link: source.link.clone(),
             error: source.error.clone(),
         }
     }
@@ -144,7 +147,7 @@ fn source_dtos(sources: &[RecapSource]) -> Vec<RecapSourceDto> {
 }
 
 /// A voiceover as the recap screen shows it.
-#[derive(Serialize, TS)]
+#[derive(Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct RecapVoiceoverDto {
     id: String,
@@ -574,12 +577,36 @@ pub(crate) fn media_stash<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, Str
         .join("recap-media"))
 }
 
-/// Remove a pasted file once nothing waits for it; files picked from disk stay.
+/// Remove a pasted or downloaded file, with its folder in the stash, once
+/// nothing waits for it; files picked from disk stay.
 fn forget_media<R: Runtime>(app: &AppHandle<R>, path: &str) {
     if let Ok(stash) = media_stash(app) {
         let path = Path::new(path);
         if path.starts_with(&stash) {
             let _ = std::fs::remove_file(path);
+            if let Some(folder) = path.parent().filter(|folder| *folder != stash.as_path()) {
+                let _ = std::fs::remove_dir(folder);
+            }
+        }
+    }
+}
+
+/// Delete what no source waits for from the media stash: downloads the app
+/// was closed in the middle of, and folders of files already transcribed.
+/// Runs at startup, before any recap task.
+pub(crate) async fn sweep_media_stash<R: Runtime>(app: &AppHandle<R>) {
+    let Ok(stash) = media_stash(app) else { return };
+    let Ok(waiting) = RecapRepository::pending_media_paths(&pool(app)).await else { return };
+    let Ok(entries) = std::fs::read_dir(&stash) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if waiting.iter().any(|media| Path::new(media).starts_with(&path)) {
+            continue;
+        }
+        let removed = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        match removed {
+            Ok(()) => log::info!("Removed unused recap media: {}", path.display()),
+            Err(error) => log::warn!("Could not remove unused recap media {}: {error}", path.display()),
         }
     }
 }
@@ -596,42 +623,84 @@ async fn pending_media_source(kind: SourceKind, name: Option<String>, path: Stri
 struct RecapSourcesChanged {
     id: String,
     sources: Vec<RecapSourceDto>,
+    /// The recap's new title, when a fetched link named it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
 }
 
 /// Queue a task for every source of `recap_id` that waits for its transcript
 /// and has none queued: just added, or left when the app was closed.
 fn queue_transcriptions<R: Runtime>(app: &AppHandle<R>, recap_id: &str, sources: &[RecapSource]) {
     for source in sources {
-        let Some(path) = source.media_path.as_ref().filter(|_| source.error.is_none()) else {
+        if source.error.is_some() {
             continue;
-        };
-        let action = crate::tasks::Action::RecapMedia {
-            recap_id: recap_id.to_owned(),
-            source_id: source.id.clone(),
-            path: PathBuf::from(path),
-            title: source.title.clone().unwrap_or_else(|| path.clone()),
+        }
+        let action = match (&source.link, &source.media_path) {
+            (Some(link), _) => crate::tasks::Action::RecapLink {
+                recap_id: recap_id.to_owned(),
+                source_id: source.id.clone(),
+                link: link.clone(),
+                title: source.title.clone().unwrap_or_else(|| link.clone()),
+            },
+            (None, Some(path)) => crate::tasks::Action::RecapMedia {
+                recap_id: recap_id.to_owned(),
+                source_id: source.id.clone(),
+                path: PathBuf::from(path),
+                title: source.title.clone().unwrap_or_else(|| path.clone()),
+            },
+            (None, None) => continue,
         };
         if crate::tasks::is_active(&action) {
             continue;
         }
+        let download = source.link.is_some();
         let task = crate::tasks::Task::register(action);
         let app = app.clone();
-        let (recap_id, source_id, path) = (recap_id.to_owned(), source.id.clone(), PathBuf::from(path));
+        let (recap_id, source_id) = (recap_id.to_owned(), source.id.clone());
         tauri::async_runtime::spawn(async move {
-            task.run(transcribe_source(app, recap_id, source_id, path)).await;
+            if download {
+                task.run(download_source(app, recap_id, source_id)).await;
+            } else {
+                task.run(transcribe_source(app, recap_id, source_id)).await;
+            }
         });
     }
 }
 
-/// The task: transcribe the file and put its text into the source, or its error.
-async fn transcribe_source<R: Runtime>(app: AppHandle<R>, recap_id: String, source_id: String, path: PathBuf) {
-    let waiting = saved_sources(&app, &recap_id).await.ok().flatten().is_some_and(|sources| {
-        sources.iter().any(|source| source.id == source_id && source.awaits_transcript())
+/// The download task: fetch the source's link, keep its text or its media,
+/// and queue the transcription of the media.
+async fn download_source<R: Runtime>(app: AppHandle<R>, recap_id: String, source_id: String) {
+    let waiting = saved_sources(&app, &recap_id).await.ok().flatten().and_then(|sources| {
+        sources.into_iter().find(|source| source.id == source_id && source.link.is_some())
     });
-    if !waiting {
+    let Some(link) = waiting.and_then(|source| source.link) else {
         crate::tasks::cancel_current();
         return;
+    };
+    match fetch_link(&app, &recap_id, &source_id, &link).await {
+        Ok(Some(_)) => {
+            if let Ok(Some(sources)) = saved_sources(&app, &recap_id).await {
+                queue_transcriptions(&app, &recap_id, &sources);
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            crate::tasks::fail_current(&error);
+            keep_source_error(&app, &recap_id, &source_id, error).await;
+        }
     }
+}
+
+/// The transcription task: transcribe the source's media and put the text
+/// into the source, or the error.
+async fn transcribe_source<R: Runtime>(app: AppHandle<R>, recap_id: String, source_id: String) {
+    let waiting = saved_sources(&app, &recap_id).await.ok().flatten().and_then(|sources| {
+        sources.into_iter().find(|source| source.id == source_id && source.link.is_none() && source.media_path.is_some())
+    });
+    let Some(path) = waiting.and_then(|source| source.media_path).map(PathBuf::from) else {
+        crate::tasks::cancel_current();
+        return;
+    };
     let result = transcribe_media_file(&app, path.clone()).await;
     if let Err(error) = &result {
         crate::tasks::fail_current(error);
@@ -657,11 +726,105 @@ async fn transcribe_source<R: Runtime>(app: AppHandle<R>, recap_id: String, sour
             if result.is_ok() {
                 forget_media(&app, &path.to_string_lossy());
             }
-            use tauri::Emitter;
-            let _ = app.emit("recap-sources-changed", RecapSourcesChanged { id: recap_id, sources: source_dtos(&sources) });
+            sources_changed(&app, &recap_id, &sources);
         }
         Err(error) => log::info!("The transcript of a recap source was not kept: {error}"),
     }
+}
+
+/// Put the sources whose recording date is known from oldest to newest, in the
+/// places they take in the list; the others stay where they are. A course added
+/// as several links then reads in the order it was given.
+fn order_by_recording(sources: &mut [RecapSource]) {
+    let places: Vec<usize> = (0..sources.len()).filter(|&index| sources[index].recorded_at.is_some()).collect();
+    let mut dated: Vec<RecapSource> = places.iter().map(|&index| sources[index].clone()).collect();
+    dated.sort_by(|a, b| a.recorded_at.cmp(&b.recorded_at));
+    for (index, source) in places.into_iter().zip(dated) {
+        sources[index] = source;
+    }
+}
+
+/// Fetch the link of a source: its text ends the task (`None`), its media is
+/// saved in the source and its path returned for transcription.
+async fn fetch_link<R: Runtime>(app: &AppHandle<R>, recap_id: &str, source_id: &str, link: &str) -> Result<Option<PathBuf>, String> {
+    let fetched = crate::link_import::fetch(app, link).await?;
+    let media = match &fetched {
+        crate::link_import::Fetched::Media { path, .. } => Some(path.clone()),
+        crate::link_import::Fetched::Text { .. } => None,
+    };
+    let changed = change_sources(app, recap_id, |sources| {
+        let source = sources
+            .iter_mut()
+            .find(|source| source.id == source_id && source.link.is_some())
+            .ok_or("Source unavailable")?;
+        source.link = None;
+        source.error = None;
+        match &fetched {
+            crate::link_import::Fetched::Text { title, text, recorded_at } => {
+                source.title = Some(title.clone());
+                source.text = text.clone();
+                source.recorded_at = recorded_at.clone();
+            }
+            crate::link_import::Fetched::Media { title, path, recorded_at } => {
+                source.title = Some(title.clone());
+                source.media_path = Some(path.to_string_lossy().into_owned());
+                source.recorded_at = recorded_at.clone();
+            }
+        }
+        order_by_recording(sources);
+        Ok(())
+    })
+    .await;
+    match changed {
+        Ok(sources) => {
+            let title = match &fetched {
+                crate::link_import::Fetched::Text { title, text, .. } => link_title(title, text),
+                crate::link_import::Fetched::Media { title, .. } => link_title(title, ""),
+            };
+            let renamed = rename_from_link(app, recap_id, link, &title).await.then_some(title);
+            use tauri::Emitter;
+            let _ = app.emit("recap-sources-changed", RecapSourcesChanged { id: recap_id.to_owned(), sources: source_dtos(&sources), title: renamed });
+            Ok(media)
+        }
+        Err(error) => {
+            if let Some(path) = &media {
+                forget_media(app, &path.to_string_lossy());
+            }
+            crate::tasks::cancel_current();
+            log::info!("The fetched link of a recap source was not kept: {error}");
+            Ok(None)
+        }
+    }
+}
+
+/// Give the recap the name the link revealed, if it still has the one made
+/// from the bare link when it was created.
+async fn rename_from_link<R: Runtime>(app: &AppHandle<R>, recap_id: &str, link: &str, title: &str) -> bool {
+    let pool = pool(app);
+    let Ok(Some((current, _))) = RecapRepository::project(&pool, recap_id).await else {
+        return false;
+    };
+    if title.is_empty() || current == title || current != link_title(link, "") {
+        return false;
+    }
+    RecapRepository::rename(&pool, recap_id, title).await.unwrap_or(false)
+}
+
+async fn keep_source_error<R: Runtime>(app: &AppHandle<R>, recap_id: &str, source_id: &str, error: String) {
+    let changed = change_sources(app, recap_id, |sources| {
+        let source = sources.iter_mut().find(|source| source.id == source_id).ok_or("Source unavailable")?;
+        source.error = Some(error);
+        Ok(())
+    })
+    .await;
+    if let Ok(sources) = changed {
+        sources_changed(app, recap_id, &sources);
+    }
+}
+
+fn sources_changed<R: Runtime>(app: &AppHandle<R>, recap_id: &str, sources: &[RecapSource]) {
+    use tauri::Emitter;
+    let _ = app.emit("recap-sources-changed", RecapSourcesChanged { id: recap_id.to_owned(), sources: source_dtos(sources), title: None });
 }
 
 /// Retry a failed transcription; `false` when its source is gone.
@@ -680,8 +843,7 @@ pub(crate) async fn retry_media_source<R: Runtime>(app: &AppHandle<R>, recap_id:
     })
     .await?;
     queue_transcriptions(app, recap_id, &sources);
-    use tauri::Emitter;
-    let _ = app.emit("recap-sources-changed", RecapSourcesChanged { id: recap_id.to_owned(), sources: source_dtos(&sources) });
+    sources_changed(app, recap_id, &sources);
     Ok(true)
 }
 
@@ -696,8 +858,10 @@ async fn resolve_sources<R: Runtime>(
     app: &AppHandle<R>,
     source: RecapSourceInput,
 ) -> Result<Vec<RecapSource>, String> {
-    let RecapSourceInput::Documents { documents } = source else {
-        return Ok(vec![resolve_source(app, source).await?]);
+    let documents = match source {
+        RecapSourceInput::Documents { documents } => documents,
+        RecapSourceInput::VideoLinks { urls } => return link_sources(urls),
+        source => return Ok(vec![resolve_source(app, source).await?]),
     };
     let mut sources = Vec::new();
     for document in documents {
@@ -711,6 +875,27 @@ async fn resolve_sources<R: Runtime>(
         return Err("Add at least one file with text".into());
     }
     Ok(sources)
+}
+
+/// A source per link, each fetched by a task: the dialog does not wait for it.
+fn link_sources(urls: Vec<String>) -> Result<Vec<RecapSource>, String> {
+    let mut links: Vec<String> = Vec::new();
+    for url in urls.iter().map(|url| url.trim()).filter(|url| !url.is_empty()) {
+        let valid = reqwest::Url::parse(url).is_ok_and(|parsed| matches!(parsed.scheme(), "http" | "https") && parsed.has_host());
+        if !valid {
+            return Err(format!("{url}: Enter a valid HTTP or HTTPS video link"));
+        }
+        if !links.iter().any(|link| link == url) {
+            links.push(url.to_owned());
+        }
+    }
+    if links.is_empty() {
+        return Err("Enter at least one link".into());
+    }
+    Ok(links
+        .into_iter()
+        .map(|link| RecapSource { link: Some(link.clone()), ..RecapSource::new(SourceKind::VideoLink, Some(link), String::new()) })
+        .collect())
 }
 
 async fn resolve_source<R: Runtime>(
@@ -749,10 +934,7 @@ async fn resolve_source<R: Runtime>(
         RecapSourceInput::MediaFile { path } => {
             return pending_media_source(SourceKind::MediaFile, None, path).await;
         }
-        RecapSourceInput::VideoLink { url } => {
-            let text = transcribe_video_link(app, &url).await?;
-            (SourceKind::VideoLink, Some(url.trim().to_owned()), text)
-        }
+        RecapSourceInput::VideoLinks { .. } => return Err("Choose one recap source".into()),
     };
     if text.trim().is_empty() {
         return Err("No speech was recognized in this media".into());
@@ -760,78 +942,22 @@ async fn resolve_source<R: Runtime>(
     Ok(RecapSource::new(kind, title, text))
 }
 
-async fn transcribe_video_link<R: Runtime>(
-    app: &AppHandle<R>,
-    url: &str,
-) -> Result<String, String> {
-    let url =
-        reqwest::Url::parse(url.trim()).map_err(|_| "Enter a valid HTTP or HTTPS video link")?;
-    if !matches!(url.scheme(), "http" | "https")
-        || !url.has_host()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err("Enter a valid HTTP or HTTPS video link".into());
-    }
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(60 * 60))
-        .build()
-        .map_err(|_| "Could not download the video")?;
-    let mut response = tokio::time::timeout(Duration::from_secs(60), client.get(url).send())
-        .await
-        .map_err(|_| "Could not download the video")?
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| "Could not download the video")?;
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let extension = PathBuf::from(response.url().path());
-    let extension = extension
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let is_video_name = matches!(extension.as_str(), "mp4" | "mkv" | "webm" | "mov" | "m4v");
-    if content_type.starts_with("text/") || (!content_type.starts_with("video/") && !is_video_name)
-    {
-        return Err("Use a direct link to a video file".into());
-    }
-    if response
-        .content_length()
-        .is_some_and(|size| size > MAX_FILE_SIZE_BYTES)
-    {
-        return Err("The media file exceeds 20 GB".into());
-    }
-    let temp = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let name = if is_video_name {
-        format!("video.{extension}")
-    } else {
-        "video.mp4".into()
+/// A recap title from a link source: the recording's name, or the file name of
+/// a direct link; the first words of a ready text otherwise.
+fn link_title(title: &str, text: &str) -> String {
+    let Ok(url) = reqwest::Url::parse(title) else {
+        return title.trim().to_owned();
     };
-    let path = temp.path().join(name);
-    let mut file = tokio::fs::File::create(&path)
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut size = 0;
-    while let Some(chunk) = tokio::time::timeout(Duration::from_secs(60), response.chunk())
-        .await
-        .map_err(|_| "Could not download the video")?
-        .map_err(|_| "Could not download the video")?
-    {
-        size += chunk.len() as u64;
-        if size > MAX_FILE_SIZE_BYTES {
-            return Err("The media file exceeds 20 GB".into());
-        }
-        file.write_all(&chunk)
-            .await
-            .map_err(|error| error.to_string())?;
+    let name = url
+        .path_segments()
+        .and_then(|mut segments| segments.next_back())
+        .map(|name| percent_encoding::percent_decode_str(name).decode_utf8_lossy().into_owned())
+        .filter(|name| crate::recaps::is_media_name(name));
+    match name {
+        Some(name) => Path::new(&name).file_stem().map_or(name.clone(), |stem| stem.to_string_lossy().into_owned()),
+        None if !text.trim().is_empty() => recap_title("", text),
+        None => url.host_str().unwrap_or_default().to_owned(),
     }
-    file.flush().await.map_err(|error| error.to_string())?;
-    drop(file);
-    transcribe_media(app, path).await
 }
 
 #[tauri::command]
@@ -842,6 +968,9 @@ pub async fn create_recap<R: Runtime>(
 ) -> Result<String, String> {
     let sources = resolve_sources(&app, source).await?;
     let title = match sources.as_slice() {
+        [first, ..] if first.kind == SourceKind::VideoLink && title.trim().is_empty() => {
+            link_title(first.title.as_deref().unwrap_or_default(), &first.text)
+        }
         [first, ..]
             if (first.kind == SourceKind::Document || first.awaits_transcript()) && title.trim().is_empty() =>
         {
@@ -1045,7 +1174,7 @@ fn clean_scenario(text: &str) -> Result<String, String> {
     Ok(script)
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RecapModel {
     BuiltIn,
@@ -1056,17 +1185,37 @@ fn scenario_prompt(prompt: &str, source: &str) -> String {
     format!("{prompt}\n\n{source}")
 }
 
+/// What model requests of one voiceover cost, when the server reports it.
+#[derive(Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RecapCost {
+    pub amount: f64,
+    /// ISO code: routers on a `.ru` domain bill in roubles, the others in dollars.
+    pub currency: String,
+}
+
+impl RecapCost {
+    fn add(total: Option<Self>, part: Option<Self>) -> Option<Self> {
+        match (total, part) {
+            (Some(total), Some(part)) => Some(Self { amount: total.amount + part.amount, currency: total.currency }),
+            (total, part) => total.or(part),
+        }
+    }
+}
+
+/// A request to the external model. It loads no processor, so it does not
+/// wait for the background slot that transcription and speech share.
 async fn complete_external<R: Runtime>(
     app: &AppHandle<R>,
     system: &str,
     prompt: &str,
-) -> Result<String, String> {
+) -> Result<(String, Option<RecapCost>), String> {
     let config = SettingsRepository::get_custom_openai_config(&pool(app))
         .await
         .map_err(|error| error.to_string())?
         .filter(|config| !config.endpoint.trim().is_empty() && !config.model.trim().is_empty())
         .ok_or("Set up the external OpenAI-compatible server in settings")?;
-    let completion = generate_summary(
+    let completion = generate_summary_once(
         &reqwest::Client::new(),
         &LLMProvider::CustomOpenAI,
         &config.model,
@@ -1081,36 +1230,203 @@ async fn complete_external<R: Runtime>(
         config.temperature,
         config.top_p,
         None,
-        None,
     )
     .await?;
-    clean_generated_text(&completion.content)
+    let roubles = reqwest::Url::parse(&config.endpoint)
+        .ok()
+        .and_then(|url| url.host_str().map(|host| host.ends_with(".ru")))
+        .unwrap_or(false);
+    let cost = completion.cost.map(|amount| RecapCost {
+        amount,
+        currency: if roubles { "RUB" } else { "USD" }.into(),
+    });
+    Ok((clean_generated_text(&completion.content)?, cost))
 }
 
+/// One part of a voiceover written source by source: the source and the
+/// prompt with its share of the length.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecapPartInput {
+    source_id: String,
+    prompt: String,
+}
+
+/// External requests of one voiceover written at once, part by part.
+const PARALLEL_PARTS: usize = 3;
+
+/// What `generate_recap` asks for, kept by its task to be retried.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioRequest {
+    pub recap_id: String,
+    pub title: String,
+    pub source_ids: Vec<String>,
+    pub prompt: String,
+    pub model: RecapModel,
+    pub builtin_model: Option<String>,
+    pub parts: Option<Vec<RecapPartInput>>,
+}
+
+/// The end of a scenario task, for the recap page and a notice on any page.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScenarioWritten {
+    recap_id: String,
+    title: String,
+    voiceover: Option<RecapVoiceoverDto>,
+    cost: Option<RecapCost>,
+    error: Option<String>,
+}
+
+/// Queue a new voiceover written by a model; it arrives as `recap-scenario-written`.
 #[tauri::command]
 pub async fn generate_recap<R: Runtime>(
     app: AppHandle<R>,
     id: String,
+    title: String,
     source_ids: Vec<String>,
     prompt: String,
     model: RecapModel,
     builtin_model: Option<String>,
-) -> Result<RecapVoiceoverDto, String> {
-    let prompt = prompt.trim();
+    parts: Option<Vec<RecapPartInput>>,
+) -> Result<(), String> {
+    let prompt = prompt.trim().to_owned();
     if prompt.is_empty() {
         return Err("Enter a prompt".into());
     }
-    add_voiceover(&app, &id, source_ids, |source| async {
-        let generated = match model {
-            RecapModel::BuiltIn => generate_builtin(&app, builtin_model, prompt, source).await?,
-            RecapModel::External => {
-                complete_external(&app, SCENARIO_SYSTEM, &scenario_prompt(prompt, &source)).await?
+    chosen_sources(&current_sources(&app, &id).await?, &source_ids)?;
+    queue_scenario(
+        app,
+        ScenarioRequest { recap_id: id, title, source_ids, prompt, model, builtin_model, parts },
+    )
+}
+
+pub(crate) fn queue_scenario<R: Runtime>(app: AppHandle<R>, request: ScenarioRequest) -> Result<(), String> {
+    let action = crate::tasks::Action::RecapScenario(request.clone());
+    if crate::tasks::is_active(&action) {
+        return Err("A scenario is already being written for this recap".into());
+    }
+    let task = crate::tasks::Task::register(action);
+    tauri::async_runtime::spawn(async move {
+        task.run(async move {
+            let (voiceover, cost, error) = match write_voiceover(&app, &request).await {
+                Ok((voiceover, cost)) => {
+                    if let Some(cost) = &cost {
+                        crate::tasks::set_current_cost(cost.clone());
+                    }
+                    (Some(voiceover), cost, None)
+                }
+                Err(error) => {
+                    crate::tasks::fail_current(&error);
+                    (None, None, Some(error))
+                }
+            };
+            let _ = tauri::Emitter::emit(
+                &app,
+                "recap-scenario-written",
+                ScenarioWritten { recap_id: request.recap_id.clone(), title: request.title.clone(), voiceover, cost, error },
+            );
+        })
+        .await;
+    });
+    Ok(())
+}
+
+/// With `parts` each source is written on its own with its prompt and the
+/// parts follow in order: a model given several long lectures at once
+/// retells only the first.
+async fn write_voiceover<R: Runtime>(
+    app: &AppHandle<R>,
+    request: &ScenarioRequest,
+) -> Result<(RecapVoiceoverDto, Option<RecapCost>), String> {
+    let ScenarioRequest { recap_id, source_ids, prompt, model, builtin_model, parts, .. } = request;
+    let parts = match parts.clone().filter(|parts| parts.len() > 1) {
+        Some(parts) => {
+            let sources = current_sources(app, recap_id).await?;
+            let mut texts = Vec::new();
+            for part in parts {
+                let text = sources
+                    .iter()
+                    .find(|source| source.id == part.source_id)
+                    .map(|source| source.text.clone())
+                    .ok_or("Choose the sources for the voiceover")?;
+                if !text.trim().is_empty() {
+                    texts.push((part.source_id, part.prompt, text));
+                }
             }
+            Some(texts)
+        }
+        None => None,
+    };
+    let task = crate::tasks::current();
+    let total = parts.as_ref().map_or(1, |parts| parts.len() as u32);
+    if let Some(id) = task {
+        crate::tasks::set_progress(id, 0, total);
+    }
+    let mut cost = None;
+    let mut done = 0;
+    let mut step = |(text, spent): (String, Option<RecapCost>)| {
+        done += 1;
+        if let Some(id) = task {
+            crate::tasks::set_progress(id, done, total);
+        }
+        cost = RecapCost::add(cost.take(), spent);
+        text
+    };
+    let voiceover = add_voiceover(app, recap_id, source_ids.clone(), |source| async {
+        let Some(parts) = parts else {
+            return Ok(step(write_scenario(app, model, builtin_model.clone(), prompt, source).await?));
         };
-        clean_scenario(&generated)
+        let mut written = Vec::new();
+        match model {
+            RecapModel::External => {
+                use futures_util::stream::{self, StreamExt};
+                let mut answers = stream::iter(parts.into_iter().map(|(source_id, prompt, text)| {
+                    let app = app.clone();
+                    let model = model.clone();
+                    async move {
+                        let (text, cost) = write_scenario(&app, &model, None, &prompt, text).await?;
+                        Ok::<_, String>((from_source(&source_id, &text), cost))
+                    }
+                }))
+                .buffered(PARALLEL_PARTS);
+                while let Some(answer) = answers.next().await {
+                    written.push(step(answer?));
+                }
+            }
+            RecapModel::BuiltIn => {
+                for (source_id, prompt, text) in parts {
+                    let (text, cost) = write_scenario(app, model, builtin_model.clone(), &prompt, text).await?;
+                    written.push(step((from_source(&source_id, &text), cost)));
+                }
+            }
+        }
+        Ok(written.join("\n\n"))
     })
-    .await
-    .map(RecapVoiceoverDto::from)
+    .await?;
+    drop(step);
+    Ok((RecapVoiceoverDto::from(voiceover), cost))
+}
+
+/// A part's text opening with the tag of the source it was written from:
+/// the recap page filters the blocks by it, speech skips it.
+fn from_source(source_id: &str, text: &str) -> String {
+    format!("<|source:{source_id}|>{}", text.trim_start())
+}
+
+async fn write_scenario<R: Runtime>(
+    app: &AppHandle<R>,
+    model: &RecapModel,
+    builtin_model: Option<String>,
+    prompt: &str,
+    source: String,
+) -> Result<(String, Option<RecapCost>), String> {
+    let (generated, cost) = match model {
+        RecapModel::BuiltIn => (generate_builtin(app, builtin_model, prompt, source).await?, None),
+        RecapModel::External => complete_external(app, SCENARIO_SYSTEM, &scenario_prompt(prompt, &source)).await?,
+    };
+    Ok((clean_scenario(&generated)?, cost))
 }
 
 /// The built-in model to write with, its data folder and context size.
@@ -1224,7 +1540,7 @@ pub async fn improve_recap<R: Runtime>(
         let request = format!("{prompt}\n\nТЕКСТ ДЛЯ РАЗМЕТКИ:\n\n{}", part.trim());
         let answer = match &builtin {
             Some((data, model, _)) => generate_text(data, model, IMPROVE_SYSTEM, &request).await?,
-            None => complete_external(&app, IMPROVE_SYSTEM, &request).await?,
+            None => complete_external(&app, IMPROVE_SYSTEM, &request).await?.0,
         };
         let core = part.trim();
         let lead = &part[..part.len() - part.trim_start().len()];

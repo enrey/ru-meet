@@ -170,6 +170,10 @@ pub(crate) struct RecapSourceRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     media_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recorded_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
@@ -187,6 +191,8 @@ impl From<&RecapSource> for RecapSourceRecord {
             text: source.text.clone(),
             title: source.title.clone(),
             media_path: source.media_path.clone(),
+            link: source.link.clone(),
+            recorded_at: source.recorded_at.clone(),
             error: source.error.clone(),
         }
     }
@@ -206,6 +212,8 @@ impl From<RecapSourceRecord> for RecapSource {
             text: source.text,
             title: source.title,
             media_path: source.media_path,
+            link: source.link,
+            recorded_at: source.recorded_at,
             error: source.error,
         }
     }

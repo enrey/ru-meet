@@ -46,6 +46,7 @@
 - `speakrs` is the accuracy option, not the default: its CPU path pins the embedding session to one thread (`embedding/session.rs`) and runs an FP32 ResNet34, and its `ExecutionMode` has no DirectML variant, so it cannot use the GPU on Windows.
 - The `ndarray-linalg` `[patch.crates-io]` entry must stay (root `Cargo.toml` explains it): it points at `crates/ndarray-linalg-nalgebra`, a pure-Rust nalgebra shim, because the real crate needs an Intel MKL blob on x86_64 and a Fortran compiler on Apple Silicon.
 - `polyvoice` (>= 1.0) caps input at one hour by default; `diarization.rs` raises it via `.max_audio_samples(MAX_DIARIZATION_SAMPLES)`, which must stay.
+- Work that can take 30 seconds or more (downloads, transcription, model requests, audio export) runs as a background task of `frontend/src-tauri/src/tasks.rs`, shown in «Задачи» and kept when the user leaves the page, never inside a Tauri command the UI awaits. The command only queues the task; the result comes back as an event.
 - Completed speaker turns are stored in `diarization_turns`; the meeting timeline reads them independently of paginated transcript segments.
 - Resolve application/model storage through `frontend/src-tauri/src/paths.rs` and Tauri path APIs; do not hardcode OS paths or introduce an independent data root.
 

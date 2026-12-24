@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { ArrowLeft, AudioLines, ClipboardList, Loader2, Sparkles } from 'lucide-react';
+import { VoiceoverSourceFilter } from '../voiceover-source-filter';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { EditablePageTitle } from '@/components/EditablePageTitle';
@@ -13,9 +14,10 @@ import { Button } from '@/components/ui/button';
 import { useMeetingPlayer } from '@/contexts/MeetingPlaybackContext';
 import { useI18n } from '@/lib/i18n';
 import { type RecapSource } from '../create-recap-dialog';
-import { type RecapModel } from '../recap-scenario-dialog';
+import { type RecapModel, type ScenarioPart } from '../recap-scenario-dialog';
 import { RecapSources } from '../recap-sources';
 import { VoiceoverEditor, type SavedAudioFile } from '../voiceover-editor';
+import { useTasks, type ScenarioWritten } from '@/contexts/TasksContext';
 import { voiceoverSources, type RecapVoiceover, type VoiceoverGuard } from '../voiceovers';
 
 interface SavedRecap {
@@ -57,7 +59,9 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
   const [tab, setTab] = useState<Tab>('sources');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [highlighted, setHighlighted] = useState<string | null>(null);
-  const [generating, setGenerating] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
+  const tasks = useTasks();
+  const generating = tasks.tasks.some((task) => task.kind === 'recap-scenario' && task.recapId === id && !task.finishedAt && task.status !== 'scheduled');
   const [generationError, setGenerationError] = useState<string | null>(null);
   /** The editor shown, so that leaving its text with changes asks first. */
   const guardRef = useRef<VoiceoverGuard | null>(null);
@@ -95,6 +99,16 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
   }, [t]);
 
   useEffect(() => {
+    const stop = listen<{ id: string; title?: string }>('recap-sources-changed', (event) => {
+      const { title } = event.payload;
+      if (event.payload.id !== id || !title) return;
+      setLoad((current) => current.kind === 'ready' ? { kind: 'ready', recap: { ...current.recap, title } } : current);
+      player?.setTitle(id, title, 'summary');
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, [id, player]);
+
+  useEffect(() => {
     if (!highlighted) return;
     const timer = setTimeout(() => setHighlighted(null), 2400);
     return () => clearTimeout(timer);
@@ -103,6 +117,8 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
   const recap = load.kind === 'ready' ? load.recap : null;
   const voiceovers = recap?.voiceovers ?? [];
   const selected = voiceovers.find((voiceover) => voiceover.id === selectedId) ?? null;
+
+  useEffect(() => setSourceFilter(null), [selectedId]);
 
   function update(change: (recap: SavedRecap) => SavedRecap) {
     setLoad((current) => current.kind === 'ready' ? { kind: 'ready', recap: change(current.recap) } : current);
@@ -147,19 +163,34 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
     openVoiceoverTab(voiceover.id);
   }
 
-  async function generate(sourceIds: string[], prompt: string, model: RecapModel) {
-    if (!id || generating) return;
-    setGenerating(true);
+  useEffect(() => {
+    const stop = listen<ScenarioWritten>('recap-scenario-written', ({ payload }) => {
+      if (payload.recapId !== id) return;
+      const voiceover = payload.voiceover;
+      if (!voiceover) {
+        setGenerationError(payload.error);
+        return;
+      }
+      setLoad((current) => current.kind === 'ready' && !current.recap.voiceovers.some((saved) => saved.id === voiceover.id)
+        ? { kind: 'ready', recap: { ...current.recap, voiceovers: [...current.recap.voiceovers, voiceover] } }
+        : current);
+      if (guardRef.current?.dirty) return;
+      setSelectedId(voiceover.id);
+      setTab('voiceovers');
+    });
+    return () => void stop.then((unlisten) => unlisten());
+  }, [id]);
+
+  async function generate(sourceIds: string[], prompt: string, model: RecapModel, parts: ScenarioPart[] | null) {
+    if (!id || !recap || generating) return;
     setGenerationError(null);
     try {
-      added(await invoke<RecapVoiceover>('generate_recap', {
-        id, sourceIds, prompt, model: model.model, builtinModel: model.model === 'builtIn' ? model.builtinModel : null,
-      }));
-      toast.success(t('The voiceover is written'));
+      await invoke('generate_recap', {
+        id, title: recap.title, sourceIds, prompt, model: model.model, builtinModel: model.model === 'builtIn' ? model.builtinModel : null, parts,
+      });
+      await tasks.refresh();
     } catch (error) {
       setGenerationError(String(error));
-    } finally {
-      setGenerating(false);
     }
   }
 
@@ -189,7 +220,7 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
   const tabButton = 'group text-sm aria-pressed:bg-white aria-pressed:text-indigo-700 aria-pressed:shadow-sm';
 
   return (
-    <div className="@container flex h-full min-h-0 flex-col">
+    <div className="@container flex h-full min-h-0 flex-col bg-white pl-6">
       <header className="shrink-0 pb-3 pr-4 pt-5 sm:pr-8">
         <Button asChild variant="ghost" size="sm" className="-ml-2 mb-2 px-2 text-slate-600">
           <Link href="/lecture-recaps">
@@ -246,6 +277,7 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
               </Button>
             </div>
             {tab === 'voiceovers' && (voiceovers.length > 0 || generating) && (
+              <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
               <ul aria-label={t('Voiceovers of the recap')} className="flex flex-wrap gap-2">
                 {voiceovers.map((voiceover) => {
                   const current = voiceover.id === selected?.id;
@@ -270,10 +302,20 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
                 {generating && (
                   <li role="status" className="flex items-center gap-2 rounded-lg border border-dashed border-indigo-300 px-3 py-1.5 text-sm text-indigo-700">
                     <Loader2 aria-hidden className="h-4 w-4 motion-safe:animate-spin" />
-                    {t('Writing the voiceover…')}
+                    {t('Writing the scenario…')}
                   </li>
                 )}
               </ul>
+              {selected && (
+                <VoiceoverSourceFilter
+                  voiceover={selected}
+                  sources={recap.sources}
+                  filter={sourceFilter}
+                  onFilter={setSourceFilter}
+                  onShowSource={showSource}
+                />
+              )}
+              </div>
             )}
           </div>
 
@@ -288,7 +330,7 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
                 highlighted={highlighted}
                 onChange={(sources) => update((recap) => ({ ...recap, sources }))}
                 onCopy={(sourceIds) => void copy(sourceIds)}
-                onGenerate={(sourceIds, prompt, model) => void generate(sourceIds, prompt, model)}
+                onGenerate={(sourceIds, prompt, model, parts) => void generate(sourceIds, prompt, model, parts)}
                 onOpenVoiceover={openVoiceoverTab}
               />
             </div>
@@ -316,7 +358,7 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
                   setSelectedId(rest[0]?.id ?? null);
                   toast.success(t('The voiceover is deleted'));
                 }}
-                onShowSource={showSource}
+                sourceFilter={sourceFilter}
               />
             </div>
           )}

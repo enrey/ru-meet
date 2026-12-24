@@ -52,6 +52,13 @@ pub(crate) enum Action {
     VoiceMatch {
         meeting_id: String,
     },
+    /// Download the web link added to a recap as its source.
+    RecapLink {
+        recap_id: String,
+        source_id: String,
+        link: String,
+        title: String,
+    },
     /// Transcribe an audio or video file added to a recap as its source.
     RecapMedia {
         recap_id: String,
@@ -67,6 +74,8 @@ pub(crate) enum Action {
         options: crate::audio::tts::summary_audio::SpeechOptions,
         path: std::path::PathBuf,
     },
+    /// Write a recap's voiceover with a model from its scenario.
+    RecapScenario(crate::recaps::ScenarioRequest),
 }
 
 const INTERRUPTED: &str = "The app closed before the task finished";
@@ -85,8 +94,10 @@ impl Action {
             Self::Import { .. } => "import",
             Self::Retranscription { .. } => "retranscription",
             Self::VoiceMatch { .. } => "voice-match",
+            Self::RecapLink { .. } => "recap-download",
             Self::RecapMedia { .. } => "recap-transcription",
             Self::RecapAudio { .. } => "recap-audio",
+            Self::RecapScenario(_) => "recap-scenario",
         }
     }
     fn meeting_id(&self) -> Option<&str> {
@@ -97,31 +108,73 @@ impl Action {
             | Self::Summary { meeting_id, .. }
             | Self::Retranscription { meeting_id, .. }
             | Self::VoiceMatch { meeting_id } => Some(meeting_id),
-            Self::Import { .. } | Self::RecapMedia { .. } | Self::RecapAudio { .. } => None,
+            Self::Import { .. }
+            | Self::RecapLink { .. }
+            | Self::RecapMedia { .. }
+            | Self::RecapAudio { .. }
+            | Self::RecapScenario(_) => None,
         }
     }
     /// The recap the task works for, so its page can show it.
     fn recap_id(&self) -> Option<&str> {
         match self {
-            Self::RecapMedia { recap_id, .. } | Self::RecapAudio { recap_id, .. } => Some(recap_id),
+            Self::RecapLink { recap_id, .. } | Self::RecapMedia { recap_id, .. } | Self::RecapAudio { recap_id, .. } => {
+                Some(recap_id)
+            }
+            Self::RecapScenario(request) => Some(&request.recap_id),
             _ => None,
         }
     }
     fn key(&self) -> String {
         let target = match self {
             Self::Import { source, .. } => source.clone(),
-            Self::RecapMedia { recap_id, source_id, .. } => format!("{recap_id}/{source_id}"),
+            Self::RecapLink { recap_id, source_id, .. } | Self::RecapMedia { recap_id, source_id, .. } => {
+                format!("{recap_id}/{source_id}")
+            }
             Self::RecapAudio { recap_id, .. } => recap_id.clone(),
+            Self::RecapScenario(request) => request.recap_id.clone(),
             _ => self.meeting_id().unwrap_or_default().to_owned(),
         };
         format!("{}:{target}", self.kind())
     }
     fn title(&self) -> Option<String> {
         match self {
-            Self::Import { title, .. } | Self::RecapMedia { title, .. } | Self::RecapAudio { title, .. } => {
+            Self::Import { title, .. }
+            | Self::RecapLink { title, .. }
+            | Self::RecapMedia { title, .. }
+            | Self::RecapAudio { title, .. } => {
                 Some(title.clone())
             }
+            Self::RecapScenario(request) => Some(request.title.clone()),
             _ => None,
+        }
+    }
+}
+
+/// Tasks of a lane wait for each other; lanes run side by side.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    /// Work that loads the processor: one at a time, paused while recording.
+    Main,
+    /// Downloads, which only wait for the network.
+    Download,
+    /// Requests to an external model, which only wait for its answer.
+    Remote,
+}
+
+impl Lane {
+    fn of(action: &Action) -> Self {
+        match action {
+            Action::RecapLink { .. } => Self::Download,
+            Action::RecapScenario(request) if matches!(request.model, crate::recaps::RecapModel::External) => Self::Remote,
+            _ => Self::Main,
+        }
+    }
+
+    fn capacity(self) -> usize {
+        match self {
+            Self::Main => 1,
+            Self::Download | Self::Remote => 2,
         }
     }
 }
@@ -156,11 +209,14 @@ pub struct TaskView {
     recap_id: Option<String>,
     /// Steps done of all, for work that counts them.
     progress: Option<[u32; 2]>,
+    /// What the model requests of the task cost, when the server reports it.
+    cost: Option<crate::recaps::RecapCost>,
 }
 
 struct Entry {
     view: TaskView,
     key: String,
+    lane: Lane,
     action: Option<Action>,
     finished: bool,
     retrying: bool,
@@ -203,9 +259,11 @@ impl Task {
             scheduled_at: None,
             recap_id: action.recap_id().map(str::to_owned),
             progress: None,
+            cost: None,
         };
         queue.entries.push(Entry {
             key: action.key(),
+            lane: Lane::of(&action),
             action: Some(action),
             view,
             finished: false,
@@ -220,21 +278,40 @@ impl Task {
             let changed = CHANGED.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let is_first = QUEUE
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .entries
-                .iter()
-                .find(|entry| !entry.finished)
-                .is_some_and(|entry| entry.view.id == self.0);
-            if is_first {
-                break;
+            let turn = {
+                let queue = QUEUE.lock().unwrap_or_else(|error| error.into_inner());
+                let lane = queue.entries.iter().find(|entry| entry.view.id == self.0).map_or(Lane::Main, |entry| entry.lane);
+                let ahead = queue
+                    .entries
+                    .iter()
+                    .filter(|entry| !entry.finished && entry.lane == lane)
+                    .position(|entry| entry.view.id == self.0);
+                ahead.map(|ahead| (ahead < lane.capacity(), lane))
+            };
+            match turn {
+                Some((true, lane)) => {
+                    if lane == Lane::Main {
+                        let permit = crate::background_work::acquire().await;
+                        drop(permit);
+                    }
+                    break;
+                }
+                None => break,
+                Some((false, _)) => changed.await,
             }
-            changed.await;
         }
-        let permit = crate::background_work::acquire().await;
-        drop(permit);
         set_status(self.0, Status::Running, None);
+        let lasting = QUEUE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .entries
+            .iter()
+            .find(|entry| entry.view.id == self.0)
+            .and_then(|entry| entry.action.clone())
+            .filter(|action| matches!(action, Action::RecapScenario(_)));
+        if let Some(action) = lasting {
+            recovery::completed(action, Status::Failed, Some(INTERRUPTED.into()));
+        }
         let result = CURRENT.scope(self.0, operation).await;
         finish(self.0, Status::Done);
         result
@@ -343,6 +420,20 @@ pub(crate) fn set_progress(id: u64, done: u32, total: u32) {
         .find(|entry| entry.view.id == id)
     {
         entry.view.progress = Some([done, total]);
+    }
+}
+
+/// What the running task's model requests cost.
+pub(crate) fn set_current_cost(cost: crate::recaps::RecapCost) {
+    let Some(id) = current() else { return };
+    if let Some(entry) = QUEUE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .entries
+        .iter_mut()
+        .find(|entry| entry.view.id == id)
+    {
+        entry.view.cost = Some(cost);
     }
 }
 
@@ -602,7 +693,8 @@ async fn retry<R: Runtime>(app: AppHandle<R>, action: Action) -> Result<(), Stri
         Action::RecapAudio { recap_id, title, texts, options, path } => {
             crate::audio::tts::summary_audio::queue_recap_audio(app, recap_id, title, texts, options, path)
         }
-        Action::RecapMedia { ref recap_id, ref source_id, .. } => {
+        Action::RecapScenario(request) => crate::recaps::queue_scenario(app, request),
+        Action::RecapLink { ref recap_id, ref source_id, .. } | Action::RecapMedia { ref recap_id, ref source_id, .. } => {
             if !crate::recaps::retry_media_source(&app, recap_id, source_id).await? {
                 recovery::completed(action, Status::Cancelled, None);
             }

@@ -81,6 +81,16 @@ pub fn build_openai_compat_chat_body(
 #[derive(Deserialize, Debug)]
 pub struct ChatResponse {
     pub choices: Vec<Choice>,
+    #[serde(default)]
+    pub usage: Option<Usage>,
+}
+
+/// What a request used, as OpenAI-compatible servers report it; `cost` is
+/// sent by OpenRouter-like routers in their own currency.
+#[derive(Deserialize, Debug, Default)]
+pub struct Usage {
+    #[serde(default)]
+    pub cost: Option<f64>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -128,6 +138,7 @@ impl ClaudeChatResponse {
             .trim()
             .to_string();
         Some(LlmCompletion {
+            cost: None,
             content,
             reasoning_stripped: self
                 .content
@@ -137,10 +148,12 @@ impl ClaudeChatResponse {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LlmCompletion {
     pub content: String,
     pub reasoning_stripped: bool,
+    /// The price of the request, when the server reports it.
+    pub cost: Option<f64>,
 }
 
 impl ChatResponse {
@@ -151,6 +164,7 @@ impl ChatResponse {
             .ok_or("No content in LLM response")?
             .message;
         Ok(LlmCompletion {
+            cost: self.usage.as_ref().and_then(|usage| usage.cost),
             content: message
                 .content
                 .as_deref()
@@ -282,6 +296,7 @@ pub(crate) async fn generate_summary(
         )
         .await
         .map(|content| LlmCompletion {
+            cost: None,
             content,
             reasoning_stripped: false,
         });
@@ -306,7 +321,7 @@ pub(crate) async fn generate_summary(
     .await
 }
 
-async fn generate_summary_once(
+pub(crate) async fn generate_summary_once(
     client: &Client,
     provider: &LLMProvider,
     model_name: &str,
@@ -650,6 +665,7 @@ mod tests {
             assert_eq!(
                 response.completion().unwrap(),
                 LlmCompletion {
+                    cost: None,
                     content: String::new(),
                     reasoning_stripped: true,
                 }
@@ -948,6 +964,7 @@ mod tests {
                 .expect("generation should finish after the compatibility retry")
                 .unwrap(),
             LlmCompletion {
+                cost: None,
                 content: "Meeting summary.".to_string(),
                 reasoning_stripped: false,
             }
@@ -967,6 +984,7 @@ mod tests {
         assert_eq!(
             response.completion(),
             Some(LlmCompletion {
+                cost: None,
                 content: "Meeting summary.".to_string(),
                 reasoning_stripped: true,
             })

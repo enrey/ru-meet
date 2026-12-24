@@ -43,18 +43,23 @@ pub struct RecapSource {
     /// The audio or video whose transcript the text will be, while a task
     /// transcribes it; cleared once the text is in.
     pub media_path: Option<String>,
+    /// The web link a task still has to fetch: its text, or the media to
+    /// transcribe; cleared once fetched.
+    pub link: Option<String>,
+    /// When a fetched recording was made, as RFC 3339 in UTC: link sources follow it.
+    pub recorded_at: Option<String>,
     /// Why the transcription failed; it can be retried from the tasks.
     pub error: Option<String>,
 }
 
 impl RecapSource {
     pub fn new(kind: SourceKind, title: Option<String>, text: String) -> Self {
-        Self { id: uuid::Uuid::new_v4().to_string(), kind, text, title, media_path: None, error: None }
+        Self { id: uuid::Uuid::new_v4().to_string(), kind, text, title, media_path: None, link: None, recorded_at: None, error: None }
     }
 
     /// Audio or video whose transcript is still to come: a recap cannot be written yet.
     pub fn awaits_transcript(&self) -> bool {
-        self.media_path.is_some()
+        self.media_path.is_some() || self.link.is_some()
     }
 }
 
@@ -283,6 +288,18 @@ impl RecapRepository {
         .await?
         .into_iter()
         .collect())
+    }
+
+    /// The media files every recap's sources still wait to transcribe.
+    pub async fn pending_media_paths(pool: &SqlitePool) -> Result<Vec<String>, SqlxError> {
+        let lists = sqlx::query_scalar::<_, String>("SELECT sources_json FROM recap_sources")
+            .fetch_all(pool)
+            .await?;
+        let mut paths = Vec::new();
+        for json in lists {
+            paths.extend(decode_recap_sources(&json)?.into_iter().filter_map(|source| source.media_path));
+        }
+        Ok(paths)
     }
 
     /// The source list saved for `recap_id`, if any.

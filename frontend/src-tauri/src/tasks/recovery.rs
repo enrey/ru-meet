@@ -154,6 +154,7 @@ impl Queue {
         let scheduled = failure.automatic_attempts < MAX_AUTOMATIC_ATTEMPTS;
         self.next_id += 1;
         self.entries.push(Entry {
+            lane: super::Lane::of(&failure.action),
             key,
             view: TaskView {
                 id: self.next_id,
@@ -177,6 +178,7 @@ impl Queue {
                 scheduled_at: scheduled.then(|| due.to_string()),
                 recap_id: failure.action.recap_id().map(str::to_owned),
                 progress: None,
+                cost: None,
             },
             action: Some(failure.action),
             finished: true,

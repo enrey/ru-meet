@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { FileText, Settings, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -10,42 +10,63 @@ import { RecapModelSelect, useRecapModel, type RecapModelChoice } from '@/compon
 import { getIntlLocale, useI18n } from '@/lib/i18n';
 import {
   applyScenarioParams,
-  DEFAULT_DURATION,
   DEFAULT_PACE,
   DURATION_RANGE,
+  durationScale,
   PACES,
+  PART_BY_PART_CHARS,
+  partPrompt,
+  recommendedMinutes,
   SCENARIO_PROMPT_TEMPLATE,
+  sourceShares,
   targetVolume,
   type ScenarioParams,
 } from './default-scenario-prompt';
 
 export type RecapModel = RecapModelChoice;
 
+/** A source the voiceover is written from, with its text length. */
+export interface ScenarioSource {
+  id: string;
+  name: string;
+  chars: number;
+  words: number;
+}
+
+/** One source retold on its own, with the prompt of its share. */
+export interface ScenarioPart {
+  sourceId: string;
+  prompt: string;
+}
+
 const PARAMS_KEY = 'recap-scenario-params';
 
-function loadParams(): ScenarioParams {
-  const fallback = { minutes: DEFAULT_DURATION, wordsPerMinute: DEFAULT_PACE };
-  if (typeof window === 'undefined') return fallback;
+/** The pace saved last time; the duration starts at the recommended one for the sources. */
+function loadPace(): number {
+  if (typeof window === 'undefined') return DEFAULT_PACE;
   try {
     const saved = JSON.parse(window.localStorage.getItem(PARAMS_KEY) ?? 'null') as Partial<ScenarioParams> | null;
-    const minutes = Number(saved?.minutes);
     const pace = Number(saved?.wordsPerMinute);
-    return {
-      minutes: minutes >= DURATION_RANGE.min && minutes <= DURATION_RANGE.max ? Math.round(minutes) : fallback.minutes,
-      wordsPerMinute: PACES.some((option) => option.wordsPerMinute === pace) ? pace : fallback.wordsPerMinute,
-    };
+    return PACES.some((option) => option.wordsPerMinute === pace) ? pace : DEFAULT_PACE;
   } catch {
-    return fallback;
+    return DEFAULT_PACE;
   }
 }
 
 /** How long the recap reads aloud, at what pace, and the text volume that takes. */
-function VolumeCalculator({ params, onChange }: { params: ScenarioParams; onChange: (params: ScenarioParams) => void }) {
+function VolumeCalculator({ params, recommended, sourceChars, onChange }: {
+  params: ScenarioParams;
+  recommended: number;
+  /** The sources' total length: the slider reaches half the time they took to say. */
+  sourceChars: number;
+  onChange: (params: ScenarioParams) => void;
+}) {
   const { t, locale } = useI18n();
   const id = useId();
   const numberFormat = new Intl.NumberFormat(getIntlLocale(locale));
   const volume = targetVolume(params);
-  const span = DURATION_RANGE.max - DURATION_RANGE.min;
+  const { max, ticks } = durationScale(sourceChars, recommended);
+  const span = max - DURATION_RANGE.min;
   const position = (value: number) => `${((value - DURATION_RANGE.min) / span) * 100}%`;
 
   return (
@@ -53,28 +74,37 @@ function VolumeCalculator({ params, onChange }: { params: ScenarioParams; onChan
       <h3 id={`${id}-title`} className="text-sm font-semibold text-slate-900">{t('Audio lecture volume calculator')}</h3>
       <div className="mt-3 grid gap-5 sm:grid-cols-2">
         <div>
-          <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline justify-between gap-2">
             <label htmlFor={`${id}-duration`} className="text-sm text-slate-600">{t('Duration')}</label>
+            {params.minutes !== recommended && (
+              <button
+                type="button"
+                onClick={() => onChange({ ...params, minutes: recommended })}
+                className="ml-auto text-xs text-indigo-700 hover:underline"
+              >
+                {t('Recommended: {minutes} min', { minutes: recommended })}
+              </button>
+            )}
             <span className="text-base font-semibold tabular-nums text-slate-900">{t('{minutes} min', { minutes: params.minutes })}</span>
           </div>
           <input
             id={`${id}-duration`}
             type="range"
             min={DURATION_RANGE.min}
-            max={DURATION_RANGE.max}
+            max={max}
             step={1}
             value={params.minutes}
             onChange={(event) => onChange({ ...params, minutes: Number(event.target.value) })}
-            className="mt-3 w-full cursor-pointer accent-indigo-600"
+            className="mt-3 w-full cursor-pointer accent-indigo-500"
           />
           <div aria-hidden className="relative mt-1 h-4 text-[11px] tabular-nums text-slate-500">
-            {DURATION_RANGE.ticks.map((tick, index) => (
+            {ticks.map((tick, index) => (
               <span
                 key={tick}
                 className="absolute"
                 style={{
                   left: position(tick),
-                  transform: index === 0 ? 'none' : index === DURATION_RANGE.ticks.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)',
+                  transform: index === 0 ? 'none' : index === ticks.length - 1 ? 'translateX(-100%)' : 'translateX(-50%)',
                 }}
               >
                 {tick}
@@ -93,7 +123,7 @@ function VolumeCalculator({ params, onChange }: { params: ScenarioParams; onChan
                   value={wordsPerMinute}
                   checked={params.wordsPerMinute === wordsPerMinute}
                   onChange={() => onChange({ ...params, wordsPerMinute })}
-                  className="h-4 w-4 cursor-pointer accent-indigo-600"
+                  className="h-4 w-4 cursor-pointer accent-indigo-500"
                 />
                 <span>
                   <span className="font-medium tabular-nums">{t('{count} words/min', { count: wordsPerMinute })}</span>
@@ -124,21 +154,32 @@ export function RecapScenarioDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Names of the sources the voiceover is written from. */
-  sources: string[];
-  onGenerate: (prompt: string, model: RecapModel) => void;
+  /** The sources the voiceover is written from, in the recap's order. */
+  sources: ScenarioSource[];
+  /** `parts` is set when each source is retold on its own in its share of the duration. */
+  onGenerate: (prompt: string, model: RecapModel, parts: ScenarioPart[] | null) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const numberFormat = new Intl.NumberFormat(getIntlLocale(locale));
+  const totalChars = sources.reduce((sum, source) => sum + source.chars, 0);
+  const recommended = recommendedMinutes(totalChars);
   const [prompt, setPrompt] = useState<string | null>(null);
-  const [params, setParams] = useState<ScenarioParams>(loadParams);
+  const [params, setParams] = useState<ScenarioParams>(() => ({ minutes: recommended, wordsPerMinute: loadPace() }));
   const recapModel = useRecapModel();
   const promptText = applyScenarioParams(prompt ?? SCENARIO_PROMPT_TEMPLATE, params);
   const isDefaultPrompt = promptText === applyScenarioParams(SCENARIO_PROMPT_TEMPLATE, params);
+  const shares = sourceShares(sources, params.minutes);
+  const partByPart = sources.length > 1 && totalChars > PART_BY_PART_CHARS;
+  const sourceKey = sources.map((source) => source.id).join(' ');
+
+  useEffect(() => {
+    if (open) setParams((current) => ({ ...current, minutes: recommended }));
+  }, [open, sourceKey, recommended]);
 
   function changeParams(next: ScenarioParams) {
     setParams(next);
     try {
-      window.localStorage.setItem(PARAMS_KEY, JSON.stringify(next));
+      window.localStorage.setItem(PARAMS_KEY, JSON.stringify({ wordsPerMinute: next.wordsPerMinute }));
     } catch {
     }
   }
@@ -146,8 +187,15 @@ export function RecapScenarioDialog({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!sources.length || !promptText.trim() || !recapModel.ready) return;
+    const template = prompt ?? SCENARIO_PROMPT_TEMPLATE;
+    const parts = partByPart
+      ? sources.map((source, index) => ({
+        sourceId: source.id,
+        prompt: partPrompt(template, params, shares[index], index, sources.length, source.name),
+      }))
+      : null;
     onOpenChange(false);
-    onGenerate(promptText, recapModel.choice);
+    onGenerate(promptText, recapModel.choice, parts);
   }
 
   return (
@@ -158,14 +206,39 @@ export function RecapScenarioDialog({
           <DialogDescription>{t('The texts of these sources will be added to your prompt; the other voiceovers stay.')}</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={submit}>
-          <ul aria-label={t('Voiceover sources')} className="flex flex-wrap gap-1.5">
-            {sources.map((name, index) => (
-              <li key={index} className="flex min-w-0 max-w-full items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-800">
-                <FileText aria-hidden className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{name}</span>
-              </li>
-            ))}
-          </ul>
+          <div>
+            <ul aria-label={t('Voiceover sources')} className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+              {sources.map((source, index) => {
+                const target = Math.round(shares[index] * params.wordsPerMinute);
+                const kept = source.words ? Math.min(100, Math.max(1, Math.round((target / source.words) * 100))) : 100;
+                return (
+                  <li key={source.id} className="flex min-w-0 items-center gap-2 px-3 py-1.5 text-sm">
+                    <span aria-hidden className="w-5 shrink-0 text-right text-xs font-semibold tabular-nums text-slate-400">{index + 1}</span>
+                    <FileText aria-hidden className="h-4 w-4 shrink-0 text-indigo-600" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate" title={source.name}>{source.name}</p>
+                      <p className="truncate text-xs tabular-nums text-slate-500">
+                        {t('{chars} characters · {words} words → ≈ {target} words', {
+                          chars: numberFormat.format(source.chars),
+                          words: numberFormat.format(source.words),
+                          target: numberFormat.format(target),
+                        })}
+                        {kept < 100 && <span className="ml-1 font-medium text-slate-700">{t('({percent}% of the original)', { percent: kept })}</span>}
+                      </p>
+                    </div>
+                    <span className="shrink-0 tabular-nums text-slate-600" title={t('Share of the voiceover by the source length')}>
+                      {t('≈ {minutes} min', { minutes: shares[index] < 1 ? '<1' : Math.round(shares[index]) })}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            {partByPart && (
+              <p className="mt-1.5 text-xs text-slate-600">
+                {t('Each source is retold on its own in its share of the duration, then the parts follow in this order.')}
+              </p>
+            )}
+          </div>
           <div className="space-y-1.5">
             <label htmlFor="recap-scenario-model" className="block text-sm font-medium">{t('Model')}</label>
             <RecapModelSelect id="recap-scenario-model" recap={recapModel} />
@@ -181,7 +254,7 @@ export function RecapScenarioDialog({
               </Button>
             </div>
           </div>
-          <VolumeCalculator params={params} onChange={changeParams} />
+          <VolumeCalculator params={params} recommended={recommended} sourceChars={totalChars} onChange={changeParams} />
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-3">
               <label htmlFor="recap-scenario-prompt" className="block text-sm font-medium">{t('Scenario prompt')}</label>

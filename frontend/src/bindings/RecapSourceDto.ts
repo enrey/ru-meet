@@ -10,6 +10,10 @@ export type RecapSourceDto = { id: string, kind: SourceKindDto, text: string, ti
  */
 mediaPath?: string, 
 /**
+ * The web link still being fetched.
+ */
+link?: string, 
+/**
  * Why the transcription failed.
  */
 error?: string, };

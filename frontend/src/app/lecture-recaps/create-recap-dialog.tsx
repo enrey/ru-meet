@@ -14,10 +14,10 @@ import { getIntlLocale, useI18n } from '@/lib/i18n';
 
 export const SOURCE_TYPES = {
   document: { label: 'File', tab: 'From files', icon: Files },
+  videoLink: { label: 'Link', tab: 'From links', icon: Link2 },
   text: { label: 'Text', tab: 'Text', icon: AlignLeft },
   transcript: { label: 'Transcript', tab: 'Transcript', icon: FileText },
   mediaFile: { label: 'Media file', tab: 'Media file', icon: FileVideo },
-  videoLink: { label: 'Video link', tab: 'Video link', icon: Link2 },
 };
 
 type SourceKind = keyof typeof SOURCE_TYPES;
@@ -26,7 +26,7 @@ type SourceInput =
   | { kind: 'text'; text: string }
   | { kind: 'transcript'; meetingId: string }
   | { kind: 'mediaFile'; path: string }
-  | { kind: 'videoLink'; url: string };
+  | { kind: 'videoLinks'; urls: string[] };
 
 /** A file added to the "From files" tab, read to text by the backend. */
 type DocumentItem = { key: string; name: string } & (
@@ -42,6 +42,8 @@ interface RecapDocument {
   mediaPath?: string;
 }
 
+/** Each link once, one per line or separated by spaces. */
+const linksOf = (value: string) => [...new Set(value.split(/\s+/).map((link) => link.trim()).filter(Boolean))];
 const fileName = (path: string) => path.split(/[\\/]/).at(-1) ?? path;
 const fileStem = (name: string) => name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
 const extensionOf = (name: string) => name.includes('.') ? name.split('.').at(-1)!.toLowerCase() : '';
@@ -86,7 +88,7 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
   const [title, setTitle] = useState('');
   const [text, setText] = useState('');
   const [mediaPath, setMediaPath] = useState<string | null>(null);
-  const [videoLink, setVideoLink] = useState('');
+  const [videoLinks, setVideoLinks] = useState('');
   const [meetingId, setMeetingId] = useState('');
   const [transcripts, setTranscripts] = useState<RecapTranscript[] | null>(null);
   const [transcriptsError, setTranscriptsError] = useState(false);
@@ -101,13 +103,14 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
   const dateFormat = new Intl.DateTimeFormat(getIntlLocale(locale), { dateStyle: 'medium' });
   const numberFormat = new Intl.NumberFormat(getIntlLocale(locale));
   const readyDocuments = documents.flatMap((item) => item.state === 'ready' ? [{ name: item.name, text: item.text, mediaPath: item.mediaPath }] : []);
+  const links = linksOf(videoLinks);
   const readingDocuments = documents.some((item) => item.state === 'reading');
   const source: SourceInput | null = {
     document: readyDocuments.length && !readingDocuments ? { kind: 'documents' as const, documents: readyDocuments } : null,
     text: text.trim() ? { kind: 'text' as const, text } : null,
     transcript: transcripts?.some((transcript) => transcript.id === meetingId) ? { kind: 'transcript' as const, meetingId } : null,
     mediaFile: mediaPath ? { kind: 'mediaFile' as const, path: mediaPath } : null,
-    videoLink: videoLink.trim() ? { kind: 'videoLink' as const, url: videoLink.trim() } : null,
+    videoLink: links.length ? { kind: 'videoLinks' as const, urls: links } : null,
   }[mode];
 
   useEffect(() => {
@@ -274,7 +277,7 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
       setTitle('');
       setText('');
       setMediaPath(null);
-      setVideoLink('');
+      setVideoLinks('');
       setMeetingId('');
     } catch (reason) {
       setError(String(reason));
@@ -284,8 +287,7 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
   }
 
   const action = adding ? 'Add source' : 'Create';
-  const progress = mode === 'videoLink' ? 'Downloading and transcribing video…'
-    : mode === 'document' && readyDocuments.length > 1 ? (adding ? 'Adding files…' : 'Creating…')
+  const progress = mode === 'document' && readyDocuments.length > 1 ? (adding ? 'Adding files…' : 'Creating…')
     : adding ? 'Adding…' : 'Creating…';
   const field = (name: string) => fieldsId + '-' + name;
 
@@ -449,9 +451,22 @@ function RecapSourceDialog({ adding = false, disabled, onSubmit }: {
             </TabsContent>
 
             <TabsContent value="videoLink" className="space-y-2">
-              <label htmlFor={field('url')} className="block text-sm font-medium">{t('Video link')}</label>
-              <Input id={field('url')} type="url" value={videoLink} onChange={(event) => setVideoLink(event.target.value)} disabled={busy} placeholder="https://example.com/video.mp4" aria-describedby={field('url-help')} />
-              <p id={field('url-help')} className="text-sm text-slate-600">{t('Use a direct link to a video file. Speech is transcribed locally.')}</p>
+              <label htmlFor={field('url')} className="block text-sm font-medium">{t('Links, one per line')}</label>
+              <Textarea
+                id={field('url')}
+                value={videoLinks}
+                onChange={(event) => setVideoLinks(event.target.value)}
+                disabled={busy}
+                rows={4}
+                spellCheck={false}
+                className="min-h-24 resize-y font-mono text-xs"
+                placeholder={['https://my.mts-link.ru/…/record-new/…', 'https://example.com/video.mp4'].join('\n')}
+                aria-describedby={field('url-help')}
+              />
+              <p id={field('url-help')} className="text-sm text-slate-600">
+                {t('MTS Link recordings and direct links to audio or video. Each link becomes a source: it is downloaded and transcribed locally in the background.')}
+              </p>
+              {links.length > 1 && <p className="text-xs text-slate-500">{t('{count} links', { count: links.length })}</p>}
             </TabsContent>
           </Tabs>
 

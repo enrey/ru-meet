@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight, Copy, GripVertical, Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { getIntlLocale, useI18n } from '@/lib/i18n';
 import { AddRecapSourceDialog, SOURCE_TYPES, type RecapSource } from './create-recap-dialog';
-import { RecapScenarioDialog, type RecapModel } from './recap-scenario-dialog';
+import { RecapScenarioDialog, type RecapModel, type ScenarioPart } from './recap-scenario-dialog';
 import { sourceName, type RecapVoiceover } from './voiceovers';
 
 /** How near the edge of the scrolled list a dragged source scrolls it. */
@@ -20,6 +20,9 @@ const ICON_BUTTON = 'h-8 w-8 shrink-0 text-slate-500';
  * one of them by its own buttons; each source links to the voiceovers made of it.
  * Dragged by their grip, the sources take another order.
  */
+/** A source whose link is still to download or whose media is still to transcribe. */
+const isPending = (source: RecapSource) => Boolean(source.mediaPath || source.link);
+
 export function RecapSources({ id, sources, voiceovers, generating, generationError, highlighted, onChange, onCopy, onGenerate, onOpenVoiceover }: {
   id: string;
   sources: RecapSource[];
@@ -31,7 +34,7 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
   highlighted: string | null;
   onChange: (sources: RecapSource[]) => void;
   onCopy: (sourceIds: string[]) => void;
-  onGenerate: (sourceIds: string[], prompt: string, model: RecapModel) => void;
+  onGenerate: (sourceIds: string[], prompt: string, model: RecapModel, parts: ScenarioPart[] | null) => void;
   onOpenVoiceover: (voiceoverId: string) => void;
 }) {
   const { t, locale } = useI18n();
@@ -51,10 +54,10 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
   const items = useRef(new Map<string, HTMLLIElement>());
   const selected = sources.filter((source) => picked.has(source.id));
   const actionsDisabled = savingSource || edit !== null || removing !== null;
-  const awaiting = sources.filter((source) => source.mediaPath).length;
+  const awaiting = sources.filter(isPending).length;
   /** Whether a voiceover can be written from these sources now. */
   const writable = (chosen: RecapSource[]) => !actionsDisabled && !generating && chosen.length > 0
-    && chosen.every((source) => !source.mediaPath) && chosen.some((source) => source.text.trim());
+    && chosen.every((source) => !isPending(source)) && chosen.some((source) => source.text.trim());
   const many = sources.length > 1;
   const shown = drag
     ? drag.order.flatMap((sourceId) => sources.filter((source) => source.id === sourceId))
@@ -163,7 +166,14 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
     requestAnimationFrame(() => items.current.get(sourceId)?.querySelector<HTMLButtonElement>('[data-grip]')?.focus());
   }
 
-  const scenarioSources = sources.filter((source) => scenarioFor?.includes(source.id));
+  const scenarioSources = useMemo(() => sources
+    .filter((source) => scenarioFor?.includes(source.id))
+    .map((source) => ({
+      id: source.id,
+      name: source.kind === 'videoLink' && source.title ? source.title : sourceName(source, t),
+      chars: source.text.length,
+      words: source.text.split(/\s+/).filter(Boolean).length,
+    })), [sources, scenarioFor, t]);
 
   return (
     <div className="space-y-3">
@@ -179,7 +189,7 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
             <label className="mr-1 flex cursor-pointer items-center gap-2 text-sm text-slate-700">
               <input
                 type="checkbox"
-                className="h-4 w-4 cursor-pointer accent-indigo-600"
+                className="h-4 w-4 cursor-pointer accent-indigo-500"
                 checked={selected.length === sources.length}
                 ref={(input) => { if (input) input.indeterminate = selected.length > 0 && selected.length < sources.length; }}
                 onChange={() => setPicked(new Set(selected.length === sources.length ? [] : sources.map((source) => source.id)))}
@@ -195,7 +205,7 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
             onClick={() => setScenarioFor(selected.map((source) => source.id))}
           >
             {generating ? <Loader2 aria-hidden className="motion-safe:animate-spin" /> : <Sparkles aria-hidden />}
-            {t(generating ? 'Writing the voiceover…' : 'Create from a scenario')}
+            {t(generating ? 'Writing the scenario…' : 'Create from a scenario')}
           </Button>
           <Button
             type="button"
@@ -218,9 +228,9 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
       <RecapScenarioDialog
         open={scenarioFor !== null}
         onOpenChange={(open) => { if (!open) setScenarioFor(null); }}
-        sources={scenarioSources.map((source) => sourceName(source, t))}
-        onGenerate={(prompt, model) => {
-          if (scenarioFor) onGenerate(scenarioFor, prompt, model);
+        sources={scenarioSources}
+        onGenerate={(prompt, model, parts) => {
+          if (scenarioFor) onGenerate(scenarioFor, prompt, model, parts);
         }}
       />
       {generationError && (
@@ -242,7 +252,7 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
           const isPicked = picked.has(source.id);
           const dragged = drag?.id === source.id;
           const made = voiceovers.filter((voiceover) => voiceover.sourceIds.includes(source.id));
-          const hasText = !source.mediaPath && source.text.trim();
+          const hasText = !isPending(source) && source.text.trim();
           return (
             <li
               key={source.id}
@@ -274,7 +284,7 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
                   <input
                     type="checkbox"
                     aria-label={t('Select «{name}» for a voiceover', { name })}
-                    className="h-4 w-4 shrink-0 cursor-pointer accent-indigo-600"
+                    className="h-4 w-4 shrink-0 cursor-pointer accent-indigo-500"
                     checked={isPicked}
                     onChange={() => toggle(setPicked, source.id)}
                   />
@@ -284,10 +294,10 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
                   <h2 className="truncate text-sm font-semibold text-slate-900" title={name}>{name}</h2>
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                     <span>{t(label)}</span>
-                    {source.mediaPath && !source.error && (
+                    {isPending(source) && !source.error && (
                       <span role="status" className="flex items-center gap-1">
                         <Loader2 aria-hidden className="h-3 w-3 motion-safe:animate-spin" />
-                        {t('Transcribing in the background…')}
+                        {t(source.link ? 'Downloading in the background…' : 'Transcribing in the background…')}
                       </span>
                     )}
                     {hasText && (
@@ -373,11 +383,11 @@ export function RecapSources({ id, sources, voiceovers, generating, generationEr
                   <Trash2 aria-hidden />
                 </Button>
               </div>
-              {source.mediaPath && source.error && (
+              {isPending(source) && source.error && (
                 <div role="alert" className="mx-3 mb-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
                   <AlertCircle aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
                   <div>
-                    <p className="break-words">{t('Could not transcribe: {error}', { error: t(source.error) })}</p>
+                    <p className="break-words">{t(source.link ? 'Could not download: {error}' : 'Could not transcribe: {error}', { error: t(source.error) })}</p>
                     <p className="mt-1 text-xs">{t('Retry it in Tasks or remove the source.')}</p>
                   </div>
                 </div>

@@ -16,6 +16,66 @@ export interface ScenarioParams {
   wordsPerMinute: number;
 }
 
+/** Characters of a transcript per minute of the lecture it records (Russian speech, measured on lectures). */
+const SOURCE_CHARS_PER_MINUTE = 600;
+/** The share of a lecture's length its recap takes by default. */
+const RECOMMENDED_SHARE = 1 / 5;
+
+/** About how many minutes the sources took to say, judged by their text length. */
+export function sourceMinutes(chars: number) {
+  return chars / SOURCE_CHARS_PER_MINUTE;
+}
+
+/** The recap duration suggested for sources of this total length: a fifth of it, in steps of 5 minutes. */
+export function recommendedMinutes(chars: number) {
+  const minutes = Math.round((sourceMinutes(chars) * RECOMMENDED_SHARE) / 5) * 5;
+  return Math.max(DURATION_RANGE.min, minutes);
+}
+
+/** The longest recap the slider offers, as a share of the sources' length. */
+const LONGEST_SHARE = 1 / 2;
+
+/**
+ * The duration slider's top: half the time the sources took to say, and never
+ * below the recommended duration or the usual hour.
+ */
+export function durationScale(chars: number, recommended: number) {
+  const longest = Math.round((sourceMinutes(chars) * LONGEST_SHARE) / 5) * 5;
+  const max = Math.max(DURATION_RANGE.max, recommended, longest);
+  if (max === DURATION_RANGE.max) return { max, ticks: DURATION_RANGE.ticks };
+  const step = max / 4;
+  const ticks = [DURATION_RANGE.min, ...[1, 2, 3].map((part) => Math.round((step * part) / 5) * 5), max];
+  return { max, ticks };
+}
+
+/** Total characters above which each of several sources is retold on its own. */
+export const PART_BY_PART_CHARS = 40_000;
+
+/**
+ * Each source's share of the duration, by its text length: a longer lecture
+ * gets more of the recap.
+ */
+export function sourceShares(sources: { chars: number }[], minutes: number) {
+  const total = sources.reduce((sum, source) => sum + source.chars, 0);
+  return sources.map((source) => (total ? (minutes * source.chars) / total : minutes / sources.length));
+}
+
+/**
+ * The prompt of one part when sources are retold one by one: the duration of
+ * its share, and a note that it is one of several parts read in a row.
+ */
+export function partPrompt(prompt: string, params: ScenarioParams, share: number, index: number, count: number, name: string) {
+  const minutes = Math.max(1, Math.round(share));
+  const position = index === 0 ? 'Это первая часть: можно коротко ввести слушателя в тему всего курса.'
+    : index === count - 1 ? 'Это последняя часть: в конце можно коротко подвести итог.'
+    : 'Это средняя часть: без приветствий, вступления к курсу и прощания.';
+  return `${applyScenarioParams(prompt, { ...params, minutes })}
+
+ЧАСТЬ ${index + 1} ИЗ ${count}
+
+Озвучка собирается из ${count} частей, которые звучат подряд, по одной на каждый источник. Ниже — только источник «${name}». Пересказывай только его, объём этой части — около ${minutes * params.wordsPerMinute} ${words(minutes * params.wordsPerMinute)}. ${position}`;
+}
+
 /** The text length that reads aloud in the given time, with the allowed deviation. */
 export function targetVolume({ minutes, wordsPerMinute }: ScenarioParams) {
   const words = minutes * wordsPerMinute;

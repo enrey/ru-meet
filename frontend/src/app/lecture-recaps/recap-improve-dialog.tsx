@@ -103,7 +103,7 @@ export function RecapImproveDialog({
               type="checkbox"
               checked={options.markup}
               onChange={(event) => changeOptions({ ...options, markup: event.target.checked })}
-              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-indigo-600"
+              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-indigo-500"
             />
             <span className="min-w-0">
               <span className="block text-sm font-medium text-slate-900">{t('Pause and tempo markup')}</span>

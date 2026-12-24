@@ -42,6 +42,7 @@ pub mod gigaam_engine;
 pub mod gigaam_onnx;
 pub mod groq;
 pub mod i18n;
+mod link_import;
 mod identifier_migration;
 pub mod logging;
 pub mod notifications;
@@ -534,6 +535,7 @@ pub fn run() {
                 _app.state::<state::DatabaseStartupStatus>()
                     .set_error(error.into());
             } else {
+                tauri::async_runtime::block_on(recaps::sweep_media_stash(_app.handle()));
                 tasks::initialize(_app.handle().clone());
 
                 if let Err(error) = audio::recording_sources::initialize(_app.handle()) {
