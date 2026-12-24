@@ -9,7 +9,7 @@ mod migrate;
 pub mod models;
 mod records;
 pub mod repositories;
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod types;
 
