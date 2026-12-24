@@ -103,7 +103,9 @@ pub async fn start_retranscription<R: Runtime>(
 }
 
 /// Keep the continuation in the queued action so a manual retry resumes the chain.
-pub(crate) async fn start_with_followup<R: Runtime>(
+/// The task is registered by the call itself, before the future is polled, so
+/// quitting right after it does not lose the task.
+pub(crate) fn start_with_followup<R: Runtime>(
     app: AppHandle<R>,
     meeting_id: String,
     meeting_folder_path: String,
@@ -111,7 +113,7 @@ pub(crate) async fn start_with_followup<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
     process_after: bool,
-) -> Result<RetranscriptionResult> {
+) -> impl std::future::Future<Output = Result<RetranscriptionResult>> + Send {
     let task = crate::tasks::Task::register(crate::tasks::Action::Retranscription {
         meeting_id: meeting_id.clone(),
         folder: meeting_folder_path.clone(),
@@ -157,7 +159,6 @@ pub(crate) async fn start_with_followup<R: Runtime>(
         }
         result
     })
-    .await
 }
 
 async fn start_retranscription_job<R: Runtime>(

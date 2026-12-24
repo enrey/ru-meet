@@ -363,6 +363,24 @@ mod tests {
         assert!(Journal::open(path).unwrap().failures.is_empty());
     }
 
+    #[tokio::test]
+    async fn a_queued_transcription_is_journaled_until_it_ends() {
+        let action = Action::Retranscription {
+            meeting_id: "journaled-from-the-queue".into(),
+            folder: "folder".into(),
+            language: None,
+            model: None,
+            provider: None,
+            process_after: true,
+        };
+        let key = action.key();
+        let journaled = || JOURNAL.lock().unwrap().failures.contains_key(&key);
+        let task = super::super::Task::register(action);
+        assert!(journaled());
+        task.run(async { assert!(journaled()) }).await;
+        assert!(!journaled());
+    }
+
     #[test]
     fn unreadable_entries_are_skipped_not_fatal() {
         let directory = tempfile::tempdir().unwrap();

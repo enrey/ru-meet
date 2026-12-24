@@ -52,6 +52,7 @@ pub mod openrouter;
 pub mod parakeet_engine;
 pub mod paths;
 pub mod processing;
+mod quit;
 mod recap_documents;
 mod recap_markup;
 mod recaps;
@@ -791,6 +792,9 @@ pub fn run() {
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {
                     tray::focus_main_window(_app_handle);
+                }
+                tauri::RunEvent::ExitRequested { code, api, .. } => {
+                    quit::on_exit_requested(_app_handle, code, &api);
                 }
                 tauri::RunEvent::Exit => {
                     log::info!("Application exiting, cleaning up resources...");

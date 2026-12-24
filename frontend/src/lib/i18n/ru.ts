@@ -792,6 +792,8 @@ export const ru: Record<string, Translation> = {
 
   "Meeting recovered successfully!": "Встреча восстановлена!",
   "Transcripts and audio recovered": "Транскрипты и аудио восстановлены",
+  "Audio recovered, transcription has started": "Аудио восстановлено, транскрибация запущена",
+  "Audio recovered. Start transcription on the meeting page": "Аудио восстановлено. Запустите транскрибацию на странице встречи",
   "Transcripts recovered (no audio available)": "Транскрипты восстановлены (аудио нет)",
   "View Meeting": "Открыть встречу",
   "Failed to recover meeting": "Не удалось восстановить встречу",
@@ -1410,7 +1412,7 @@ export const ru: Record<string, Translation> = {
   "Failed to validate file": "Не удалось проверить файл",
   "Failed to start import": "Не удалось начать импорт",
   "Meeting metadata not found": "Метаданные встречи не найдены",
-  "No transcripts found for this meeting": "Для этой встречи нет транскрипта",
+  "Neither a transcript nor audio could be recovered for this meeting": "Для этой встречи не удалось восстановить ни транскрипт, ни аудио",
   "No folder path available": "Путь к папке недоступен",
   "The recovered meeting was saved, but the default summary language was not applied.": "Восстановленная встреча сохранена, но язык саммари по умолчанию не применён.",
   "Failed to load meeting details": "Не удалось загрузить данные встречи",

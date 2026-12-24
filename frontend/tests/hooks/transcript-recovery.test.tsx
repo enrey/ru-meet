@@ -10,13 +10,15 @@ const originalStorage = { ...await import('../../src/services/storageService') }
 const originalLanguage = { ...await import('../../src/lib/summary-language-preferences') };
 let draft: MeetingMetadata;
 let matches: { draftId: string; meetingId: string }[];
+let audioStatus: string;
 const markSaved = mock(async () => { draft.savedToSQLite = true; });
 const transcripts = mock(async () => [{ id: 1, meetingId: draft.meetingId, text: 'Recovered speech', timestamp: '00:01', sequenceId: 1 }]);
 const save = mock(async (_title: string, _transcripts: unknown[], _folder: string | null) => ({ meeting_id: 'new-native-meeting' }));
 const invoke = mock(async (command: string): Promise<unknown> => {
   if (command === 'api_match_saved_recordings') return matches;
   if (command === 'has_audio_checkpoints') return true;
-  if (command === 'recover_audio_from_checkpoints') return { status: 'success', chunk_count: 1 };
+  if (command === 'recover_audio_from_checkpoints') return { status: audioStatus, chunk_count: 1 };
+  if (command === 'start_retranscription_command') return;
   if (command === 'cleanup_checkpoints') return;
   throw new Error(`Unexpected command: ${command}`);
 });
@@ -38,6 +40,7 @@ beforeEach(async () => {
   draft = { meetingId: 'browser-draft', title: 'Auto Meeting', folderPath: 'recording-folder', savedToSQLite: false,
     transcriptCount: 11, startTime: Date.now() - 60000, lastUpdated: Date.now() - 30000 };
   matches = [];
+  audioStatus = 'success';
   invoke.mockClear(); markSaved.mockClear(); transcripts.mockClear(); save.mockClear();
   await act(async () => { renderer = create(<View />); });
 });
@@ -91,4 +94,31 @@ test('a draft without its own folder never borrows the active recording folder',
   await act(async () => { await state.recoverMeeting(draft.meetingId); });
   expect(save.mock.calls[0][2]).toBeNull();
   expect(invoke.mock.calls.map(call => call[0])).toEqual(['api_match_saved_recordings']);
+});
+
+test('a recording without live transcription recovers its audio and is transcribed', async () => {
+  transcripts.mockResolvedValueOnce([]);
+  let result: Awaited<ReturnType<typeof state.recoverMeeting>> = { success: false };
+  await act(async () => { result = await state.recoverMeeting(draft.meetingId); });
+  expect(result).toMatchObject({ success: true, meetingId: 'new-native-meeting', transcription: 'started' });
+  expect(save.mock.calls[0][1]).toEqual([]);
+  expect(invoke.mock.calls.map(call => call[0])).toEqual(['api_match_saved_recordings', 'recover_audio_from_checkpoints', 'cleanup_checkpoints', 'start_retranscription_command']);
+});
+
+test('with neither text nor audio the draft stays recoverable', async () => {
+  transcripts.mockResolvedValueOnce([]);
+  audioStatus = 'failed';
+  let error: unknown;
+  await act(async () => { await state.recoverMeeting(draft.meetingId).catch(reason => { error = reason; }); });
+  expect(error).toBeInstanceOf(Error);
+  expect(save).not.toHaveBeenCalled();
+  expect(markSaved).not.toHaveBeenCalled();
+  expect(invoke.mock.calls.map(call => call[0])).not.toContain('cleanup_checkpoints');
+});
+
+test('checkpoints survive a failed audio merge', async () => {
+  audioStatus = 'failed';
+  await act(async () => { await state.recoverMeeting(draft.meetingId); });
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(invoke.mock.calls.map(call => call[0])).not.toContain('cleanup_checkpoints');
 });

@@ -23,12 +23,20 @@ interface AudioRecoveryStatus {
 
 interface SavedRecordingMatch { draftId: string; meetingId: string; }
 
+export interface RecoveryResult {
+  success: boolean;
+  audioRecoveryStatus?: AudioRecoveryStatus | null;
+  meetingId?: string;
+  /** The draft had no text; it is being transcribed from the recovered audio. */
+  transcription?: 'started' | 'failed';
+}
+
 export interface UseTranscriptRecoveryReturn {
   recoverableMeetings: MeetingMetadata[];
   isLoading: boolean;
   isRecovering: boolean;
   checkForRecoverableTranscripts: () => Promise<void>;
-  recoverMeeting: (meetingId: string) => Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string }>;
+  recoverMeeting: (meetingId: string) => Promise<RecoveryResult>;
   loadMeetingTranscripts: (meetingId: string) => Promise<StoredTranscript[]>;
   deleteRecoverableMeeting: (meetingId: string) => Promise<void>;
 }
@@ -113,7 +121,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
   /**
    * Recover a meeting from IndexedDB
    */
-  const recoverMeeting = useCallback(async (meetingId: string): Promise<{ success: boolean; audioRecoveryStatus?: AudioRecoveryStatus | null; meetingId?: string }> => {
+  const recoverMeeting = useCallback(async (meetingId: string): Promise<RecoveryResult> => {
     setIsRecovering(true);
     try {
       const metadata = await indexedDBService.getMeetingMetadata(meetingId);
@@ -131,12 +139,7 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
       }
 
       const transcripts = await loadMeetingTranscripts(meetingId);
-      if (transcripts.length === 0) {
-        throw new Error(translate('No transcripts found for this meeting'));
-      }
-
       const folderPath = metadata.folderPath;
-
 
       let audioRecoveryStatus: AudioRecoveryStatus | null = null;
       if (folderPath) {
@@ -161,6 +164,11 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
           estimated_duration_seconds: 0,
           message: translate('No folder path available')
         };
+      }
+
+      const audioRecovered = audioRecoveryStatus?.status === 'success';
+      if (transcripts.length === 0 && !audioRecovered) {
+        throw new Error(translate('Neither a transcript nor audio could be recovered for this meeting'));
       }
 
       const formattedTranscripts = transcripts.map((t, index) => ({
@@ -197,11 +205,28 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
       await indexedDBService.markMeetingSaved(meetingId);
 
 
-      if (folderPath) {
+      if (folderPath && audioRecovered) {
         try {
           await invoke('cleanup_checkpoints', { meetingFolder: folderPath });
         } catch (error) {
           console.warn('Checkpoint cleanup failed (non-fatal):', error);
+        }
+      }
+
+      let transcription: RecoveryResult['transcription'];
+      if (transcripts.length === 0) {
+        try {
+          await invoke('start_retranscription_command', {
+            meetingId: savedMeetingId,
+            meetingFolderPath: folderPath,
+            language: null,
+            model: null,
+            provider: null,
+          });
+          transcription = 'started';
+        } catch (error) {
+          console.warn('Could not start transcription of the recovered recording:', error);
+          transcription = 'failed';
         }
       }
 
@@ -210,7 +235,8 @@ export function useTranscriptRecovery(): UseTranscriptRecoveryReturn {
       return {
         success: true,
         audioRecoveryStatus,
-        meetingId: savedMeetingId
+        meetingId: savedMeetingId,
+        transcription
       };
     } catch (error) {
       console.error('Failed to recover meeting:', error);

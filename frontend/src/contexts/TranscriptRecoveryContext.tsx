@@ -94,7 +94,11 @@ export function TranscriptRecoveryProvider({ children }: { children: React.React
 
       if (result.success) {
         toast.success(t('Meeting recovered successfully!'), {
-          description: result.audioRecoveryStatus?.status === 'success'
+          description: result.transcription === 'started'
+            ? t('Audio recovered, transcription has started')
+            : result.transcription === 'failed'
+            ? t('Audio recovered. Start transcription on the meeting page')
+            : result.audioRecoveryStatus?.status === 'success'
             ? t('Transcripts and audio recovered')
             : t('Transcripts recovered (no audio available)'),
           action: result.meetingId ? {

@@ -396,18 +396,17 @@ impl RecordingSession {
             let folder = folder_path
                 .clone()
                 .ok_or_else(|| "Saved recording folder is unavailable".to_string())?;
+            let transcription = crate::audio::retranscription::start_with_followup(
+                app_for_job,
+                id.clone(),
+                folder,
+                crate::get_language_preference_internal(),
+                Some(config.model),
+                Some(config.provider),
+                true,
+            );
             tauri::async_runtime::spawn(async move {
-                if let Err(error) = crate::audio::retranscription::start_with_followup(
-                    app_for_job,
-                    id.clone(),
-                    folder,
-                    crate::get_language_preference_internal(),
-                    Some(config.model),
-                    Some(config.provider),
-                    true,
-                )
-                .await
-                {
+                if let Err(error) = transcription.await {
                     log::warn!("Deferred transcription failed for {id}: {error}");
                 }
             });

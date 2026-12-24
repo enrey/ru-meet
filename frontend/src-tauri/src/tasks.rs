@@ -69,7 +69,14 @@ pub(crate) enum Action {
     },
 }
 
+const INTERRUPTED: &str = "The app closed before the task finished";
+
 impl Action {
+    /// Journaled as interrupted from the moment it is queued, until it ends:
+    /// a recording saved without a transcript must get one after a restart.
+    fn outlives_the_app(&self) -> bool {
+        matches!(self, Self::Retranscription { .. })
+    }
     fn kind(&self) -> &'static str {
         match self {
             Self::Speech { .. } => "tts",
@@ -173,6 +180,9 @@ pub(crate) struct Task(u64);
 
 impl Task {
     pub(crate) fn register(action: Action) -> Self {
+        if action.outlives_the_app() {
+            recovery::completed(action.clone(), Status::Failed, Some(INTERRUPTED.into()));
+        }
         let mut queue = QUEUE.lock().unwrap_or_else(|error| error.into_inner());
         queue
             .entries

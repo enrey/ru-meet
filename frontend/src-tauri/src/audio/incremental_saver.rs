@@ -718,6 +718,38 @@ mod tests {
             .is_some());
     }
 
+    /// The app closed mid-recording: whole checkpoints, then one cut off
+    /// while it was being written, before ffmpeg added its index (`moov`).
+    #[tokio::test]
+    async fn interrupted_recording_is_recovered_without_its_cut_off_checkpoint() {
+        let temp_dir = tempdir().unwrap();
+        let folder = temp_dir.path().join("Interrupted");
+        let checkpoints = folder.join(".checkpoints");
+        std::fs::create_dir_all(&checkpoints).unwrap();
+        let mut saver = IncrementalAudioSaver::new(folder.clone(), 48000).unwrap();
+        for _ in 0..2 {
+            saver.add_frame(seconds_frame(48000, 30)).unwrap();
+        }
+        assert_eq!(saver.checkpoint_count, 2);
+        drop(saver);
+
+        let folder_arg = folder.to_string_lossy().to_string();
+        let whole = recover_audio_from_checkpoints(folder_arg.clone(), 48000).await.unwrap();
+        assert_eq!(whole.status, "success", "{}", whole.message);
+        assert!((duration_seconds(&folder.join("audio.mp4")) - 60.0).abs() < 0.5);
+
+        let whole = std::fs::read(checkpoints.join("audio_chunk_001.mp4")).unwrap();
+        let find = |name: &[u8]| whole.windows(4).position(|bytes| bytes == name).unwrap() - 4;
+        let (index, data) = (find(b"moov"), find(b"mdat"));
+        assert!(index < data);
+        let cut_off = [&whole[..index], &whole[data..whole.len() / 2]].concat();
+        std::fs::write(checkpoints.join("audio_chunk_002.mp4"), cut_off).unwrap();
+        let cut = recover_audio_from_checkpoints(folder_arg, 48000).await.unwrap();
+        assert_eq!(cut.status, "success", "{}", cut.message);
+        let duration = duration_seconds(&folder.join("audio.mp4"));
+        assert!((duration - 60.0).abs() < 0.5, "duration {duration}");
+    }
+
     #[tokio::test]
     async fn test_empty_recording() {
         let temp_dir = tempdir().unwrap();
