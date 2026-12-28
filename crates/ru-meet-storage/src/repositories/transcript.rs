@@ -636,6 +636,23 @@ impl TranscriptsRepository {
         ).bind(meeting_id).fetch_all(&mut **tx).await
     }
 
+    pub async fn spoken_lines(
+        pool: &SqlitePool,
+        meeting_id: &str,
+    ) -> Result<Vec<crate::summary_links::SpokenLine>, SqlxError> {
+        let rows = sqlx::query_as::<_, (f64, f64, String, Option<String>)>(
+            "SELECT audio_start_time, COALESCE(audio_end_time, audio_start_time), transcript, speaker FROM transcripts
+             WHERE meeting_id = ? AND audio_start_time IS NOT NULL ORDER BY audio_start_time, id",
+        )
+        .bind(meeting_id)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(time, end, text, speaker)| crate::summary_links::SpokenLine { time, end, text, speaker })
+            .collect())
+    }
+
     /// Phrases in transcript order, as the markdown exports need them.
     pub async fn get_export_lines(
         pool: &SqlitePool,

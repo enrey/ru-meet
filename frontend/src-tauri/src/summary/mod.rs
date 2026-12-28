@@ -11,6 +11,7 @@ pub use ru_meet_storage::types::CustomOpenAIConfig;
 pub mod commands;
 pub(crate) mod export;
 pub(crate) mod language_detection;
+pub(crate) mod links;
 pub mod llm_client;
 pub(crate) mod metadata;
 pub mod processor;

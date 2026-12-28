@@ -11,7 +11,10 @@ import {
   tasksClipboardText,
   type SummarySection,
 } from '@/lib/summary-outline';
+import { summaryListItems } from '@/lib/summary-links';
+import { useSummaryLinks } from '@/hooks/meeting-details/useSummaryLinks';
 import { useI18n } from '@/lib/i18n';
+import { MomentLink, type ShowMoment } from './MomentLink';
 import { SummaryPrint } from './SummaryPrint';
 import { SummaryTasks } from './SummaryTasks';
 
@@ -23,23 +26,33 @@ interface SummaryReaderProps {
   markdown: string;
   onCopy: () => Promise<void>;
   onEdit: () => void;
+  onShowMoment: ShowMoment;
 }
 
-function Prose({ children }: { children: string }) {
+function Prose({ children, itemEnd }: { children: string; itemEnd: (text: string) => ReactNode }) {
   return (
     <div className="prose prose-slate max-w-none text-slate-800 dark:prose-invert prose-p:my-2 prose-ul:my-2 prose-li:my-1 prose-headings:mb-2 prose-headings:mt-4 prose-headings:text-base">
-      <MarkdownText>{children}</MarkdownText>
+      <MarkdownText itemEnd={itemEnd}>{children}</MarkdownText>
     </div>
   );
 }
 
-export function SummaryReader({ meetingId, title, createdAt, participants, markdown, onCopy, onEdit }: SummaryReaderProps) {
+export function SummaryReader({ meetingId, title, createdAt, participants, markdown, onCopy, onEdit, onShowMoment }: SummaryReaderProps) {
   const { t } = useI18n();
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [printing, setPrinting] = useState(false);
   const outline = useMemo(() => parseSummaryOutline(markdown), [markdown]);
   const allTasks = useMemo(() => outline.sections.flatMap((section) => section.tasks), [outline]);
   const marks = useSummaryTaskMarks(meetingId, allTasks);
+  const linkable = useMemo(
+    () => Array.from(new Set([...allTasks.map((task) => task.text), ...summaryListItems(markdown)])),
+    [allTasks, markdown],
+  );
+  const findLink = useSummaryLinks(meetingId, linkable);
+  const moment = (text: string): ReactNode => {
+    const link = findLink(text);
+    return link && <MomentLink link={link} onShow={onShowMoment} />;
+  };
 
   const gist = outline.sections.filter((section) => section.kind === 'gist');
   const taskSections = outline.sections.filter((section) => section.tasks.length > 0);
@@ -108,12 +121,12 @@ export function SummaryReader({ meetingId, title, createdAt, participants, markd
       </div>
 
       <div className="space-y-6">
-        {outline.intro && <Prose>{outline.intro}</Prose>}
+        {outline.intro && <Prose itemEnd={moment}>{outline.intro}</Prose>}
 
         {gist.map((section) => (
           <section key={section.id} className="rounded-xl border border-indigo-500 bg-indigo-50 px-5 py-4">
             <h2 className="text-lg font-semibold text-slate-900">{section.title}</h2>
-            <Prose>{section.markdown}</Prose>
+            <Prose itemEnd={moment}>{section.markdown}</Prose>
           </section>
         ))}
 
@@ -124,6 +137,7 @@ export function SummaryReader({ meetingId, title, createdAt, participants, markd
               tasks={tasksFor(section)}
               lost={index === 0 ? marks.lost : []}
               disabled={!marks.ready}
+              moment={moment}
               onToggle={(task) => void marks.toggle(task)}
               onDismiss={(task) => void marks.dismiss(task)}
             />
@@ -164,13 +178,13 @@ export function SummaryReader({ meetingId, title, createdAt, participants, markd
                 {section.topics.map((topic) => (
                   <div key={topic.id} id={topic.id} className="scroll-mt-4">
                     <h3>{foldHeading(topic.id, topic.title, 'font-semibold text-slate-800')}</h3>
-                    {!closed.has(topic.id) && <div className="pl-5"><Prose>{topic.markdown}</Prose></div>}
+                    {!closed.has(topic.id) && <div className="pl-5"><Prose itemEnd={moment}>{topic.markdown}</Prose></div>}
                   </div>
                 ))}
               </div>
             ) : (
               <div className={`pl-5 ${isEmptyAnswer(section.markdown) ? 'text-slate-500' : ''}`}>
-                <Prose>{section.markdown}</Prose>
+                <Prose itemEnd={moment}>{section.markdown}</Prose>
               </div>
             ))}
           </section>

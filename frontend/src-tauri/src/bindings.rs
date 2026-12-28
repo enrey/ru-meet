@@ -23,6 +23,7 @@ use crate::recording_folders::{
     AssignmentSourceDto, FolderAssignmentDto, FolderMoveDto, FolderSuggestionDto, RecordingFolderDto,
     RecordingLibraryDto,
 };
+use crate::summary::links::SummaryLinkDto;
 use crate::summary::task_marks::SummaryTaskMarkDto;
 use crate::system_load::{AppLoadDto, GpuLoadDto, SystemLoadDto};
 
@@ -63,6 +64,7 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<RecoveredRecordingDto>(&cfg),
         file::<SourceKindDto>(&cfg),
         file::<SpeakerProfileLinkDto>(&cfg),
+        file::<SummaryLinkDto>(&cfg),
         file::<SummaryTaskMarkDto>(&cfg),
         file::<SystemLoadDto>(&cfg),
         file::<TranscriptMatchDto>(&cfg),

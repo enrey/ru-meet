@@ -578,6 +578,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             i18n::set_ui_language,
             system_load::get_system_load,
+            summary::links::summary_links,
             tasks::get_tasks,
             tasks::retry_task,
             tasks::dismiss_task,

@@ -332,7 +332,9 @@ export function MeetingTranscript({
     if (index === undefined) return;
     lastAppliedJumpRef.current = key;
     followedTurnRef.current = activeTurn;
-    virtualizer.scrollToIndex(index, { align: 'center' });
+    const center = () => virtualizer.scrollToIndex(index, { align: 'center' });
+    center();
+    requestAnimationFrame(() => requestAnimationFrame(center));
   }, [scrollTarget, turnIndexById, virtualizer, activeTurn]);
 
   useEffect(() => {

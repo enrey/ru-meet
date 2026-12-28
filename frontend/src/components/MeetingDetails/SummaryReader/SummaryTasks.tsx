@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Check, X } from 'lucide-react';
 import type { MarkedTask, TaskMark } from '@/lib/summary-outline';
 import { useI18n } from '@/lib/i18n';
@@ -6,19 +7,20 @@ interface SummaryTasksProps {
   tasks: MarkedTask[];
   lost: TaskMark[];
   disabled: boolean;
+  moment: (text: string) => ReactNode;
   onToggle: (task: MarkedTask) => void;
   onDismiss: (task: string) => void;
 }
 
-export function SummaryTasks({ tasks, lost, disabled, onToggle, onDismiss }: SummaryTasksProps) {
+export function SummaryTasks({ tasks, lost, disabled, moment, onToggle, onDismiss }: SummaryTasksProps) {
   const { t } = useI18n();
 
   return (
     <>
       <ul className="divide-y divide-slate-200">
         {tasks.map((task, index) => (
-          <li key={`${index}-${task.text}`}>
-            <label className="flex cursor-pointer items-start gap-3 py-2.5">
+          <li key={`${index}-${task.text}`} className="flex items-start gap-2">
+            <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-2.5">
               <input
                 type="checkbox"
                 className="peer sr-only"
@@ -42,6 +44,7 @@ export function SummaryTasks({ tasks, lost, disabled, onToggle, onDismiss }: Sum
                 </span>
               </span>
             </label>
+            <span className="shrink-0 py-2.5">{moment(task.text)}</span>
           </li>
         ))}
       </ul>

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useMeetingSpeakers } from '@/contexts/MeetingSpeakersContext';
 import { namedSpeakers } from '@/lib/clipboard-text';
 import { SummaryReader } from './SummaryReader';
+import type { ShowMoment } from './SummaryReader/MomentLink';
 import { useSummaryProgress } from '@/hooks/meeting-details/useSummaryProgress';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
 import { getIntlLocale, useI18n } from '@/lib/i18n';
@@ -32,6 +33,7 @@ interface SummaryPanelProps {
   customPrompt: string;
   onPromptChange: (value: string) => void;
   onSaveSummary: (summary: MeetingSummary) => Promise<void>;
+  onShowMoment: ShowMoment;
   onCopySummary: () => Promise<void>;
   onSummaryChange: (summary: Summary) => void;
   onDirtyChange: (isDirty: boolean) => void;
@@ -52,6 +54,7 @@ export function SummaryPanel({
   customPrompt,
   onPromptChange,
   onSaveSummary,
+  onShowMoment,
   onCopySummary,
   onSummaryChange,
   onDirtyChange,
@@ -138,6 +141,7 @@ export function SummaryPanel({
                 markdown={markdown}
                 onCopy={onCopySummary}
                 onEdit={() => setIsEditing(true)}
+                onShowMoment={onShowMoment}
               />
             ) : (
               <>

@@ -1198,6 +1198,7 @@ export const ru: Record<string, Translation> = {
   "Processor and memory used by Ru-Meet and its helpers": "Сколько процессора и памяти занимает Ru-Meet вместе со вспомогательными процессами",
   "2 minutes ago": "2 минуты назад",
   "now": "сейчас",
+  "Show {time} in the transcript": "Показать {time} в расшифровке",
   "GigaAM v4 Dev recognizes Russian and English speech.": "GigaAM v4 Dev распознаёт русскую и английскую речь.",
   "Russian speech with English IT terms written in Latin letters": "Русская речь с английскими ИТ-терминами латиницей",
   "Language selection isn't supported for Parakeet. It always uses automatic detection.": "Parakeet не поддерживает выбор языка — он всегда определяет язык автоматически.",

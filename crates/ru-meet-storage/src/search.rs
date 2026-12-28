@@ -11,7 +11,7 @@ const FUNCTION_WORDS: &[&str] = &[
     "a", "about", "an", "and", "for", "in", "of", "on", "or", "the", "to", "with",
 ];
 
-fn each_word(text: &str, mut take: impl FnMut(&str)) {
+pub(crate) fn each_word(text: &str, mut take: impl FnMut(&str)) {
     let mut word = String::new();
     for c in text.chars() {
         match c {
@@ -30,7 +30,7 @@ fn each_word(text: &str, mut take: impl FnMut(&str)) {
     }
 }
 
-struct Stems {
+pub(crate) struct Stems {
     russian: Stemmer,
     english: Stemmer,
 }
@@ -48,11 +48,11 @@ fn is_verb(word: &str, stem: &str) -> bool {
 }
 
 impl Stems {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { russian: Stemmer::create(Algorithm::Russian), english: Stemmer::create(Algorithm::English) }
     }
 
-    fn of(&self, word: &str) -> String {
+    pub(crate) fn of(&self, word: &str) -> String {
         let stemmer = if word.is_ascii() { &self.english } else { &self.russian };
         stemmer.stem(word).into_owned()
     }

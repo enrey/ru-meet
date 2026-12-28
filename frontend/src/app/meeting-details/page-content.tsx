@@ -104,7 +104,7 @@ export default function PageContent({
     setTranscriptJump((current) => ({ id, request: (current?.request ?? 0) + 1 }));
   }, []);
 
-  const revealTime = useCallback(async (time: number, speaker?: string) => {
+  const revealTime = useCallback(async (time: number, speaker?: string, quiet = true) => {
     const loaded = segments ?? [];
     const last = loaded[loaded.length - 1];
     if (last && loaded[0].timestamp <= time && (!hasMore || time <= (last.endTime ?? last.timestamp))) {
@@ -113,14 +113,14 @@ export default function PageContent({
         if (segment.timestamp > time) break;
         id = segment.id;
       }
-      setTranscriptJump((current) => ({ id, request: (current?.request ?? 0) + 1, quiet: true }));
+      setTranscriptJump((current) => ({ id, request: (current?.request ?? 0) + 1, quiet }));
       return;
     }
-    if (!speaker || !onJumpToSpeakerTime) return;
+    if (speaker === undefined || !onJumpToSpeakerTime) return;
     try {
       const id = await onJumpToSpeakerTime(speaker, time);
       if (id) {
-        setTranscriptJump((current) => ({ id, request: (current?.request ?? 0) + 1, quiet: true }));
+        setTranscriptJump((current) => ({ id, request: (current?.request ?? 0) + 1, quiet }));
       } else {
         toast.info(translate('No transcript phrase was found at this time'));
       }
@@ -128,6 +128,10 @@ export default function PageContent({
       toast.error(translate('Could not jump to transcript'), { description: String(error) });
     }
   }, [segments, hasMore, onJumpToSpeakerTime]);
+  const showMoment = useCallback((time: number, speaker: string | null) => {
+    setActiveTab('transcript');
+    void revealTime(time, speaker ?? '', false);
+  }, [revealTime]);
   const transcriptSearch = useTranscriptSearch({
     meetingId: meeting.id,
     initialQuery: initialSearchQuery,
@@ -388,6 +392,7 @@ export default function PageContent({
               customPrompt={customPrompt}
               onPromptChange={setCustomPrompt}
               onSaveSummary={meetingData.handleSaveSummary}
+              onShowMoment={showMoment}
               onCopySummary={copyOperations.handleCopySummary}
               onSummaryChange={meetingData.handleSummaryChange}
               onDirtyChange={meetingData.setIsSummaryDirty}

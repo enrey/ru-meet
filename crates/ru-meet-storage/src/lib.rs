@@ -10,6 +10,7 @@ pub mod models;
 mod records;
 pub mod repositories;
 mod search;
+pub mod summary_links;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod types;
