@@ -1,10 +1,11 @@
+use crate::audio::word_timing::WordTiming;
 use crate::gigaam_onnx::TranscriptionResult;
 use anyhow::{anyhow, bail, Context, Result};
 use libloading::Library;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 pub(crate) const RELEASE: &str = "0.6.0";
 
@@ -332,7 +333,7 @@ impl GgufModel {
             log::warn!("No word times: the tokens do not add up to the recognized text");
             Vec::new()
         });
-        Ok(TranscriptionResult { text, words })
+        Ok(russian_murmur(TranscriptionResult { text, words }))
     }
 
     fn pieces(&self) -> Result<Vec<(String, f64, f64)>> {
@@ -368,9 +369,57 @@ impl Drop for GgufModel {
     }
 }
 
+fn russian_murmur(heard: TranscriptionResult) -> TranscriptionResult {
+    static MURMUR: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"(?i)^(?:(?:m+-?h+m+|uh-huh)[\s.,!]*)+$").unwrap());
+    if !MURMUR.is_match(&heard.text) {
+        return heard;
+    }
+    let words = match (heard.words.first(), heard.words.last()) {
+        (Some(first), Some(last)) => vec![WordTiming {
+            byte_start: 0,
+            start: first.start,
+            end: last.end,
+        }],
+        _ => Vec::new(),
+    };
+    TranscriptionResult {
+        text: "Угу.".into(),
+        words,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lone_english_murmur_becomes_russian() {
+        let hear = |text: &str| {
+            let words = text
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, _)| WordTiming {
+                    byte_start: index,
+                    start: index as f64,
+                    end: index as f64 + 0.5,
+                })
+                .collect();
+            russian_murmur(TranscriptionResult {
+                text: text.into(),
+                words,
+            })
+        };
+        for text in ["Mm-hmm.", "mhm", "Uh-huh.", "Mm-hmm. Mm-hmm."] {
+            let heard = hear(text);
+            assert_eq!(heard.text, "Угу.", "{text}");
+            assert_eq!(heard.words.len(), 1);
+        }
+        assert_eq!(hear("Mm-hmm. Mm-hmm.").words[0].end, 1.5);
+        for text in ["", "Hmm.", "Okay.", "MCP", "Mm-hmm, давай."] {
+            assert_eq!(hear(text).text, text);
+        }
+    }
 
     #[test]
     fn keeps_the_libraries_and_every_licence_apart() {

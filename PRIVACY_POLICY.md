@@ -1,127 +1,43 @@
-# Meetily Privacy Policy
+# Конфиденциальность в Ru-Meet
 
-*Last updated: [Current Date]*
+Обновлено: 28.12.2026. Относится к версии 1.1.0 и новее.
 
-## Our Privacy-First Commitment
+## Коротко
 
-Meetily is built on the principle that your meeting data should remain private and under your control. This privacy policy explains how we handle data in our open-source meeting assistant.
+- Записи, расшифровки, голоса и саммари хранятся на вашем компьютере. У Ru-Meet нет своего сервера и учётных записей.
+- Телеметрии и аналитики в приложении нет: сведения об использовании и отчёты о сбоях никуда не отправляются.
+- Текст встречи покидает компьютер, только если вы сами выбрали внешнюю модель для саммари, пересказов или разбора по папкам.
 
-## Data Processing Philosophy
+## Что обрабатывается на компьютере
 
-### Local-First Processing
-- **Meeting transcription**: Processed entirely on your device using local Whisper models
-- **Audio recordings**: Never transmitted to external servers
-- **Meeting content**: Remains on your infrastructure
-- **AI summaries**: Generated locally or through your chosen LLM provider
+Запись звука, распознавание речи, разделение по говорящим, узнавание знакомых голосов, поиск, ссылки из саммари на запись и озвучка. Саммари тоже пишется на компьютере, если выбрана встроенная модель или Ollama, запущенная у вас.
 
-### Your Data Ownership
-- You own all meeting data, transcripts, and recordings
-- Data is stored locally on your device
-- No vendor lock-in - export your data anytime
-- Complete control over data retention and deletion
+Отпечатки голосов людей, которых вы назвали, хранятся в той же локальной базе и нужны, чтобы подсказывать имена в новых встречах.
 
-## Usage Analytics
+## Когда приложение выходит в интернет
 
-### What We Collect
-Usage analytics is optional and off by default. When you choose to enable it, Meetily collects minimal, anonymized usage data:
+| Зачем | Куда | Что передаётся |
+| --- | --- | --- |
+| Скачать модели и движки | Hugging Face, GitHub | Обычный запрос файла |
+| Проверить и скачать обновление, показать описание версии | GitHub | Обычный запрос файла |
+| Саммари, пересказы и разбор по папкам через внешнюю модель, если вы её выбрали | Claude, OpenAI, Groq, OpenRouter или адрес, который вы указали | Текст расшифровки или источника, ваши указания и ключ доступа |
+| Взять источник пересказа по ссылке | Сайт из вашей ссылки, например МТС Линк | Запрос по этой ссылке |
 
-**Application Usage:**
-- Feature usage patterns (which tools you use most)
-- Session duration and frequency
-- Performance metrics (transcription success rates, error frequencies)
-- UI interaction patterns (button clicks, navigation flows)
+При любом запросе сервер видит ваш IP-адрес. Что внешний сервис делает с полученным текстом, определяют его правила.
 
-**Technical Metrics:**
-- Application version and platform information
-- Error logs and crash reports (anonymized)
-- Performance benchmarks (processing times, resource usage)
+Звук встреч приложение внешним сервисам не передаёт.
 
-### What We DON'T Collect
-We never collect:
-- ❌ Meeting content, transcripts, or recordings
-- ❌ Personal information or identifiable data
-- ❌ File names, meeting titles, or metadata
-- ❌ Audio data or voice patterns
-- ❌ Participant names or contact information
-- ❌ LLM conversations or AI-generated content
+## Как хранятся данные
 
-### Why We Collect This Data
-When enabled, analytics helps us with:
-- **Product Quality**: Identifying and fixing bugs that impact user experience
-- **Performance Optimization**: Understanding resource usage and system bottlenecks
-- **Security**: Detecting potential security issues and vulnerabilities
-- **Feature Development**: Making data-driven decisions about new features
-- **Open Source Sustainability**: Ensuring the project meets user needs effectively
+- База, модели и настройки лежат в папке данных приложения, записи — в папке, которую можно выбрать в настройках.
+- Приложение не шифрует их отдельно. Это относится и к ключам внешних сервисов. Если компьютером пользуются другие люди, включите шифрование диска и отдельные учётные записи.
+- Встречу можно удалить в приложении. Папка с её файлами попадает в системную корзину и остаётся там, пока вы её не очистите.
+- Перед изменением структуры базы рядом сохраняется её копия. Удалённые позже встречи могут в ней остаться.
 
-### Analytics Implementation
-- **Provider**: PostHog (privacy-focused analytics platform)
-- **Default**: Off by default; analytics starts only after you enable it in settings
-- **Anonymization**: All data linked to generated user IDs only - no personal identification
-- **Data retention**: 12 months maximum, then automatically deleted
-- **Encryption**: All data encrypted in transit using industry-standard protocols
-- **Location**: Data processed in accordance with PostHog's privacy policy
-- **Access Control**: Strictly limited to core development team members
+## Запись других людей
 
-## Third-Party Services
+Предупреждать участников о записи и получать их согласие, если этого требует закон, — ответственность того, кто записывает.
 
-### LLM Providers (Optional)
-If you choose to use external LLM providers:
-- **Anthropic Claude**: Subject to Anthropic's privacy policy
-- **Groq**: Subject to Groq's privacy policy
-- **Local Ollama**: Processed entirely on your device
+## Как проверить
 
-### Analytics Service (Optional)
-- **PostHog**: Used for usage analytics when enabled
-- **Data**: Only anonymized usage patterns, no meeting content
-- **Control**: Completely optional, off by default, and user-controlled
-
-## Your Privacy Rights
-
-### Data Control
-- **Access**: View all data stored locally on your device
-- **Export**: Export your data in standard formats
-- **Delete**: Remove all data from your device
-
-
-### Analytics Transparency
-- **Open source**: Full analytics implementation available for review in our source code
-- **Opt-in**: New and existing installs have analytics disabled until you turn it on
-- **Questions**: Contact us for any analytics-related concerns
-
-## Data Security
-
-### Local Security
-- Data encrypted at rest using your device's security features
-- No transmission of sensitive meeting data
-- Standard file system permissions protect your data
-
-### Open Source Transparency
-- Full source code available for security review
-- Community-audited privacy implementations
-- No hidden data collection or tracking
-
-## Changes to This Policy
-
-We will notify users of any material changes to this privacy policy through:
-- Updates to this document in our GitHub repository
-- Release notes for application updates
-- In-app notifications for significant privacy changes
-
-## Contact Us
-
-For privacy-related questions or concerns:
-- **GitHub Issues**: [Create an issue](https://github.com/Zackriya-Solutions/meeting-minutes/issues)
-- **Email**: [Contact form](https://www.zackriya.com/service-interest-form/)
-- **Community**: [Discord](https://discord.gg/crRymMQBFH)
-
-## Open Source Commitment
-
-As an open-source project under MIT license, you can:
-- Review our complete privacy implementation
-- Modify data handling to meet your requirements
-- Deploy entirely on your own infrastructure
-- Contribute to privacy improvements
-
----
-
-*This privacy policy applies to Meetily v0.0.5 and later versions. For enterprise deployments, additional privacy controls may be available.*
+Исходный код открыт: <https://github.com/enrey/ru-meet>. Ru-Meet основан на Meetily, но политика и сервисы Meetily к нему не относятся.
