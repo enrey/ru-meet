@@ -17,6 +17,7 @@ pub mod processor;
 pub(crate) mod section_pass;
 pub mod service;
 pub mod summary_engine;
+pub mod task_marks;
 pub mod template_commands;
 pub mod templates;
 

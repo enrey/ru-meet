@@ -858,6 +858,7 @@ mod tests {
                 example_item_format: None,
                 layout: None,
                 builds_on: None,
+                from_report: false,
             }],
             per_section: false,
         }

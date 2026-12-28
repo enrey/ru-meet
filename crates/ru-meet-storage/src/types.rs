@@ -74,11 +74,40 @@ pub struct CustomOpenAIConfig {
 }
 
 #[derive(Debug)]
-pub struct TranscriptSearchResult {
+pub struct LibrarySearch {
+    pub words: Vec<String>,
+    pub corrected: Option<String>,
+    pub scattered: bool,
+    pub meetings: Vec<FoundMeeting>,
+}
+
+#[derive(Debug)]
+pub struct FoundMeeting {
     pub id: String,
-    pub title: String,
-    pub match_context: String,
-    pub timestamp: String,
+    pub in_title: bool,
+    pub speakers: Vec<String>,
+    pub lines: Vec<FoundLine>,
+    pub summary: Vec<FoundSummaryLine>,
+}
+
+#[derive(Debug)]
+pub struct FoundLine {
+    pub id: String,
+    pub text: String,
+    pub speaker: Option<String>,
+    pub start: Option<f64>,
+}
+
+#[derive(Debug)]
+pub struct FoundSummaryLine {
+    pub section: String,
+    pub text: String,
+}
+
+#[derive(Debug, Default)]
+pub struct TranscriptSearch {
+    pub words: Vec<String>,
+    pub lines: Vec<(String, i64)>,
 }
 
 #[derive(Debug)]

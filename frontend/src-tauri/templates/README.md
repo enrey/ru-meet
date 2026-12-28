@@ -20,6 +20,7 @@ Detailed business status of a meeting, in Russian. Generated section by
 section on the built-in model (`per_section`).
 
 **Sections:**
+- Суть (written last from the finished sections, `from_report`)
 - Резюме
 - Что обсудили
 - Договорённости и задачи
@@ -73,6 +74,9 @@ Custom templates override built-in templates with the same filename.
 - `example_item_format` (optional): Alternative formatting hint
 - `layout` (optional): Concrete shape and length limits, e.g. "2–8 пунктов,
   каждый не длиннее 25 слов"
+- `from_report` (optional): In per-section generation the section is written
+  last, from the finished sections instead of the transcript, and stays at its
+  place in the template
 - `builds_on` (optional): Title of an earlier section; in per-section
   generation its finished text is shown to this section so it neither repeats
   nor contradicts it

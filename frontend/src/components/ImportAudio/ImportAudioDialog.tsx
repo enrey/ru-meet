@@ -34,6 +34,8 @@ import {
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useImportAudio, ImportResult } from '@/hooks/useImportAudio';
+import { useImportBatch } from '@/hooks/useImportBatch';
+import { ImportBatchList } from './ImportBatchList';
 import { useRouter } from 'next/navigation';
 import { useSidebar } from '../Sidebar/SidebarProvider';
 import { LANGUAGES } from '@/constants/languages';
@@ -44,7 +46,7 @@ import { translate, useI18n } from '@/lib/i18n';
 interface ImportAudioDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  preselectedFile?: string | null;
+  preselectedFiles?: string[];
   onComplete?: () => void;
 }
 
@@ -69,7 +71,7 @@ function formatFileSize(bytes: number): string {
 export function ImportAudioDialog({
   open,
   onOpenChange,
-  preselectedFile,
+  preselectedFiles,
   onComplete,
 }: ImportAudioDialogProps) {
   const router = useRouter();
@@ -83,6 +85,9 @@ export function ImportAudioDialog({
   const [titleModifiedByUser, setTitleModifiedByUser] = useState(false);
   const [showLog, setShowLog] = useState(false);
   const [completedResult, setCompletedResult] = useState<ImportResult | null>(null);
+  const [isQueueing, setIsQueueing] = useState(false);
+  const batch = useImportBatch();
+  const { load: loadBatch, clear: clearBatch } = batch;
 
   const [closeOnFinish, setCloseOnFinish] = useState(true);
   const closeOnFinishRef = useRef(closeOnFinish);
@@ -128,7 +133,7 @@ export function ImportAudioDialog({
     error,
     isProcessing,
     isBusy,
-    selectFile,
+    selectFiles,
     validateFile,
     startImport,
     cancelImport,
@@ -136,7 +141,21 @@ export function ImportAudioDialog({
   } = useImportAudio({
     onComplete: handleImportComplete,
     onError: handleImportError,
+    onBackgroundComplete: refetchMeetings,
   });
+
+  const takeFiles = useCallback(async (paths: string[]) => {
+    if (paths.length > 1) {
+      await loadBatch(paths);
+      return;
+    }
+    if (paths.length === 0) return;
+    clearBatch();
+    const info = await validateFile(paths[0]);
+    if (info) {
+      setTitle(info.filename);
+    }
+  }, [loadBatch, clearBatch, validateFile]);
 
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -153,17 +172,14 @@ export function ImportAudioDialog({
       setCloseOnFinish(true);
       setCompletedResult(null);
 
-      if (preselectedFile) {
-        validateFile(preselectedFile).then((info) => {
-          if (info) {
-            setTitle(info.filename);
-          }
-        });
+      clearBatch();
+      if (preselectedFiles?.length) {
+        void takeFiles(preselectedFiles);
       }
 
       fetchModels();
     }
-  }, [open, preselectedFile, selectedLanguage, transcriptModelConfig, reset, resetSelection, validateFile, fetchModels]);
+  }, [open, preselectedFiles, selectedLanguage, transcriptModelConfig, reset, resetSelection, takeFiles, clearBatch, fetchModels]);
 
   useEffect(() => {
     if (fileInfo && !title && !titleModifiedByUser) {
@@ -223,9 +239,24 @@ export function ImportAudioDialog({
   };
 
   const handleSelectFile = async () => {
-    const info = await selectFile();
-    if (info) {
-      setTitle(info.filename);
+    await takeFiles(await selectFiles());
+  };
+
+  const isBatch = batch.files.length > 0;
+  const chosenLanguage = hasFixedLanguage || selectedLang === 'auto' ? null : selectedLang;
+
+  const handleQueueBatch = async () => {
+    setIsQueueing(true);
+    try {
+      const count = await batch.queue(chosenLanguage, selectedModel?.name || null, selectedModel?.provider || null);
+      toast.success(t('{count} files queued for import', { count }), {
+        action: { label: t('Tasks'), onClick: () => router.push('/tasks') },
+      });
+      onOpenChange(false);
+    } catch (reason) {
+      toast.error(t('Import failed'), { description: String(reason) });
+    } finally {
+      setIsQueueing(false);
     }
   };
 
@@ -235,7 +266,7 @@ export function ImportAudioDialog({
     await startImport(
       fileInfo.path,
       title || fileInfo.filename,
-      hasFixedLanguage ? null : selectedLang === 'auto' ? null : selectedLang,
+      chosenLanguage,
       selectedModel?.name || null,
       selectedModel?.provider || null
     );
@@ -295,7 +326,7 @@ export function ImportAudioDialog({
             ) : (
               <>
                 <Upload className="h-5 w-5 text-indigo-600" />
-                {t('Import Audio File')}
+                {isBatch ? t('Import Audio Files') : t('Import Audio File')}
               </>
             )}
           </DialogTitle>
@@ -313,7 +344,9 @@ export function ImportAudioDialog({
         <div className="space-y-4 py-4">
           {!isProcessing && !error && !isComplete && (
             <>
-              {fileInfo ? (
+              {isBatch ? (
+                <ImportBatchList files={batch.files} formatDuration={formatDuration} onRemove={batch.remove} />
+              ) : fileInfo ? (
                 <div className="bg-slate-50 rounded-lg p-4 space-y-3">
                   <div className="flex items-start gap-3">
                     <FileAudio className="h-8 w-8 text-indigo-600 flex-shrink-0" />
@@ -361,7 +394,7 @@ export function ImportAudioDialog({
                     ) : (
                       <>
                         <Upload className="h-4 w-4 mr-2" />
-                        {t('Select Audio File')}
+                        {t('Select Audio Files')}
                       </>
                     )}
                   </Button>
@@ -369,7 +402,7 @@ export function ImportAudioDialog({
                 </div>
               )}
 
-              {fileInfo && (
+              {(fileInfo || isBatch) && (
                 <div className="border rounded-lg">
                   <button
                     onClick={() => setShowAdvanced(!showAdvanced)}
@@ -540,12 +573,12 @@ export function ImportAudioDialog({
                 {t('Cancel')}
               </Button>
               <Button
-                onClick={handleStartImport}
+                onClick={isBatch ? handleQueueBatch : handleStartImport}
                 className="border border-indigo-600 bg-indigo-600 text-on-accent hover:bg-indigo-700"
-                disabled={!fileInfo}
+                disabled={isBatch ? batch.isChecking || batch.readyCount === 0 || isQueueing : !fileInfo}
               >
                 <Upload className="h-4 w-4 mr-2" />
-                {t('Import')}
+                {isBatch ? t('Import {count} files', { count: batch.readyCount }) : t('Import')}
               </Button>
             </>
           )}

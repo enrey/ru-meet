@@ -140,6 +140,21 @@ fn section_prompt(
     )
 }
 
+fn from_report_prompt(section: &TemplateSection, title: &str, finished: &[(String, String)]) -> String {
+    format!(
+        "<статус>\n{report}\n</статус>\n\nВыше — готовый статус рабочей встречи.\n\nЗадача: напиши раздел «{title}» по этому статусу.\n\nОбщие правила:\n1. Используй только то, что есть в статусе. Не добавляй своих рекомендаций и выводов.\n2. Не выдавай идею за решение, а план — за сделанное.\n3. Пиши деловым русским языком: коротко и конкретно.\n\nПравила раздела «{title}»:\n{instruction}\n\nФормат:\n{layout}\n\nВыведи только этот раздел: первая строка — «**{title}**», затем содержание. Без рассуждений и без других разделов.",
+        report = assemble_report(title, finished),
+        title = section.title,
+        instruction = section.instruction,
+        layout = layout_for(section),
+    )
+}
+
+fn in_template_order(template: &Template, mut written: Vec<(String, String)>) -> Vec<(String, String)> {
+    written.sort_by_key(|(title, _)| template.sections.iter().position(|section| &section.title == title));
+    written
+}
+
 /// Drop a leading "Спикер N:" the model copied from the transcript into a
 /// line or bullet. Labels inside a sentence are left alone: removing them
 /// would break the sentence.
@@ -268,14 +283,20 @@ pub(crate) async fn generate_report(
     let title = clean_title(&title);
 
     let mut finished: Vec<(String, String)> = Vec::with_capacity(template.sections.len());
-    for (index, section) in template.sections.iter().enumerate() {
+    let (last, first): (Vec<_>, Vec<_>) =
+        template.sections.iter().partition(|section| section.from_report);
+    for (index, section) in first.into_iter().chain(last).enumerate() {
         info!(
             "Generating summary section {}/{}: {}",
             index + 1,
             template.sections.len(),
             section.title
         );
-        let prompt = section_prompt(&head, &rules, section, &finished);
+        let prompt = if section.from_report {
+            from_report_prompt(section, &title, &finished)
+        } else {
+            section_prompt(&head, &rules, section, &finished)
+        };
         let (markdown, stripped) =
             ask(format!("Summary section '{}'", section.title), prompt).await?;
         reasoning_stripped |= stripped;
@@ -283,7 +304,7 @@ pub(crate) async fn generate_report(
     }
 
     Ok(SectionReport {
-        markdown: assemble_report(&title, &finished),
+        markdown: assemble_report(&title, &in_template_order(template, finished)),
         reasoning_stripped,
     })
 }
@@ -301,6 +322,7 @@ mod tests {
             example_item_format: None,
             layout: None,
             builds_on: builds_on.map(str::to_string),
+            from_report: false,
         }
     }
 
@@ -331,6 +353,28 @@ mod tests {
         let transcript_end = prompt.find("</транскрибация>").unwrap();
         assert!(prompt.find("Задача:").unwrap() > transcript_end);
         assert!(prompt.find("проект Альфа").unwrap() > transcript_end);
+    }
+
+    #[test]
+    fn a_section_from_the_report_sees_the_report_and_keeps_its_place() {
+        let finished = vec![("Риски".to_string(), "- сорвать срок".to_string())];
+        let mut gist = section("Суть", None);
+        gist.from_report = true;
+        let prompt = from_report_prompt(&gist, "Запуск", &finished);
+        assert!(prompt.contains("# Запуск"));
+        assert!(prompt.contains("- сорвать срок"));
+        assert!(!prompt.contains("транскрибац"));
+
+        let template = Template {
+            name: "Т".into(),
+            description: "Т".into(),
+            sections: vec![gist, section("Риски", None)],
+            per_section: true,
+        };
+        let mut written = finished;
+        written.push(("Суть".to_string(), "- главное".to_string()));
+        let report = assemble_report("", &in_template_order(&template, written));
+        assert!(report.starts_with("**Суть**"));
     }
 
     #[test]

@@ -23,6 +23,7 @@ function MeetingDetailsContent() {
   const searchParams = useSearchParams();
   const meetingId = searchParams.get('id');
   const searchQuery = searchParams.get('q') ?? '';
+  const searchLine = searchParams.get('line');
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
   const router = useRouter();
   const { t } = useI18n();
@@ -216,6 +217,7 @@ function MeetingDetailsContent() {
     onJumpToSpeakerTime={jumpToSpeakerTime}
     onJumpToTranscript={jumpToTranscript}
     initialSearchQuery={searchQuery}
+    initialSearchLine={searchLine}
     onSpeakerRenamed={renameSpeakerLocally}
   />;
 }

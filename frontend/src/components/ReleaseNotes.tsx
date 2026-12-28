@@ -1,7 +1,6 @@
 import React from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { MarkdownText } from '@/components/shared/MarkdownText';
 import { ReleaseNotesEntry } from '@/services/updateService';
 import { getIntlLocale, useI18n } from '@/lib/i18n';
 
@@ -23,25 +22,7 @@ function stripLeadingTitle(notes: string): string {
 function ReleaseNotesMarkdown({ notes }: { notes: string }) {
   return (
     <div className="prose prose-sm prose-slate max-w-none text-slate-700 prose-headings:mt-3 prose-headings:mb-1 prose-headings:text-sm prose-headings:font-semibold prose-p:my-1 prose-ul:my-1 prose-li:my-0">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              className="text-indigo-600 underline"
-              onClick={(event) => {
-                event.preventDefault();
-                if (href && /^https:\/\//.test(href)) void invoke('open_external_url', { url: href });
-              }}
-            >
-              {children}
-            </a>
-          ),
-        }}
-      >
-        {stripLeadingTitle(notes)}
-      </ReactMarkdown>
+      <MarkdownText>{stripLeadingTitle(notes)}</MarkdownText>
     </div>
   );
 }

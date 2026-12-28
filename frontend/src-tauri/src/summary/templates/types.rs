@@ -29,6 +29,9 @@ pub struct TemplateSection {
     /// in per-section generation, so it neither repeats nor contradicts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub builds_on: Option<String>,
+
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_report: bool,
 }
 
 /// Represents a complete meeting template
@@ -151,6 +154,7 @@ mod tests {
                 example_item_format: None,
                 layout: None,
                 builds_on: None,
+                from_report: false,
             }],
             per_section: false,
         };
@@ -183,6 +187,7 @@ mod tests {
                 example_item_format: None,
                 layout: None,
                 builds_on: None,
+                from_report: false,
             }],
             per_section: false,
         };

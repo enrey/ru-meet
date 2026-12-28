@@ -7,6 +7,7 @@ use crate::{
         models::MeetingModel,
         repositories::{
             meeting::{meeting_preview, MeetingsRepository},
+            search::SearchRepository,
             setting::SettingsRepository,
             transcript::TranscriptsRepository,
         },
@@ -16,7 +17,7 @@ use crate::{
 };
 use super::dto::{
     CustomOpenAIConfigDto, MeetingDetails, MeetingTranscript, RecordingRecoveryCandidateDto,
-    RecordingRecoveryMatchDto, TranscriptSearchResult, TranscriptSegmentDto,
+    LibrarySearchDto, RecordingRecoveryMatchDto, TranscriptSearchDto, TranscriptSegmentDto,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -341,33 +342,14 @@ pub async fn api_get_meetings<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn api_search_transcripts<R: Runtime>(
-    _app: AppHandle<R>,
+pub async fn api_search_library(
     state: tauri::State<'_, AppState>,
     query: String,
-    auth_token: Option<String>,
-) -> Result<Vec<TranscriptSearchResult>, String> {
-    log_info!(
-        "Transcript search requested; query_chars={}, auth_present={}",
-        query.chars().count(),
-        auth_token.is_some()
-    );
-
-    let pool = state.db_manager.pool();
-
-    match TranscriptsRepository::search_transcripts(pool, &query).await {
-        Ok(results) => {
-            log_info!(
-                "Search completed successfully with {} results.",
-                results.len()
-            );
-            Ok(results.into_iter().map(TranscriptSearchResult::from).collect())
-        }
-        Err(e) => {
-            log_error!("Transcript search failed");
-            Err(format!("Failed to search transcripts: {}", e))
-        }
-    }
+) -> Result<LibrarySearchDto, String> {
+    SearchRepository::library(state.db_manager.pool(), &query)
+        .await
+        .map(LibrarySearchDto::from)
+        .map_err(|error| format!("Failed to search the recordings: {error}"))
 }
 
 #[tauri::command]
@@ -908,15 +890,10 @@ pub async fn api_search_meeting_transcript(
     state: tauri::State<'_, AppState>,
     meeting_id: String,
     query: String,
-) -> Result<Vec<serde_json::Value>, String> {
-    TranscriptsRepository::search_meeting_transcript(state.db_manager.pool(), &meeting_id, &query)
+) -> Result<TranscriptSearchDto, String> {
+    SearchRepository::meeting_transcript(state.db_manager.pool(), &meeting_id, &query)
         .await
-        .map(|matches| {
-            matches
-                .into_iter()
-                .map(|(id, offset)| serde_json::json!({ "id": id, "offset": offset }))
-                .collect()
-        })
+        .map(TranscriptSearchDto::from)
         .map_err(|error| format!("Failed to search the transcript: {error}"))
 }
 

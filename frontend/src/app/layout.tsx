@@ -34,11 +34,11 @@ import { THEME_INIT_SCRIPT, useTheme } from '@/lib/theme'
 function ConditionalImportDialog({
   showImportDialog,
   handleImportDialogClose,
-  importFilePath,
+  importFilePaths,
 }: {
   showImportDialog: boolean;
   handleImportDialogClose: (open: boolean) => void;
-  importFilePath: string | null;
+  importFilePaths: string[];
 }) {
   const { betaFeatures } = useConfig();
 
@@ -50,7 +50,7 @@ function ConditionalImportDialog({
     <ImportAudioDialog
       open={showImportDialog}
       onOpenChange={handleImportDialogClose}
-      preselectedFile={importFilePath}
+      preselectedFiles={importFilePaths}
     />
   );
 }
@@ -73,7 +73,7 @@ export default function RootLayout({
 
   const [showDropOverlay, setShowDropOverlay] = useState(false)
   const [showImportDialog, setShowImportDialog] = useState(false)
-  const [importFilePath, setImportFilePath] = useState<string | null>(null)
+  const [importFilePaths, setImportFilePaths] = useState<string[]>([])
 
   useEffect(() => {
     if (!isTauri()) {
@@ -155,14 +155,18 @@ export default function RootLayout({
       return;
     }
 
-    const audioFile = paths.find(p => {
+    const audioFiles = paths.filter(p => {
       const ext = p.split('.').pop()?.toLowerCase();
       return !!ext && isAudioExtension(ext);
     });
 
-    if (audioFile) {
-      console.log('[Layout] Audio file dropped:', audioFile);
-      setImportFilePath(audioFile);
+    if (audioFiles.length > 0) {
+      if (audioFiles.length < paths.length) {
+        toast.info(t('Some files were skipped'), {
+          description: t('Supported formats: {formats}', { formats: getAudioFormatsDisplayList() })
+        });
+      }
+      setImportFilePaths(audioFiles);
       setShowImportDialog(true);
     } else if (paths.length > 0) {
       toast.error(t('Please drop an audio file'), {
@@ -222,12 +226,12 @@ export default function RootLayout({
   const handleImportDialogClose = useCallback((open: boolean) => {
     setShowImportDialog(open);
     if (!open) {
-      setImportFilePath(null);
+      setImportFilePaths([]);
     }
   }, []);
 
   const handleOpenImportDialog = useCallback((filePath?: string | null) => {
-    setImportFilePath(filePath ?? null);
+    setImportFilePaths(filePath ? [filePath] : []);
     setShowImportDialog(true);
   }, []);
 
@@ -277,7 +281,7 @@ export default function RootLayout({
                               <ConditionalImportDialog
                                 showImportDialog={showImportDialog}
                                 handleImportDialogClose={handleImportDialogClose}
-                                importFilePath={importFilePath}
+                                importFilePaths={importFilePaths}
                               />
                             </ImportDialogProvider>
                           </RecordingPostProcessingProvider>

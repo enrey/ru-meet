@@ -52,6 +52,7 @@ export default function PageContent({
   onJumpToSpeakerTime,
   onJumpToTranscript,
   initialSearchQuery = '',
+  initialSearchLine,
   onSpeakerRenamed,
 }: {
   meeting: any;
@@ -74,6 +75,7 @@ export default function PageContent({
   onJumpToTranscript?: (id: string, offset: number) => Promise<string | null>;
   /** Transcript search to open with, e.g. coming from the library search. */
   initialSearchQuery?: string;
+  initialSearchLine?: string | null;
   onSpeakerRenamed?: (oldName: string, newName: string) => void;
 }) {
   console.log('📄 PAGE CONTENT: Initializing with data:', {
@@ -129,6 +131,7 @@ export default function PageContent({
   const transcriptSearch = useTranscriptSearch({
     meetingId: meeting.id,
     initialQuery: initialSearchQuery,
+    initialLine: initialSearchLine,
     jumpToTranscript: onJumpToTranscript,
     onJump: showTranscriptLine,
   });
@@ -365,7 +368,7 @@ export default function PageContent({
               onLoadMore={onLoadMore}
               onLoadPrevious={onLoadPrevious}
               scrollTarget={transcriptJump}
-              highlightQuery={transcriptSearch.query}
+              highlightedWords={transcriptSearch.words}
             />
           </div>
           <div
@@ -385,6 +388,7 @@ export default function PageContent({
               customPrompt={customPrompt}
               onPromptChange={setCustomPrompt}
               onSaveSummary={meetingData.handleSaveSummary}
+              onCopySummary={copyOperations.handleCopySummary}
               onSummaryChange={meetingData.handleSummaryChange}
               onDirtyChange={meetingData.setIsSummaryDirty}
               summaryError={summaryGeneration.summaryError}

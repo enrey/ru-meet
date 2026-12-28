@@ -23,6 +23,8 @@ import { deleteMeeting } from '@/services/meetingDeletion';
 import { useMeetingPlayer } from '@/contexts/MeetingPlaybackContext';
 import { getIntlLocale, useI18n, type TranslateFn } from '@/lib/i18n';
 import { groupByDate } from '@/lib/date-groups';
+import { LibrarySearch } from '@/components/LibrarySearch';
+import { useLibrarySearch } from '@/hooks/useLibrarySearch';
 
 type SummaryFilter = 'all' | 'with' | 'without';
 
@@ -32,7 +34,6 @@ const FILTERS: { value: SummaryFilter; label: string }[] = [
   { value: 'without', label: 'Without summary' },
 ];
 
-const SEARCH_DEBOUNCE_MS = 250;
 const RUNNING_REFRESH_MS = 3000;
 const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_108px] md:grid-cols-[minmax(0,1fr)_80px_124px_108px] lg:grid-cols-[minmax(0,1fr)_84px_60px_148px_150px] xl:grid-cols-[minmax(0,1fr)_100px_76px_170px_160px] items-center gap-2 px-3 xl:gap-4 xl:px-4';
 
@@ -451,9 +452,6 @@ export default function MeetingsLibraryPage() {
     currentMeeting,
     setCurrentMeeting,
     handleRecordingToggle,
-    searchTranscripts,
-    searchResults,
-    isSearching,
   } = useSidebar();
   const { isRecording } = useRecordingState();
   const { openImportDialog } = useImportDialog();
@@ -462,7 +460,7 @@ export default function MeetingsLibraryPage() {
   const matchingVoices = tasks.some((task) => task.kind === 'voice-match' && !task.finishedAt);
   const [startingMatch, setStartingMatch] = useState(false);
 
-  const [query, setQuery] = useState('');
+  const { query, setQuery, trimmed: trimmedQuery, found, searching, failed } = useLibrarySearch();
   const [filter, setFilter] = useState<SummaryFilter>('all');
   const [pinnedSpeakers, setPinnedSpeakers] = useState<string[]>([]);
   const [speakerText, setSpeakerText] = useState('');
@@ -518,12 +516,6 @@ export default function MeetingsLibraryPage() {
   };
 
   useEffect(() => {
-    const handle = setTimeout(() => void searchTranscripts(query), SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(handle);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
-
-  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -534,12 +526,6 @@ export default function MeetingsLibraryPage() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-
-  const trimmedQuery = query.trim();
-  const matchContexts = useMemo(
-    () => new Map(trimmedQuery ? searchResults.map((result) => [result.id, result.matchContext]) : []),
-    [searchResults, trimmedQuery],
-  );
 
   const knownSpeakers = useMemo(() => {
     const counts = new Map<string, { name: string; count: number }>();
@@ -572,7 +558,6 @@ export default function MeetingsLibraryPage() {
   }, [setMeetings]);
   const { rail, selected, folders, assignments, inView, isNew, rowDrag, moveMenu } = useRecordingFolders(meetings, removeMeetings);
   const visibleMeetings = useMemo(() => {
-    const needle = trimmedQuery.toLowerCase();
     const speakerNeedle = speakerText.trim().toLowerCase();
     return meetings.filter((meeting) => {
       if (filter === 'with' && !meeting.hasSummary) return false;
@@ -581,9 +566,14 @@ export default function MeetingsLibraryPage() {
       const names = allSpeakerNames(meeting);
       if (!pinnedSpeakers.every((pin) => names.some((name) => sameName(name, pin)))) return false;
       if (speakerNeedle && !names.some((name) => name.toLowerCase().includes(speakerNeedle))) return false;
-      return !needle || meeting.title.toLowerCase().includes(needle) || matchContexts.has(meeting.id);
+      return true;
     });
-  }, [meetings, inView, filter, trimmedQuery, matchContexts, pinnedSpeakers, speakerText]);
+  }, [meetings, inView, filter, pinnedSpeakers, speakerText]);
+  const shownCount = useMemo(() => {
+    if (!found) return visibleMeetings.length;
+    const ids = new Set(found.meetings.map((meeting) => meeting.id));
+    return visibleMeetings.filter((meeting) => ids.has(meeting.id)).length;
+  }, [found, visibleMeetings]);
 
   const groups = useMemo(() => groupByDate(visibleMeetings, t), [visibleMeetings, t]);
   const timeFormat = useMemo(() => new Intl.DateTimeFormat(getIntlLocale(), { hour: '2-digit', minute: '2-digit' }), []);
@@ -595,11 +585,13 @@ export default function MeetingsLibraryPage() {
     [setFavorite],
   );
 
-  const openMeeting = useCallback((meeting: MeetingListItem) => {
+  const openMeeting = useCallback((meeting: MeetingListItem, lineId?: string) => {
     setCurrentMeeting({ id: meeting.id, title: meeting.title });
-    const search = matchContexts.has(meeting.id) ? `&q=${encodeURIComponent(trimmedQuery)}` : '';
-    router.push(`/meeting-details?id=${meeting.id}${search}`);
-  }, [router, setCurrentMeeting, matchContexts, trimmedQuery]);
+    const params = new URLSearchParams({ id: meeting.id });
+    if (trimmedQuery) params.set('q', trimmedQuery);
+    if (lineId) params.set('line', lineId);
+    router.push(`/meeting-details?${params}`);
+  }, [router, setCurrentMeeting, trimmedQuery]);
 
   const processMeeting = async (meetingId: string) => {
     try {
@@ -657,7 +649,7 @@ export default function MeetingsLibraryPage() {
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto p-4 xl:p-6">
         <header className="flex flex-wrap items-center gap-3">
           <h1 className="max-w-full truncate text-xl font-bold uppercase tracking-tight text-slate-900">{selected.name}</h1>
-          <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-sm font-semibold tabular-nums text-slate-600">{visibleMeetings.length}</span>
+          <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-sm font-semibold tabular-nums text-slate-600">{shownCount}</span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {betaFeatures.importAudio && (
               <button
@@ -696,13 +688,13 @@ export default function MeetingsLibraryPage() {
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <div className="flex h-10 min-w-44 flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 shadow-sm focus-within:border-indigo-300 focus-within:ring-2 focus-within:ring-indigo-100">
-            {isSearching ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : <Search className="h-4 w-4 text-slate-400" />}
+            {searching ? <Loader2 className="h-4 w-4 animate-spin text-slate-400" /> : <Search className="h-4 w-4 text-slate-400" />}
             <input
               ref={searchInputRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => event.key === 'Escape' && setQuery('')}
-              placeholder={t('Search titles and transcripts')}
+              placeholder={t('Search titles, transcripts and summaries')}
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
             />
             {query ? (
@@ -741,6 +733,19 @@ export default function MeetingsLibraryPage() {
           </div>
         </div>
 
+        {failed && <p role="alert" className="mt-4 text-sm text-red-700">{t('Search failed. Try again.')}</p>}
+        {found ? (
+          <div className="custom-scrollbar mt-4 flex min-h-48 flex-1 flex-col overflow-y-auto">
+            <LibrarySearch
+              result={found}
+              query={trimmedQuery}
+              meetings={visibleMeetings}
+              folders={folders}
+              assignments={assignments}
+              onOpen={openMeeting}
+            />
+          </div>
+        ) : (
         <div className="mt-4 flex min-h-48 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
           <div className={`${ROW_GRID} h-10 shrink-0 border-b border-slate-200 bg-slate-100 font-mono text-[11px] font-bold uppercase tracking-wider text-slate-500`}>
             <div>{t('Title and folder')}</div>
@@ -777,7 +782,6 @@ export default function MeetingsLibraryPage() {
                   {group.items.map((meeting) => {
                     const folder = folders.find(f => f.id === assignments[meeting.id]);
                     const created = new Date(meeting.createdAt);
-                    const match = matchContexts.get(meeting.id);
                     const isActive = currentMeeting?.id === meeting.id;
                     const activity = meetingActivity(meeting, tasks, t);
                     return (
@@ -814,15 +818,7 @@ export default function MeetingsLibraryPage() {
                               <span className={`max-w-[65%] shrink-0 truncate rounded px-1.5 py-0.5 text-[11px] font-medium ${folder ? 'bg-indigo-50 text-indigo-900' : 'bg-slate-100 text-slate-600'}`} title={folder?.name}>
                                 {folder?.name ?? t('Unfiled')}
                               </span>
-                              <div className="truncate text-xs text-slate-500" title={match ?? meeting.preview ?? undefined}>
-                              {match ? (
-                                <>
-                                  <span className="font-medium text-amber-600">{t('Match:')}</span> {match}
-                                </>
-                              ) : (
-                                meeting.preview
-                              )}
-                              </div>
+                              <div className="truncate text-xs text-slate-500" title={meeting.preview ?? undefined}>{meeting.preview}</div>
                             </div>
                           </div>
                         </div>
@@ -879,6 +875,7 @@ export default function MeetingsLibraryPage() {
             )}
           </div>
         </div>
+        )}
 
       </div>
 

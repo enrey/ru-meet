@@ -79,6 +79,9 @@ opt-level = 3
 [profile.dev.package.ru-meet-audio]
 opt-level = 3
 
+[profile.dev.package.ru-meet-storage]
+opt-level = 2
+
 # The application crate itself (~68k lines) is glue: Tauri commands, sqlx,
 # orchestration. At opt-level 1 LLVM spent ~120s of a 150s rebuild
 # optimizing it on every edit (cargo --timings, 2026-11-28). Keep it

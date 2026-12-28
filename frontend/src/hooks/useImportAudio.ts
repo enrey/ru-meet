@@ -24,10 +24,12 @@ export interface ImportResult {
   title: string;
   segments_count: number;
   duration_seconds: number;
+  source_path?: string;
 }
 
 export interface ImportError {
   error: string;
+  source_path?: string;
 }
 
 export interface ImportLogLine {
@@ -48,6 +50,7 @@ export type ImportStatus = 'idle' | 'validating' | 'processing' | 'complete' | '
 export interface UseImportAudioOptions {
   onComplete?: (result: ImportResult) => void;
   onError?: (error: string) => void;
+  onBackgroundComplete?: () => void;
 }
 
 export interface UseImportAudioReturn {
@@ -58,7 +61,7 @@ export interface UseImportAudioReturn {
   error: string | null;
   isProcessing: boolean;
   isBusy: boolean;
-  selectFile: () => Promise<AudioFileInfo | null>;
+  selectFiles: () => Promise<string[]>;
   validateFile: (path: string) => Promise<AudioFileInfo | null>;
   startImport: (
     sourcePath: string,
@@ -74,6 +77,7 @@ export interface UseImportAudioReturn {
 export function useImportAudio({
   onComplete,
   onError,
+  onBackgroundComplete,
 }: UseImportAudioOptions = {}): UseImportAudioReturn {
   const [status, setStatus] = useState<ImportStatus>('idle');
   const [fileInfo, setFileInfo] = useState<AudioFileInfo | null>(null);
@@ -85,6 +89,10 @@ export function useImportAudio({
   const onErrorRef = useRef(onError);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
+  const onBackgroundCompleteRef = useRef(onBackgroundComplete);
+  useEffect(() => { onBackgroundCompleteRef.current = onBackgroundComplete; }, [onBackgroundComplete]);
+
+  const activeSourceRef = useRef<string | null>(null);
 
   const isCancelledRef = useRef(false);
 
@@ -96,7 +104,7 @@ export function useImportAudio({
       const unlistenProgress = await listen<ImportProgress>(
         'import-progress',
         (event) => {
-          if (isCancelledRef.current) return;
+          if (isCancelledRef.current || !activeSourceRef.current) return;
           setProgress(event.payload);
           setStatus('processing');
         }
@@ -110,7 +118,7 @@ export function useImportAudio({
       const unlistenLog = await listen<ImportLogLine>(
         'import-log',
         (event) => {
-          if (isCancelledRef.current) return;
+          if (isCancelledRef.current || !activeSourceRef.current) return;
           setLogs((prev) => {
             const next = [...prev, event.payload];
             return next.length > MAX_LOG_LINES
@@ -129,10 +137,17 @@ export function useImportAudio({
       const unlistenComplete = await listen<ImportResult>(
         'import-complete',
         async (event) => {
-          if (isCancelledRef.current) return;
+          const isOwn = event.payload.source_path === activeSourceRef.current;
+          if (isOwn && isCancelledRef.current) {
+            activeSourceRef.current = null;
+            return;
+          }
 
-          setStatus('complete');
-          setProgress(null);
+          if (isOwn) {
+            activeSourceRef.current = null;
+            setStatus('complete');
+            setProgress(null);
+          }
           try {
             await applyPinnedSummaryLanguageToMeeting(event.payload.meeting_id);
           } catch (error) {
@@ -141,7 +156,11 @@ export function useImportAudio({
               description: translate('The imported meeting was saved, but the default summary language was not applied.'),
             });
           }
-          onCompleteRef.current?.(event.payload);
+          if (isOwn) {
+            onCompleteRef.current?.(event.payload);
+          } else {
+            onBackgroundCompleteRef.current?.();
+          }
         }
       );
       if (cleanedUpRef.current) {
@@ -154,8 +173,14 @@ export function useImportAudio({
       const unlistenError = await listen<ImportError>(
         'import-error',
         async (event) => {
+          const isOwn = event.payload.source_path === activeSourceRef.current;
+          if (!isOwn) {
+            const name = event.payload.source_path?.split(/[\\/]/).pop() ?? '';
+            toast.error(translate('Could not import {name}', { name }), { description: event.payload.error });
+            return;
+          }
+          activeSourceRef.current = null;
           if (isCancelledRef.current) return;
-
           setStatus('error');
           setError(event.payload.error);
           onErrorRef.current?.(event.payload.error);
@@ -177,26 +202,20 @@ export function useImportAudio({
     };
   }, []);
 
-  const selectFile = useCallback(async (): Promise<AudioFileInfo | null> => {
+  const selectFiles = useCallback(async (): Promise<string[]> => {
     setStatus('validating');
     setError(null);
 
     try {
-      const result = await invoke<AudioFileInfo | null>('select_and_validate_audio_command');
-      if (result) {
-        setFileInfo(result);
-        setStatus('idle');
-        return result;
-      } else {
-        setStatus('idle');
-        return null;
-      }
+      const paths = await invoke<string[]>('select_audio_files_command');
+      setStatus('idle');
+      return paths;
     } catch (err: any) {
       setStatus('error');
       const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || translate('Failed to validate file'));
       setError(errorMsg);
       onErrorRef.current?.(errorMsg);
-      return null;
+      return [];
     }
   }, []);
 
@@ -227,6 +246,7 @@ export function useImportAudio({
       provider?: string | null
     ) => {
       isCancelledRef.current = false;
+      activeSourceRef.current = sourcePath;
       setStatus('processing');
       setError(null);
       setProgress(null);
@@ -242,6 +262,7 @@ export function useImportAudio({
           provider: provider || null,
         });
       } catch (err: any) {
+        activeSourceRef.current = null;
         setStatus('error');
         const errorMsg = typeof err === 'string' ? err : (err?.message || String(err) || translate('Failed to start import'));
         setError(errorMsg);
@@ -280,7 +301,7 @@ export function useImportAudio({
     error,
     isProcessing: status === 'processing',
     isBusy: status === 'processing' || status === 'validating',
-    selectFile,
+    selectFiles,
     validateFile,
     startImport,
     cancelImport,

@@ -323,3 +323,20 @@
   0%, 80% { opacity: 1; }
   100% { opacity: 0; }
 }
+
+.summary-print { display: none; }
+@media print {
+  @page { margin: 18mm; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+  body:has(> .summary-print) > *:not(.summary-print) { display: none !important; }
+  .summary-print { display: block; color: #000; font-size: 11pt; line-height: 1.45; }
+  .summary-print h1 { font-size: 18pt; font-weight: 600; }
+  .summary-print h2 { margin-top: 14pt; font-size: 13pt; font-weight: 600; break-after: avoid; }
+  .summary-print p { margin: 5pt 0; }
+  .summary-print ul { list-style: disc; padding-left: 16pt; }
+  .summary-print ol { list-style: decimal; padding-left: 16pt; }
+  .summary-print li { margin: 3pt 0; break-inside: avoid; }
+  .summary-print .summary-print-tasks { list-style: none; padding-left: 0; }
+  .summary-print table { border-collapse: collapse; }
+  .summary-print th, .summary-print td { border: 1px solid #999; padding: 3pt 6pt; text-align: left; }
+}

@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use ts_rs::{Config, TS};
 
 use crate::api::{
-    CustomOpenAIConfigDto, MeetingDetails, MeetingTranscript, RecordingRecoveryCandidateDto,
-    RecordingRecoveryMatchDto, TranscriptSearchResult,
+    CustomOpenAIConfigDto, FoundLineDto, FoundMeetingDto, FoundSummaryLineDto, LibrarySearchDto, MeetingDetails,
+    MeetingTranscript, RecordingRecoveryCandidateDto, RecordingRecoveryMatchDto, TranscriptMatchDto, TranscriptSearchDto,
 };
 use crate::audio::interrupted_recordings::{
     InterruptedLineDto, InterruptedRecordingDto, RecoveredRecordingDto,
@@ -23,6 +23,7 @@ use crate::recording_folders::{
     AssignmentSourceDto, FolderAssignmentDto, FolderMoveDto, FolderSuggestionDto, RecordingFolderDto,
     RecordingLibraryDto,
 };
+use crate::summary::task_marks::SummaryTaskMarkDto;
 
 /// Every exported type with its generated file; a new DTO goes here.
 fn generated() -> Vec<(PathBuf, String)> {
@@ -38,8 +39,12 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<FolderAssignmentDto>(&cfg),
         file::<FolderMoveDto>(&cfg),
         file::<FolderSuggestionDto>(&cfg),
+        file::<FoundLineDto>(&cfg),
+        file::<FoundMeetingDto>(&cfg),
+        file::<FoundSummaryLineDto>(&cfg),
         file::<InterruptedLineDto>(&cfg),
         file::<InterruptedRecordingDto>(&cfg),
+        file::<LibrarySearchDto>(&cfg),
         file::<MeetingDetails>(&cfg),
         file::<MeetingTranscript>(&cfg),
         file::<RecapFolderAssignmentDto>(&cfg),
@@ -55,7 +60,9 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<RecoveredRecordingDto>(&cfg),
         file::<SourceKindDto>(&cfg),
         file::<SpeakerProfileLinkDto>(&cfg),
-        file::<TranscriptSearchResult>(&cfg),
+        file::<SummaryTaskMarkDto>(&cfg),
+        file::<TranscriptMatchDto>(&cfg),
+        file::<TranscriptSearchDto>(&cfg),
         file::<VoiceProfileDto>(&cfg),
         file::<VoiceSampleDto>(&cfg),
     ]

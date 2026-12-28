@@ -6,6 +6,7 @@ import { listen } from '@tauri-apps/api/event';
 import { toast } from 'sonner';
 import type { SpeakerTurn } from '@/services/storageService';
 import { useI18n } from '@/lib/i18n';
+import { speakerDisplayName } from '@/lib/speaker-label';
 import { voiceprints, type VoiceLink } from '@/services/voiceprintService';
 
 /** One colour per speaker, shared by the timeline and the transcript. */
@@ -53,10 +54,6 @@ const MeetingSpeakersContext = createContext<MeetingSpeakersValue | null>(null);
 export function useMeetingSpeakers(): MeetingSpeakersValue | null {
   return useContext(MeetingSpeakersContext);
 }
-
-const DEFAULT_LABEL = /^Speaker (\d+)$/;
-/** Matches `OTHERS_SPEAKER` in `src-tauri/src/audio/diarization.rs`. */
-const OTHERS_LABEL = 'Others';
 
 export function MeetingSpeakersProvider({
   meetingId,
@@ -141,11 +138,7 @@ export function MeetingSpeakersProvider({
     return index < 0 ? undefined : SPEAKER_COLORS[index % SPEAKER_COLORS.length];
   }, [speakers]);
 
-  const displayName = useCallback((speaker: string) => {
-    if (speaker === OTHERS_LABEL) return t('Others');
-    const match = DEFAULT_LABEL.exec(speaker);
-    return match ? t('Speaker {number}', { number: match[1] }) : speaker;
-  }, [t]);
+  const displayName = useCallback((speaker: string) => speakerDisplayName(speaker, t), [t]);
 
   const speakerAt = useCallback((time: number) => {
     let next: SpeakerTurn | undefined;

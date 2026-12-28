@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { translate } from '@/lib/i18n';
 import { invoke as invokeTauri } from '@tauri-apps/api/core';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
+import { namedParticipants, summaryClipboardText, transcriptClipboardText } from '@/lib/clipboard-text';
 
 interface UseCopyOperationsProps {
   meeting: any;
@@ -67,23 +68,9 @@ export function useCopyOperations({
 
     console.log(`✅ Copying ${allTranscripts.length} transcripts to clipboard`);
 
-    const formatTime = (seconds: number | undefined, fallbackTimestamp: string): string => {
-      if (seconds === undefined) {
-        return fallbackTimestamp;
-      }
-      const totalSecs = Math.floor(seconds);
-      const mins = Math.floor(totalSecs / 60);
-      const secs = totalSecs % 60;
-      return `[${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}]`;
-    };
-
-    const header = `# Transcript of the Meeting: ${meeting.id} - ${meetingTitle ?? meeting.title}\n\n`;
-    const date = `## Date: ${new Date(meeting.created_at).toLocaleDateString()}\n\n`;
-    const fullTranscript = allTranscripts
-      .map(t => `${formatTime(t.audio_start_time, t.timestamp)} ${t.text}  `)
-      .join('\n');
-
-    await navigator.clipboard.writeText(header + date + fullTranscript);
+    await navigator.clipboard.writeText(
+      transcriptClipboardText(meetingTitle ?? meeting.title, meeting.created_at, allTranscripts),
+    );
     toast.success(translate('Transcript copied to clipboard'));
   }, [meeting, meetingTitle, fetchAllTranscripts]);
 
@@ -137,23 +124,10 @@ export function useCopyOperations({
         return;
       }
 
-      const header = `# Meeting Summary: ${meetingTitle}\n\n`;
-      const metadata = `**Meeting ID:** ${meeting.id}\n**Date:** ${new Date(meeting.created_at).toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      })}\n**Copied on:** ${new Date().toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      })}\n\n---\n\n`;
-
-      const fullMarkdown = header + metadata + summaryMarkdown;
-      await navigator.clipboard.writeText(fullMarkdown);
+      const participants = namedParticipants(await fetchAllTranscripts(meeting.id));
+      await navigator.clipboard.writeText(
+        summaryClipboardText(meetingTitle, meeting.created_at, participants, summaryMarkdown),
+      );
 
       console.log('✅ Successfully copied to clipboard!');
       toast.success(translate('Summary copied to clipboard'));
@@ -161,7 +135,7 @@ export function useCopyOperations({
       console.error('❌ Failed to copy summary:', error);
       toast.error(translate('Failed to copy summary'));
     }
-  }, [aiSummary, meetingTitle, meeting, blockNoteSummaryRef]);
+  }, [aiSummary, meetingTitle, meeting, blockNoteSummaryRef, fetchAllTranscripts]);
 
   return {
     handleCopyTranscript,

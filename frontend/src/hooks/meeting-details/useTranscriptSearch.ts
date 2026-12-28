@@ -2,13 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import type { TranscriptMatchDto } from '@/bindings/TranscriptMatchDto';
+import type { TranscriptSearchDto } from '@/bindings/TranscriptSearchDto';
 
-interface TranscriptMatch {
-  id: string;
-  /** Position in the paginated transcript, used to load the right page. */
-  offset: number;
-}
-
+const NO_WORDS: ReadonlySet<string> = new Set();
 const SEARCH_DEBOUNCE_MS = 250;
 
 /**
@@ -19,21 +16,24 @@ const SEARCH_DEBOUNCE_MS = 250;
 export function useTranscriptSearch({
   meetingId,
   initialQuery = '',
+  initialLine,
   jumpToTranscript,
   onJump,
 }: {
   meetingId: string;
   initialQuery?: string;
+  initialLine?: string | null;
   jumpToTranscript?: (id: string, offset: number) => Promise<string | null>;
   onJump: (id: string) => void;
 }) {
   const [query, setQuery] = useState(initialQuery);
-  const [matches, setMatches] = useState<TranscriptMatch[]>([]);
+  const [matches, setMatches] = useState<TranscriptMatchDto[]>([]);
+  const [words, setWords] = useState(NO_WORDS);
   const [index, setIndex] = useState(0);
   const [searching, setSearching] = useState(false);
   const requestRef = useRef(0);
 
-  const goTo = useCallback(async (match: TranscriptMatch | undefined) => {
+  const goTo = useCallback(async (match: TranscriptMatchDto | undefined) => {
     if (!match || !jumpToTranscript) return;
     const id = await jumpToTranscript(match.id, match.offset);
     if (id) onJump(id);
@@ -48,18 +48,22 @@ export function useTranscriptSearch({
     const trimmed = query.trim();
     if (!trimmed) {
       setMatches([]);
+      setWords(NO_WORDS);
       setIndex(0);
       setSearching(false);
       return;
     }
     setSearching(true);
     const timer = window.setTimeout(() => {
-      invoke<TranscriptMatch[]>('api_search_meeting_transcript', { meetingId, query: trimmed })
+      invoke<TranscriptSearchDto>('api_search_meeting_transcript', { meetingId, query: trimmed })
         .then((found) => {
           if (request !== requestRef.current) return;
-          setMatches(found);
-          setIndex(0);
-          void goTo(found[0]);
+          const asked = trimmed === initialQuery.trim() ? found.lines.findIndex((line) => line.id === initialLine) : -1;
+          const first = Math.max(0, asked);
+          setMatches(found.lines);
+          setWords(new Set(found.words));
+          setIndex(first);
+          void goTo(found.lines[first]);
         })
         .catch((error) => {
           console.error('Transcript search failed:', error);
@@ -83,6 +87,7 @@ export function useTranscriptSearch({
   return {
     query,
     setQuery,
+    words,
     matchCount: matches.length,
     /** 1-based position of the current match, 0 when there is none. */
     position: matches.length ? index + 1 : 0,

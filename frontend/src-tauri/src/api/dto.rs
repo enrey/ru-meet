@@ -10,21 +10,87 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Debug, Serialize, TS)]
-pub struct TranscriptSearchResult {
-    pub id: String,
-    pub title: String,
-    #[serde(rename = "matchContext")]
-    pub match_context: String,
-    pub timestamp: String,
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySearchDto {
+    pub words: Vec<String>,
+    pub corrected: Option<String>,
+    pub scattered: bool,
+    pub meetings: Vec<FoundMeetingDto>,
 }
 
-impl From<storage::TranscriptSearchResult> for TranscriptSearchResult {
-    fn from(result: storage::TranscriptSearchResult) -> Self {
+#[derive(Debug, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundMeetingDto {
+    pub id: String,
+    pub in_title: bool,
+    pub speakers: Vec<String>,
+    pub lines: Vec<FoundLineDto>,
+    pub summary: Vec<FoundSummaryLineDto>,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct FoundLineDto {
+    pub id: String,
+    pub text: String,
+    pub speaker: Option<String>,
+    pub start: Option<f64>,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct FoundSummaryLineDto {
+    pub section: String,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct TranscriptSearchDto {
+    pub words: Vec<String>,
+    pub lines: Vec<TranscriptMatchDto>,
+}
+
+#[derive(Debug, Serialize, TS)]
+pub struct TranscriptMatchDto {
+    pub id: String,
+    #[ts(type = "number")]
+    pub offset: i64,
+}
+
+impl From<storage::LibrarySearch> for LibrarySearchDto {
+    fn from(found: storage::LibrarySearch) -> Self {
         Self {
-            id: result.id,
-            title: result.title,
-            match_context: result.match_context,
-            timestamp: result.timestamp,
+            words: found.words,
+            corrected: found.corrected,
+            scattered: found.scattered,
+            meetings: found.meetings.into_iter().map(FoundMeetingDto::from).collect(),
+        }
+    }
+}
+
+impl From<storage::FoundMeeting> for FoundMeetingDto {
+    fn from(meeting: storage::FoundMeeting) -> Self {
+        Self {
+            id: meeting.id,
+            in_title: meeting.in_title,
+            speakers: meeting.speakers,
+            lines: meeting
+                .lines
+                .into_iter()
+                .map(|line| FoundLineDto { id: line.id, text: line.text, speaker: line.speaker, start: line.start })
+                .collect(),
+            summary: meeting
+                .summary
+                .into_iter()
+                .map(|line| FoundSummaryLineDto { section: line.section, text: line.text })
+                .collect(),
+        }
+    }
+}
+
+impl From<storage::TranscriptSearch> for TranscriptSearchDto {
+    fn from(found: storage::TranscriptSearch) -> Self {
+        Self {
+            words: found.words,
+            lines: found.lines.into_iter().map(|(id, offset)| TranscriptMatchDto { id, offset }).collect(),
         }
     }
 }
@@ -206,15 +272,21 @@ mod tests {
             serde_json::to_string(&details).unwrap(),
             r#"{"id":"m","title":"T","created_at":"c","updated_at":"u","transcripts":[{"id":"t","text":"x","timestamp":"00:00:01","audio_start_time":1.0,"speaker":"A","word_starts":[1.0,null]}]}"#
         );
-        let found = TranscriptSearchResult::from(storage::TranscriptSearchResult {
-            id: "m".into(),
-            title: "T".into(),
-            match_context: "…".into(),
-            timestamp: "t".into(),
+        let found = LibrarySearchDto::from(storage::LibrarySearch {
+            words: vec!["w".into()],
+            corrected: None,
+            scattered: false,
+            meetings: vec![storage::FoundMeeting {
+                id: "m".into(),
+                in_title: true,
+                speakers: vec!["A".into()],
+                lines: vec![storage::FoundLine { id: "t".into(), text: "x".into(), speaker: None, start: Some(1.0) }],
+                summary: vec![storage::FoundSummaryLine { section: "S".into(), text: "y".into() }],
+            }],
         });
         assert_eq!(
             serde_json::to_string(&found).unwrap(),
-            r#"{"id":"m","title":"T","matchContext":"…","timestamp":"t"}"#
+            r#"{"words":["w"],"corrected":null,"scattered":false,"meetings":[{"id":"m","inTitle":true,"speakers":["A"],"lines":[{"id":"t","text":"x","speaker":null,"start":1.0}],"summary":[{"section":"S","text":"y"}]}]}"#
         );
         let config = CustomOpenAIConfigDto::from(storage::CustomOpenAIConfig {
             endpoint: "e".into(),

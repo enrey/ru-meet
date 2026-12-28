@@ -84,6 +84,7 @@ pub struct ImportResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportError {
     pub error: String,
+    pub source_path: String,
 }
 
 /// Warning emitted during import (non-fatal)
@@ -336,6 +337,17 @@ pub async fn start_import<R: Runtime>(
     model: Option<String>,
     provider: Option<String>,
 ) -> Result<ImportResult> {
+    queue_import(app, source_path, title, language, model, provider).await
+}
+
+fn queue_import<R: Runtime>(
+    app: AppHandle<R>,
+    source_path: String,
+    title: String,
+    language: Option<String>,
+    model: Option<String>,
+    provider: Option<String>,
+) -> impl std::future::Future<Output = Result<ImportResult>> {
     let task = crate::tasks::Task::register(crate::tasks::Action::Import {
         source: source_path.clone(),
         title: title.clone(),
@@ -354,7 +366,6 @@ pub async fn start_import<R: Runtime>(
         }
         result
     })
-    .await
 }
 
 async fn start_import_job<R: Runtime>(
@@ -373,7 +384,7 @@ async fn start_import_job<R: Runtime>(
     let result = run_import(
         app.clone(),
         &log,
-        source_path,
+        source_path.clone(),
         title,
         language,
         model,
@@ -395,7 +406,8 @@ async fn start_import_job<R: Runtime>(
                     "meeting_id": res.meeting_id,
                     "title": res.title,
                     "segments_count": res.segments_count,
-                    "duration_seconds": res.duration_seconds
+                    "duration_seconds": res.duration_seconds,
+                    "source_path": source_path
                 }),
             );
         }
@@ -409,6 +421,7 @@ async fn start_import_job<R: Runtime>(
                 "import-error",
                 ImportError {
                     error: e.to_string(),
+                    source_path,
                 },
             );
         }
@@ -642,45 +655,60 @@ fn write_import_metadata(
     Ok(())
 }
 
-/// Select an audio file and validate it
 #[tauri::command]
-pub async fn select_and_validate_audio_command<R: Runtime>(
+pub async fn select_audio_files_command<R: Runtime>(
     app: AppHandle<R>,
-) -> Result<Option<AudioFileInfo>, String> {
-    info!("Opening file dialog for audio import");
-
-    let app_clone = app.clone();
-    let file_path = tokio::task::spawn_blocking(move || {
-        app_clone
-            .dialog()
+) -> Result<Vec<String>, String> {
+    let picked = tokio::task::spawn_blocking(move || {
+        app.dialog()
             .file()
-            .add_filter(
-                "Audio Files",
-                &AUDIO_EXTENSIONS.iter().map(|s| *s).collect::<Vec<_>>(),
-            )
-            .blocking_pick_file()
+            .add_filter("Audio Files", AUDIO_EXTENSIONS)
+            .blocking_pick_files()
     })
     .await
-    .map_err(|e| format!("File dialog task failed: {}", e))?;
+    .map_err(|error| format!("File dialog task failed: {error}"))?;
+    Ok(picked
+        .unwrap_or_default()
+        .into_iter()
+        .map(|path| path.to_string())
+        .collect())
+}
 
-    match file_path {
-        Some(path) => {
-            let path_str = path.to_string();
-            info!("User selected: {}", path_str);
+fn import_title(source_path: &str) -> String {
+    Path::new(source_path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.trim().is_empty())
+        .unwrap_or("Imported Audio")
+        .to_string()
+}
 
-            match validate_audio_file(Path::new(&path_str)) {
-                Ok(info) => Ok(Some(info)),
-                Err(e) => {
-                    error!("Validation failed: {}", e);
-                    Err(e.to_string())
-                }
+#[tauri::command]
+pub async fn queue_import_audio_command<R: Runtime>(
+    app: AppHandle<R>,
+    source_paths: Vec<String>,
+    language: Option<String>,
+    model: Option<String>,
+    provider: Option<String>,
+) -> Result<usize, String> {
+    let queued = source_paths.len();
+    for source_path in source_paths {
+        let title = import_title(&source_path);
+        let import = queue_import(
+            app.clone(),
+            source_path,
+            title,
+            language.clone(),
+            model.clone(),
+            provider.clone(),
+        );
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = import.await {
+                error!("Queued import failed: {error}");
             }
-        }
-        None => {
-            info!("User cancelled file selection");
-            Ok(None)
-        }
+        });
     }
+    Ok(queued)
 }
 
 /// Validate an audio file from a given path (for drag-drop)
@@ -738,6 +766,12 @@ mod tests {
         assert!(AUDIO_EXTENSIONS.contains(&"wav"));
         assert!(AUDIO_EXTENSIONS.contains(&"mp3"));
         assert!(!AUDIO_EXTENSIONS.contains(&"txt"));
+    }
+
+    #[test]
+    fn a_queued_import_is_titled_by_its_file_name() {
+        assert_eq!(import_title("records/Интервью 1.final.mp3"), "Интервью 1.final");
+        assert_eq!(import_title(""), "Imported Audio");
     }
 
     #[test]

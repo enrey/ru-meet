@@ -6,6 +6,7 @@ import { Check, Copy, Pause, Play } from 'lucide-react';
 import { TranscriptSegmentData } from '@/types';
 import { formatPlaybackTime, useMeetingPlayback, type PlaybackControls } from '@/contexts/MeetingPlaybackContext';
 import { useI18n } from '@/lib/i18n';
+import { highlightWords } from '@/lib/highlight-words';
 import { lastStartingBy, setSpokenWord, usePlaybackFrames, wordsIn, wordWeight, type TextWord } from '@/lib/spoken-word-highlight';
 import { SpeakerAvatar, SpeakerName } from './SpeakerName';
 
@@ -137,23 +138,7 @@ function useTranscriptKaraoke(playback: PlaybackControls | null, segments: Trans
   });
 }
 
-/** `text` with every case-insensitive occurrence of `query` wrapped in <mark>. */
-function highlightMatches(text: string, query: string | undefined): React.ReactNode {
-  const needle = query?.trim().toLowerCase();
-  if (!needle) return text;
-  const haystack = text.toLowerCase();
-  if (haystack.length !== text.length) return text;
-  const parts: React.ReactNode[] = [];
-  let from = 0;
-  for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length)) {
-    if (at > from) parts.push(text.slice(from, at));
-    parts.push(<mark key={at} className="rounded-sm bg-yellow-200 px-0.5 text-inherit">{text.slice(at, at + needle.length)}</mark>);
-    from = at + needle.length;
-  }
-  if (from === 0) return text;
-  parts.push(text.slice(from));
-  return parts;
-}
+const NO_WORDS: ReadonlySet<string> = new Set();
 
 function cleanText(text: string, silence: string): string {
   const cleaned = text.replace(/\b(uh|um|er|ah|hmm|hm|eh|oh)\b[,\s]*/gi, ' ').replace(/\s+/g, ' ').trim();
@@ -168,7 +153,7 @@ const TurnRow = memo(function TurnRow({
   canPlay,
   onPlay,
   onPause,
-  highlightQuery,
+  highlightedWords = NO_WORDS,
 }: {
   turn: Turn;
   /** The line playing now, when it belongs to this turn. */
@@ -179,7 +164,7 @@ const TurnRow = memo(function TurnRow({
   canPlay: boolean;
   onPlay: (time?: number) => void;
   onPause: () => void;
-  highlightQuery?: string;
+  highlightedWords?: ReadonlySet<string>;
 }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
@@ -246,7 +231,7 @@ const TurnRow = memo(function TurnRow({
                     playing ? 'bg-indigo-50 text-slate-950' : target ? 'bg-indigo-50 ring-1 ring-indigo-300' : ''
                   }`}
                 >
-                  {highlightMatches(cleanText(segment.text, silence), highlightQuery)}
+                  {highlightWords(cleanText(segment.text, silence), highlightedWords)}
                 </span>
               </span>
             );
@@ -292,7 +277,7 @@ export function MeetingTranscript({
   onLoadMore,
   onLoadPrevious,
   scrollTarget,
-  highlightQuery,
+  highlightedWords = NO_WORDS,
 }: {
   segments: TranscriptSegmentData[];
   hasMore?: boolean;
@@ -302,7 +287,7 @@ export function MeetingTranscript({
   onLoadMore?: () => void;
   onLoadPrevious?: () => void;
   scrollTarget?: TranscriptScrollTarget | null;
-  highlightQuery?: string;
+  highlightedWords?: ReadonlySet<string>;
 }) {
   const { t } = useI18n();
   const playback = useMeetingPlayback();
@@ -428,7 +413,7 @@ export function MeetingTranscript({
                 canPlay={canPlay}
                 onPlay={play}
                 onPause={pause}
-                highlightQuery={highlightQuery}
+                highlightedWords={highlightedWords}
               />
             </div>
           );

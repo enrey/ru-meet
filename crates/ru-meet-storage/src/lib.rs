@@ -9,6 +9,7 @@ mod migrate;
 pub mod models;
 mod records;
 pub mod repositories;
+mod search;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod types;
