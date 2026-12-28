@@ -114,28 +114,3 @@ export function RecapModelSelect({ id, recap }: { id: string; recap: ReturnType<
     </Select>
   );
 }
-
-export function RecapModelSettings() {
-  const { t } = useI18n();
-  const recap = useRecapModel();
-
-  return (
-    <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h3 className="text-lg font-semibold text-slate-900 mb-2">{t('Recap Model')}</h3>
-          <p className="text-sm text-slate-600">{t('The model that writes recaps from a scenario. You can also change it right before generating.')}</p>
-          {recap.choice.model === 'external' && (
-            <p className="mt-2 text-xs text-slate-500">{t('Source texts will be sent to the configured OpenAI-compatible server.')}</p>
-          )}
-          {!recap.loading && !recap.ready && (
-            <p className="mt-2 text-xs text-amber-700">{t('Install a built-in model or set up the external server in the Summary section.')}</p>
-          )}
-        </div>
-        <div className="w-full shrink-0 sm:w-72">
-          <RecapModelSelect id="recap-model" recap={recap} />
-        </div>
-      </div>
-    </div>
-  );
-}

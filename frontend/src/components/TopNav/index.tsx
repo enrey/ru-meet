@@ -13,6 +13,7 @@ import { useI18n } from '@/lib/i18n';
 import { setTheme, useTheme } from '@/lib/theme';
 import { formatRecordingClock } from '@/lib/recordingClock';
 import { RecordingHeaderControl } from '@/components/RecordingHeaderControl';
+import { SystemMonitor } from '@/components/SystemMonitor';
 import Logo from '../Logo';
 import { exitCompactWindow, useCompactWindow } from '@/lib/compactWindow';
 
@@ -153,6 +154,7 @@ export default function TopNav() {
         <RecordingHeaderControl />
         {!compact && (
           <>
+        <SystemMonitor />
         <IconButton
           label={theme === 'dark' ? t('Light theme') : t('Dark theme')}
           onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}

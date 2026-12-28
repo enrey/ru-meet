@@ -4,10 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { ModelConfig, ModelSettingsModal } from '@/components/ModelSettingsModal';
-import { SummaryLanguageSettings } from '@/components/SummaryLanguageSettings';
 import { OpenAICompatibleSettings, type OpenAICompatibleConnection } from '@/components/OpenAICompatibleSettings';
-import { Switch } from './ui/switch';
-import { useConfig } from '@/contexts/ConfigContext';
 import { translate, useI18n } from '@/lib/i18n';
 
 interface SummaryModelSettingsProps {
@@ -24,7 +21,6 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
     ollamaEndpoint: null
   });
 
-  const { isAutoSummary, toggleIsAutoSummary } = useConfig();
   const { t } = useI18n();
 
   const fetchModelConfig = useCallback(async () => {
@@ -134,18 +130,6 @@ export function SummaryModelSettings({ refetchTrigger }: SummaryModelSettingsPro
           showTitle={false}
         />
       </div>
-
-      <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-lg font-semibold text-slate-900 mb-2">{t('Auto Summary')}</h3>
-            <p className="text-sm text-slate-600">{t('Automatically generate a summary when a meeting ends')}</p>
-          </div>
-          <Switch checked={isAutoSummary} onCheckedChange={toggleIsAutoSummary} />
-        </div>
-      </div>
-
-      <SummaryLanguageSettings />
 
       <OpenAICompatibleSettings onConnectionChange={setCustomServer} />
     </div>

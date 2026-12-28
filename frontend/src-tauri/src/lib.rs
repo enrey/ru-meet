@@ -40,6 +40,7 @@ pub mod console_utils;
 pub mod database;
 pub mod gigaam_engine;
 pub mod gigaam_onnx;
+mod transcribe_cpp;
 pub mod groq;
 pub mod i18n;
 mod link_import;
@@ -64,6 +65,7 @@ pub use audio::tts::server::run_if_requested as run_tts_server;
 pub use background_worker::run_if_requested as run_background_worker;
 pub mod state;
 pub mod summary;
+mod system_load;
 mod tasks;
 pub mod tray;
 mod tray_badge;
@@ -575,6 +577,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             i18n::set_ui_language,
+            system_load::get_system_load,
             tasks::get_tasks,
             tasks::retry_task,
             tasks::dismiss_task,

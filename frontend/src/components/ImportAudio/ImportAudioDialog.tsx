@@ -40,6 +40,7 @@ import { useRouter } from 'next/navigation';
 import { useSidebar } from '../Sidebar/SidebarProvider';
 import { LANGUAGES } from '@/constants/languages';
 import { useTranscriptionModels, ModelOption } from '@/hooks/useTranscriptionModels';
+import { gigaamModel } from '@/lib/gigaam-models';
 import { translate, useI18n } from '@/lib/i18n';
 
 
@@ -444,7 +445,7 @@ export function ImportAudioDialog({
                             <span className="text-sm font-medium">{t('Language')}</span>
                           </div>
                           <p className="text-xs text-muted-foreground">
-                            {isGigaAMModel ? t('GigaAM v3 recognizes Russian speech only.') : t("Language selection isn't supported for Parakeet. It always uses automatic detection.")}
+                            {isGigaAMModel ? t(gigaamModel(selectedModel?.name).languages) : t("Language selection isn't supported for Parakeet. It always uses automatic detection.")}
                           </p>
                         </div>
                       )}

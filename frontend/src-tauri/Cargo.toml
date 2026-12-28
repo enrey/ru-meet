@@ -192,6 +192,9 @@ ts-rs = { version = "12", features = ["chrono-impl", "no-serde-warnings"] }
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "=2.4.4"
 
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+nvml-wrapper = "0.11"
+
 # macOS-specific dependencies with Metal GPU acceleration
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri = { version = "2.11.5", features = ["devtools", "protocol-asset", "macos-private-api", "tray-icon"] }

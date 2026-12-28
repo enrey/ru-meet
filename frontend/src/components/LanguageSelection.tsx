@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Globe } from 'lucide-react';
 import { toast } from 'sonner';
 import { useConfig } from '@/contexts/ConfigContext';
+import { gigaamModel } from '@/lib/gigaam-models';
 import { useI18n } from '@/lib/i18n';
 
 export interface Language {
@@ -117,6 +118,7 @@ interface LanguageSelectionProps {
   selectedLanguage: string;
   onLanguageChange: (language: string) => void;
   disabled?: boolean;
+  model?: string;
   provider?: 'localWhisper' | 'parakeet' | 'gigaam' | 'deepgram' | 'elevenLabs' | 'groq' | 'openai';
 }
 
@@ -124,7 +126,8 @@ export function LanguageSelection({
   selectedLanguage,
   onLanguageChange,
   disabled = false,
-  provider = 'localWhisper'
+  provider = 'localWhisper',
+  model
 }: LanguageSelectionProps) {
   const [saving, setSaving] = useState(false);
   const { setSelectedLanguage } = useConfig();
@@ -197,7 +200,7 @@ export function LanguageSelection({
         )}
         {isGigaAM && (
           <div className="mt-2 rounded-md bg-indigo-50 p-2 text-indigo-800">
-            <p className="text-xs">{t('GigaAM v3 supports Russian speech only.')}</p>
+            <p className="text-xs">{t(gigaamModel(model).languages)}</p>
           </div>
         )}
 

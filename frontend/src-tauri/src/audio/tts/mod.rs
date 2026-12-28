@@ -7,7 +7,7 @@
 //! `<app data>/tts-runtime/`; `install.rs` downloads both.
 
 pub mod commands;
-mod install;
+pub(crate) mod install;
 mod llama_ffi;
 pub(crate) mod expression;
 mod higgs;

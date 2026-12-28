@@ -24,6 +24,7 @@ use crate::recording_folders::{
     RecordingLibraryDto,
 };
 use crate::summary::task_marks::SummaryTaskMarkDto;
+use crate::system_load::{AppLoadDto, GpuLoadDto, SystemLoadDto};
 
 /// Every exported type with its generated file; a new DTO goes here.
 fn generated() -> Vec<(PathBuf, String)> {
@@ -34,6 +35,7 @@ fn generated() -> Vec<(PathBuf, String)> {
     }
     let cfg = Config::new();
     vec![
+        file::<AppLoadDto>(&cfg),
         file::<AssignmentSourceDto>(&cfg),
         file::<CustomOpenAIConfigDto>(&cfg),
         file::<FolderAssignmentDto>(&cfg),
@@ -42,6 +44,7 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<FoundLineDto>(&cfg),
         file::<FoundMeetingDto>(&cfg),
         file::<FoundSummaryLineDto>(&cfg),
+        file::<GpuLoadDto>(&cfg),
         file::<InterruptedLineDto>(&cfg),
         file::<InterruptedRecordingDto>(&cfg),
         file::<LibrarySearchDto>(&cfg),
@@ -61,6 +64,7 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<SourceKindDto>(&cfg),
         file::<SpeakerProfileLinkDto>(&cfg),
         file::<SummaryTaskMarkDto>(&cfg),
+        file::<SystemLoadDto>(&cfg),
         file::<TranscriptMatchDto>(&cfg),
         file::<TranscriptSearchDto>(&cfg),
         file::<VoiceProfileDto>(&cfg),

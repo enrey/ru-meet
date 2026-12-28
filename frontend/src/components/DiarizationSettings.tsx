@@ -142,7 +142,7 @@ export function DiarizationSettings() {
             <div className="h-16 animate-pulse rounded-lg bg-slate-100" />
           </div>
         ) : (
-          <div className="grid gap-2">
+          <div className="grid grid-cols-1 gap-2">
             {(Object.entries(DIARIZATION_MODELS) as Array<[DiarizationEngineId, (typeof DIARIZATION_MODELS)[DiarizationEngineId]]>).map(([id, model]) => {
               const selected = settings.engine === id;
               const ready = modelStatuses[id] ?? false;

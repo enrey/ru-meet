@@ -5,7 +5,6 @@ import { TranscriptModelProps } from '@/components/TranscriptSettings';
 import { SelectedDevices } from '@/components/DeviceSelection';
 import { configService, ModelConfig } from '@/services/configService';
 import { invoke } from '@tauri-apps/api/core';
-import { BetaFeatures, BetaFeatureKey, loadBetaFeatures, saveBetaFeatures } from '@/types/betaFeatures';
 import { normalizeAudioDevicePreferences } from '@/lib/audioDevicePreferences';
 import { DEFAULT_GIGAAM_MODEL, DEFAULT_TRANSCRIPTION_PROVIDER } from '@/constants/modelDefaults';
 import { translate } from '@/lib/i18n';
@@ -60,9 +59,6 @@ interface ConfigContextType {
 
   showConfidenceIndicator: boolean;
   toggleConfidenceIndicator: (checked: boolean) => void;
-
-  betaFeatures: BetaFeatures;
-  toggleBetaFeature: (featureKey: BetaFeatureKey, enabled: boolean) => void;
 
   models: OllamaModel[];
   modelOptions: Record<ModelConfig['provider'], string[]>;
@@ -147,10 +143,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       .then(setisAutoSummary)
       .catch((error) => console.warn('Could not read the auto-summary setting:', error));
   }, []);
-
-  const [betaFeatures, setBetaFeatures] = useState<BetaFeatures>(() => {
-    return loadBetaFeatures();
-  });
 
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings | null>(null);
   const [storageLocations, setStorageLocations] = useState<StorageLocations | null>(null);
@@ -363,14 +355,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     });
   }, [])
 
-  const toggleBetaFeature = useCallback((featureKey: BetaFeatureKey, enabled: boolean) => {
-    setBetaFeatures(prev => {
-      const updated = { ...prev, [featureKey]: enabled };
-      saveBetaFeatures(updated);
-      return updated;
-    });
-  }, []);
-
   const updateProviderApiKey = useCallback((provider: string, apiKey: string | null) => {
     setProviderApiKeys(prev => ({ ...prev, [provider]: apiKey }));
   }, []);
@@ -453,8 +437,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     setSelectedLanguage: handleSetSelectedLanguage,
     showConfidenceIndicator,
     toggleConfidenceIndicator,
-    betaFeatures,
-    toggleBetaFeature,
     models,
     modelOptions,
     error,
@@ -476,8 +458,6 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
     handleSetSelectedLanguage,
     showConfidenceIndicator,
     toggleConfidenceIndicator,
-    betaFeatures,
-    toggleBetaFeature,
     models,
     modelOptions,
     error,

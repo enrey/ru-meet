@@ -1,9 +1,6 @@
 'use client';
 
 import { createContext, useContext, useCallback, ReactNode } from 'react';
-import { useConfig } from './ConfigContext';
-import { toast } from 'sonner';
-import { translate } from '@/lib/i18n';
 
 interface ImportDialogContextType {
   openImportDialog: (filePath?: string | null) => void;
@@ -23,18 +20,9 @@ interface ImportDialogProviderProps {
 }
 
 export function ImportDialogProvider({ children, onOpen }: ImportDialogProviderProps) {
-  const { betaFeatures } = useConfig();
-
   const openImportDialog = useCallback((filePath?: string | null) => {
-    if (!betaFeatures.importAudio) {
-      toast.error(translate('Beta feature disabled'), {
-        description: translate('Enable "Import Audio" in Settings > Beta to use this feature.')
-      });
-      return;
-    }
-
     onOpen(filePath);
-  }, [onOpen, betaFeatures]);
+  }, [onOpen]);
 
   return (
     <ImportDialogContext.Provider value={{ openImportDialog }}>

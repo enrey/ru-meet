@@ -603,7 +603,7 @@ export function VoiceoverEditor({
               <p>{t('Could not play block audio')}</p>
               <p className="break-words text-xs">{t(blockAudioError)}</p>
               {blockAudioError === 'Recap speech is turned off or not installed' && (
-                <Link href="/settings#recaps" className="text-xs underline">{t('Open reading aloud settings')}</Link>
+                <Link href="/settings#general" className="text-xs underline">{t('Open reading aloud settings')}</Link>
               )}
             </div>
           )}

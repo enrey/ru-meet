@@ -339,7 +339,7 @@ async fn install_runtime<R: Runtime>(
 
 /// Unpack into a staging directory next to `runtime_dir` and swap it in
 /// only once `executable` is there.
-fn unpack_runtime(
+pub(crate) fn unpack_runtime(
     archive: &Path,
     name: &str,
     runtime_dir: &Path,
@@ -410,7 +410,7 @@ fn extract(
 
 /// Stream `url` into `destination`, checking the size and, when given, the
 /// SHA-256 before the file takes its real name.
-pub(super) async fn download(
+pub(crate) async fn download(
     client: &reqwest::Client,
     url: &str,
     destination: &Path,

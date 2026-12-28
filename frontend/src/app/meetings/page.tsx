@@ -13,7 +13,6 @@ import { ConfirmationModal } from '@/components/ConfirmationModel/confirmation-m
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
 import { VisuallyHidden } from '@/components/ui/visually-hidden';
 import { useImportDialog } from '@/contexts/ImportDialogContext';
-import { useConfig } from '@/contexts/ConfigContext';
 import { useRecordingState } from '@/contexts/RecordingStateContext';
 import { TASK_KIND_LABELS, useTasks, type BackgroundTask } from '@/contexts/TasksContext';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -455,7 +454,6 @@ export default function MeetingsLibraryPage() {
   } = useSidebar();
   const { isRecording } = useRecordingState();
   const { openImportDialog } = useImportDialog();
-  const { betaFeatures } = useConfig();
   const { tasks, refresh: refreshTasks } = useTasks();
   const matchingVoices = tasks.some((task) => task.kind === 'voice-match' && !task.finishedAt);
   const [startingMatch, setStartingMatch] = useState(false);
@@ -651,16 +649,14 @@ export default function MeetingsLibraryPage() {
           <h1 className="max-w-full truncate text-xl font-bold uppercase tracking-tight text-slate-900">{selected.name}</h1>
           <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-sm font-semibold tabular-nums text-slate-600">{shownCount}</span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {betaFeatures.importAudio && (
-              <button
-                type="button"
-                onClick={() => openImportDialog()}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13px] font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
-              >
-                <Upload className="h-4 w-4" />
-                {t('Import Audio')}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => openImportDialog()}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-[13px] font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+            >
+              <Upload className="h-4 w-4" />
+              {t('Import Audio')}
+            </button>
             <button
               type="button"
               onClick={() => void identifySpeakers()}

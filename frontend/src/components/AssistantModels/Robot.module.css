@@ -1,0 +1,57 @@
+.robot { overflow: visible; }
+.robot :global([data-part]) { cursor: pointer; }
+.robot * { transform-box: fill-box; }
+
+.float { animation: float 6s ease-in-out infinite; }
+.earLeft, .earRight, .brain, .eyes, .mouth, .handLeft, .handRight { transition: transform .35s cubic-bezier(.2, .8, .2, 1), filter .35s; }
+.earLeft { transform-origin: 100% 55%; }
+.earRight { transform-origin: 0% 55%; }
+.brain { transform-origin: 50% 100%; }
+.mouth { transform-origin: 50% 0%; }
+.handLeft { transform-origin: 40% 90%; }
+.handRight { transform-origin: 60% 90%; }
+
+.eyeSmile, .eyeOpen, .tongue, .waves, .halo, .pencil { transition: opacity .25s; }
+.eyeOpen, .tongue, .waves, .halo, .pencil { opacity: 0; }
+.eyeSmile { transform-origin: 50% 60%; animation: blink 5.5s infinite; }
+.circuit { stroke-dasharray: 7 9; stroke-dashoffset: 0; opacity: 0; transition: opacity .25s; }
+.pupils { transform-origin: 50% 50%; }
+
+.on.earLeft { animation: wiggleLeft .7s ease-in-out infinite; filter: brightness(1.15); }
+.on.earRight { animation: wiggleRight .7s ease-in-out infinite; filter: brightness(1.15); }
+.on .waves { opacity: 1; }
+.on .waves path { animation: wave 1.2s ease-out infinite; }
+.on .waves path:nth-child(2) { animation-delay: .25s; }
+
+.on.brain { animation: think 1.6s ease-in-out infinite; filter: brightness(1.12) saturate(1.25) drop-shadow(0 0 14px #c084fc); }
+.on .halo, .on .circuit { opacity: 1; }
+.on .circuit { animation: flow .8s linear infinite; }
+
+.on .eyeSmile { opacity: 0; animation: none; }
+.on .eyeOpen { opacity: 1; }
+.on .pupils { animation: look 2.4s ease-in-out infinite; }
+
+.on.mouth { animation: talk .9s ease-in-out infinite; }
+.on .tongue { opacity: 1; }
+
+.on.handLeft { animation: tap .6s ease-in-out infinite; }
+.on.handRight { animation: write .8s ease-in-out infinite; }
+.on .pencil { opacity: 1; }
+
+@keyframes float { 50% { transform: translateY(-5px); } }
+@keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.12); } }
+@keyframes wiggleLeft { 0%, 100% { transform: rotate(0) translateX(-3px); } 30% { transform: rotate(-11deg) translateX(-8px); } 65% { transform: rotate(7deg) translateX(-5px); } }
+@keyframes wiggleRight { 0%, 100% { transform: rotate(0) translateX(3px); } 30% { transform: rotate(11deg) translateX(8px); } 65% { transform: rotate(-7deg) translateX(5px); } }
+@keyframes wave { 0% { opacity: 0; } 40% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes think { 50% { transform: scale(1.05); } }
+@keyframes flow { to { stroke-dashoffset: -32; } }
+@keyframes look { 0%, 100% { transform: translateX(-9px); } 50% { transform: translateX(9px); } }
+@keyframes talk { 0%, 100% { transform: scaleY(1.15); } 25% { transform: scaleY(1.95); } 50% { transform: scaleY(1.35); } 75% { transform: scaleY(1.8); } }
+@keyframes tap { 50% { transform: translateY(-7px); } }
+@keyframes write { 0%, 100% { transform: translate(0, -4px) rotate(-3deg); } 50% { transform: translate(-7px, -9px) rotate(4deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .robot, .robot * { animation: none !important; transition: none !important; }
+  .on .waves path { opacity: 1; }
+  .on.mouth { transform: scaleY(1.7); }
+}

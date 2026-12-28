@@ -258,7 +258,7 @@ pub async fn ensure_transcription_model_available<R: Runtime>(
         Ok(())
     } else {
         Err(format!(
-            "Speech recognition model '{model}' is not downloaded. Download it in Settings › Transcription."
+            "Speech recognition model '{model}' is not downloaded. Download it in Settings › General."
         ))
     }
 }

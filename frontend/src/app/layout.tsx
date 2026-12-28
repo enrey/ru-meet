@@ -14,10 +14,9 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { RecordingStateProvider } from '@/contexts/RecordingStateContext'
 import { OllamaDownloadProvider } from '@/contexts/OllamaDownloadContext'
 import { TranscriptProvider } from '@/contexts/TranscriptContext'
-import { ConfigProvider, useConfig } from '@/contexts/ConfigContext'
+import { ConfigProvider } from '@/contexts/ConfigContext'
 import { OnboardingProvider, useOnboarding } from '@/contexts/OnboardingContext'
 import { OnboardingFlow } from '@/components/onboarding'
-import { loadBetaFeatures } from '@/types/betaFeatures'
 import { DownloadProgressToastProvider } from '@/components/shared/DownloadProgressToast'
 import { UpdateCheckProvider } from '@/components/UpdateCheckProvider'
 import { RecordingPostProcessingProvider } from '@/contexts/RecordingPostProcessingProvider'
@@ -30,30 +29,6 @@ import { I18nProvider, getLocale, translate as t } from '@/lib/i18n'
 import { THEME_INIT_SCRIPT, useTheme } from '@/lib/theme'
 
 
-
-function ConditionalImportDialog({
-  showImportDialog,
-  handleImportDialogClose,
-  importFilePaths,
-}: {
-  showImportDialog: boolean;
-  handleImportDialogClose: (open: boolean) => void;
-  importFilePaths: string[];
-}) {
-  const { betaFeatures } = useConfig();
-
-  if (!betaFeatures.importAudio) {
-    return null;
-  }
-
-  return (
-    <ImportAudioDialog
-      open={showImportDialog}
-      onOpenChange={handleImportDialogClose}
-      preselectedFiles={importFilePaths}
-    />
-  );
-}
 
 /** First-run flow replayed on demand (Shift+click on Settings). */
 function OnboardingPreview() {
@@ -146,15 +121,6 @@ export default function RootLayout({
   }, [databaseStartupError, showOnboarding]);
 
   const handleFileDrop = useCallback((paths: string[]) => {
-    const betaFeatures = loadBetaFeatures();
-
-    if (!betaFeatures.importAudio) {
-      toast.error(t('Beta feature disabled'), {
-        description: t('Enable "Import Audio" in Settings > Beta to use this feature.')
-      });
-      return;
-    }
-
     const audioFiles = paths.filter(p => {
       const ext = p.split('.').pop()?.toLowerCase();
       return !!ext && isAudioExtension(ext);
@@ -183,9 +149,7 @@ export default function RootLayout({
 
     const setupListeners = async () => {
       const unlistenDragEnter = await listen('tauri://drag-enter', () => {
-        if (loadBetaFeatures().importAudio) {
-          setShowDropOverlay(true);
-        }
+        setShowDropOverlay(true);
       });
       if (cleanedUpRef.current) {
         unlistenDragEnter();
@@ -278,10 +242,10 @@ export default function RootLayout({
                                 </TranscriptRecoveryProvider>
                               )}
                               <ImportDropOverlay visible={showDropOverlay} />
-                              <ConditionalImportDialog
-                                showImportDialog={showImportDialog}
-                                handleImportDialogClose={handleImportDialogClose}
-                                importFilePaths={importFilePaths}
+                              <ImportAudioDialog
+                                open={showImportDialog}
+                                onOpenChange={handleImportDialogClose}
+                                preselectedFiles={importFilePaths}
                               />
                             </ImportDialogProvider>
                           </RecordingPostProcessingProvider>

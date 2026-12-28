@@ -146,15 +146,28 @@ pub enum ActiveProvider {
         reason: String,
         assignments: Vec<ProviderAssignment>,
     },
+    Ggml {
+        label: &'static str,
+    },
 }
 
 impl ActiveProvider {
+    pub(crate) fn from_ggml_backend(backend: &str) -> Self {
+        let label = match backend.to_ascii_lowercase() {
+            name if name.starts_with("vulkan") => "GPU (Vulkan)",
+            name if name.starts_with("metal") || name.starts_with("mtl") => "GPU (Metal)",
+            _ => "CPU",
+        };
+        Self::Ggml { label }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             ActiveProvider::Accelerated { accelerator, .. } => accelerator.label(),
             ActiveProvider::Hybrid { accelerator, .. } => accelerator.hybrid_label(),
             ActiveProvider::Cpu { .. } => "CPU",
             ActiveProvider::Unknown { .. } => "Unknown",
+            ActiveProvider::Ggml { label } => label,
         }
     }
 
@@ -163,7 +176,7 @@ impl ActiveProvider {
             ActiveProvider::Cpu { reason, .. } => reason.as_deref(),
             ActiveProvider::Hybrid { .. } => Some("Some graph operations fell back to CPU"),
             ActiveProvider::Unknown { reason, .. } => Some(reason),
-            ActiveProvider::Accelerated { .. } => None,
+            ActiveProvider::Accelerated { .. } | ActiveProvider::Ggml { .. } => None,
         }
     }
 
@@ -173,6 +186,7 @@ impl ActiveProvider {
             | ActiveProvider::Hybrid { assignments, .. }
             | ActiveProvider::Cpu { assignments, .. }
             | ActiveProvider::Unknown { assignments, .. } => assignments,
+            ActiveProvider::Ggml { .. } => &[],
         }
     }
 

@@ -86,7 +86,7 @@ export function RecapImproveDialog({
                 <p className="text-xs text-slate-600">{t('The recap text will be sent to the configured OpenAI-compatible server.')}</p>
               )}
               <Button asChild variant="link" size="sm" className="h-auto p-0 text-indigo-700">
-                <Link href="/settings#recaps" onClick={() => setOpen(false)}>
+                <Link href="/settings#general" onClick={() => setOpen(false)}>
                   <Settings aria-hidden />
                   {t('Model settings for recaps')}
                 </Link>

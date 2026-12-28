@@ -5,9 +5,8 @@ import { Cpu, Download, Loader2, PlayCircle, Trash2, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from './ui/button';
 import type { RawModelInfo } from '@/hooks/useTranscriptionModels';
+import { GIGAAM_V3, gigaamModel } from '@/lib/gigaam-models';
 import { translate, useI18n } from '@/lib/i18n';
-
-const MODEL = 'gigaam-v3-e2e-ctc';
 
 interface Props {
   selectedModel?: string;
@@ -16,6 +15,7 @@ interface Props {
 }
 
 interface ActiveProviderStatus {
+  model: string | null;
   label: string | null;
   fallback_reason: string | null;
   provider_assignments: Array<{ provider: string; node_count: number }>;
@@ -23,12 +23,12 @@ interface ActiveProviderStatus {
 }
 
 export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = false }: Props) {
-  const { t } = useI18n();
-  const [model, setModel] = useState<RawModelInfo | null>(null);
+  const [models, setModels] = useState<RawModelInfo[]>([]);
   const [loading, setLoading] = useState(true);
-  const [progress, setProgress] = useState<number | null>(null);
+  const [progress, setProgress] = useState<Record<string, number>>({});
   const [providerStatus, setProviderStatus] = useState<ActiveProviderStatus | null>(null);
-  const [testing, setTesting] = useState(false);
+
+  const finish = (name: string) => setProgress(({ [name]: _, ...rest }) => rest);
 
   const fetchProviderStatus = async () => {
     try {
@@ -40,7 +40,14 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
 
   const refresh = async () => {
     const models = await invoke<RawModelInfo[]>('gigaam_get_available_models');
-    setModel(models[0] ?? null);
+    setModels(models);
+  };
+
+  const select = async (name: string) => {
+    onModelSelect?.(name);
+    if (autoSave) {
+      await invoke('api_save_transcript_config', { provider: 'gigaam', model: name, apiKey: null });
+    }
   };
 
   useEffect(() => {
@@ -49,19 +56,19 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
 
     Promise.all([
       listen<{ modelName: string; progress: number }>('gigaam-model-download-progress', ({ payload }) => {
-        if (!disposed && payload.modelName === MODEL) setProgress(payload.progress);
+        if (!disposed) setProgress((current) => ({ ...current, [payload.modelName]: payload.progress }));
       }),
       listen<{ modelName: string }>('gigaam-model-download-complete', async ({ payload }) => {
-        if (disposed || payload.modelName !== MODEL) return;
-        setProgress(null);
+        if (disposed) return;
+        finish(payload.modelName);
         await refresh();
-        toast.success(translate('GigaAM v3 is ready'));
-        onModelSelect?.(MODEL);
+        toast.success(translate('{model} is ready', { model: gigaamModel(payload.modelName).name }));
+        await select(payload.modelName);
       }),
       listen<{ modelName: string; error: string }>('gigaam-model-download-error', ({ payload }) => {
-        if (disposed || payload.modelName !== MODEL) return;
-        setProgress(null);
-        toast.error(translate('GigaAM v3 download failed'), { description: payload.error });
+        if (disposed) return;
+        finish(payload.modelName);
+        toast.error(translate('{model} download failed', { model: gigaamModel(payload.modelName).name }), { description: payload.error });
       }),
     ]).then((items) => unlisteners.push(...items));
 
@@ -82,7 +89,54 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
     return () => clearInterval(interval);
   }, []);
 
-  const available = model?.status === 'Available';
+  const download = async (name: string) => {
+    setProgress((current) => ({ ...current, [name]: 0 }));
+    try {
+      await invoke('gigaam_download_model', { modelName: name });
+    } catch {
+      finish(name);
+    }
+  };
+
+  if (loading) {
+    return <div className="h-24 rounded-lg bg-slate-100 animate-pulse" />;
+  }
+
+  return (
+    <div className="space-y-3">
+      {models.map((model) => (
+        <GigaAMModelCard
+          key={model.name}
+          model={model}
+          selected={selectedModel === model.name}
+          progress={progress[model.name] ?? null}
+          providerStatus={(providerStatus?.model ?? GIGAAM_V3) === model.name ? providerStatus : null}
+          onSelect={() => void select(model.name)}
+          onDownload={() => void download(model.name)}
+          onDeleted={refresh}
+          onProviderChecked={fetchProviderStatus}
+        />
+      ))}
+    </div>
+  );
+}
+
+interface CardProps {
+  model: RawModelInfo;
+  selected: boolean;
+  progress: number | null;
+  providerStatus: ActiveProviderStatus | null;
+  onSelect: () => void;
+  onDownload: () => void;
+  onDeleted: () => Promise<void>;
+  onProviderChecked: () => Promise<void>;
+}
+
+function GigaAMModelCard({ model, selected, progress, providerStatus, onSelect, onDownload, onDeleted, onProviderChecked }: CardProps) {
+  const { t } = useI18n();
+  const [testing, setTesting] = useState(false);
+  const info = gigaamModel(model.name);
+  const available = model.status === 'Available';
   const assignmentDetails = providerStatus?.provider_assignments
     .map(({ provider, node_count }) => t('{provider}: {count} operations', { provider, count: node_count }))
     .join('\n');
@@ -91,54 +145,34 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
   const testProvider = async () => {
     setTesting(true);
     try {
-      await invoke('gigaam_load_model', { modelName: MODEL });
-      await fetchProviderStatus();
+      await invoke('gigaam_load_model', { modelName: model.name });
+      await onProviderChecked();
     } catch (error) {
-      toast.error(t('Failed to load GigaAM v3'), { description: String(error) });
+      toast.error(t('Failed to load {model}', { model: info.name }), { description: String(error) });
     } finally {
       try {
         await invoke('gigaam_unload_model');
       } catch {
       }
-      await fetchProviderStatus();
+      await onProviderChecked();
       setTesting(false);
     }
   };
-  const select = async () => {
-    onModelSelect?.(MODEL);
-    if (autoSave) {
-      await invoke('api_save_transcript_config', { provider: 'gigaam', model: MODEL, apiKey: null });
-    }
-  };
-
-  const download = async () => {
-    setProgress(0);
-    try {
-      await invoke('gigaam_download_model', { modelName: MODEL });
-    } catch {
-      setProgress(null);
-    }
-  };
-
   const remove = async () => {
-    await invoke('gigaam_delete_model', { modelName: MODEL });
-    await refresh();
-    toast.success(t('GigaAM v3 deleted'));
+    await invoke('gigaam_delete_model', { modelName: model.name });
+    await onDeleted();
+    toast.success(t('{model} deleted', { model: info.name }));
   };
-
-  if (loading) {
-    return <div className="h-24 rounded-lg bg-slate-100 animate-pulse" />;
-  }
 
   return (
     <div
-      className={`rounded-lg border-2 p-4 ${selectedModel === MODEL && available ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white'}`}
-      onClick={() => { if (available) void select(); }}
+      className={`rounded-lg border-2 p-4 ${selected && available ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 bg-white'}`}
+      onClick={() => { if (available) onSelect(); }}
     >
       <div className="flex items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-900">🇷🇺 GigaAM v3</span>
+            <span className="font-semibold text-slate-900">🇷🇺 {info.name}</span>
             <span
               className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
                 isAccelerated
@@ -190,7 +224,7 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
               </Button>
             )}
           </div>
-          <p className="mt-1 text-sm text-slate-600">{t('Fast and accurate Russian speech recognition')} · 186 {t('MB')}</p>
+          <p className="mt-1 text-sm text-slate-600">{t(info.description)} · {info.sizeMb} {t('MB')}</p>
         </div>
         {available ? (
           <div className="flex items-center gap-2">
@@ -204,7 +238,7 @@ export function GigaAMModelManager({ selectedModel, onModelSelect, autoSave = fa
             <Loader2 className="h-4 w-4 animate-spin" /> {progress}%
           </div>
         ) : (
-          <Button size="sm" onClick={(event) => { event.stopPropagation(); void download(); }}>
+          <Button size="sm" onClick={(event) => { event.stopPropagation(); onDownload(); }}>
             <Download className="mr-2 h-4 w-4" /> {t('Download')}
           </Button>
         )}

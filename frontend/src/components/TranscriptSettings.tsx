@@ -123,7 +123,7 @@ export function TranscriptSettings({ transcriptModelConfig, setTranscriptModelCo
                                 <SelectContent>
                                     <SelectItem value="parakeet">⚡ Parakeet ({t('Recommended - Real-time / Accurate')})</SelectItem>
                                     <SelectItem value="localWhisper">🏠 Local Whisper ({t('High Accuracy')})</SelectItem>
-                                    <SelectItem value="gigaam">🇷🇺 GigaAM v3 ({t('Russian')})</SelectItem>
+                                    <SelectItem value="gigaam">🇷🇺 GigaAM ({t('Russian')})</SelectItem>
                                 </SelectContent>
                             </Select>
 

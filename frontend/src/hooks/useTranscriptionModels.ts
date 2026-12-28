@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { gigaamModel } from '@/lib/gigaam-models';
 
 export interface RawModelInfo {
   name: string;
@@ -44,20 +45,20 @@ export function useTranscriptionModels(transcriptModelConfig: TranscriptModelCon
     const available = async (
       command: string,
       provider: ModelOption['provider'],
-      label: string,
+      label: string | ((name: string) => string),
     ): Promise<ModelOption[]> => {
       try {
         const models = await invoke<RawModelInfo[]>(command);
         return models
           .filter((m) => m.status === 'Available')
-          .map((m) => ({ provider, name: m.name, displayName: `${label}: ${m.name}`, size_mb: m.size_mb }));
+          .map((m) => ({ provider, name: m.name, displayName: typeof label === 'string' ? `${label}: ${m.name}` : label(m.name), size_mb: m.size_mb }));
       } catch (err) {
         console.error(`Failed to fetch ${provider} models:`, err);
         return [];
       }
     };
     const [gigaam, whisper, parakeet] = await Promise.all([
-      available('gigaam_get_available_models', 'gigaam', '🇷🇺 GigaAM v3'),
+      available('gigaam_get_available_models', 'gigaam', (name) => `🇷🇺 ${gigaamModel(name).name}`),
       available('whisper_get_available_models', 'whisper', '🏠 Whisper'),
       available('parakeet_get_available_models', 'parakeet', '⚡ Parakeet'),
     ]);

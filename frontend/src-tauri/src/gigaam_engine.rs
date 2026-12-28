@@ -1,6 +1,7 @@
 use crate::audio::transcription::{TranscriptResult, TranscriptionError, TranscriptionProvider};
-use crate::gigaam_onnx::{GigaAMModel, Quantization, TranscribeOptions};
+use crate::gigaam_onnx::{ActiveProvider, GigaAMModel, Quantization, TranscribeOptions};
 use crate::parakeet_engine::{DownloadProgress, ModelInfo, ModelStatus, QuantizationType};
+use crate::transcribe_cpp::{self, GgufModel};
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -23,14 +24,79 @@ const MODEL_SHA256: &str = "2e3fcb7a7b66030336fd10c2fcfb033bd1dc7e1bf238fe5cfd83
 const VOCAB_SHA256: &str = "142de7570b3de5b3035ce111a89c228e80e6085273731d944093ddf24fa539cd";
 const MODEL_SIZE_MB: u32 = 186;
 
+pub const DEV_MODEL_NAME: &str = "gigaam-dev-q8";
+const DEV_MODEL_DIR: &str = "gigaam-dev-q8";
+const DEV_MODEL_FILE: &str = "model.gguf";
+const DEV_MODEL_URL: &str = "https://huggingface.co/alesha-pro/GigaAM-Dev-GGUF/resolve/102584fc3d286fb9bbfdffdec223141fe8000a2f/GigaAM-Dev-Q8_0.gguf";
+const DEV_MODEL_BYTES: u64 = 255_076_352;
+const DEV_MODEL_SHA256: &str = "058bf20a7e3ad2184b25178aa4ec00fcaf6f7622d4563641521d0e98f6b7448b";
+const DEV_MODEL_SIZE_MB: u32 = 243;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GigaAmVariant {
+    V3,
+    Dev,
+}
+
+impl GigaAmVariant {
+    fn parse(name: &str) -> Result<Self> {
+        match name {
+            MODEL_NAME => Ok(Self::V3),
+            DEV_MODEL_NAME => Ok(Self::Dev),
+            other => Err(anyhow!("Unknown GigaAM model: {other}")),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::V3 => MODEL_NAME,
+            Self::Dev => DEV_MODEL_NAME,
+        }
+    }
+}
+
+enum LoadedModel {
+    V3(GigaAMModel),
+    Dev(GgufModel),
+}
+
+impl LoadedModel {
+    fn variant(&self) -> GigaAmVariant {
+        match self {
+            Self::V3(_) => GigaAmVariant::V3,
+            Self::Dev(_) => GigaAmVariant::Dev,
+        }
+    }
+
+    fn active_provider(&self) -> ActiveProvider {
+        match self {
+            Self::V3(model) => model.active_provider().clone(),
+            Self::Dev(model) => ActiveProvider::from_ggml_backend(model.backend()),
+        }
+    }
+}
+
+pub(crate) fn runtime_dir(gigaam: &Path) -> PathBuf {
+    gigaam.join(format!("transcribe-cpp-{}", transcribe_cpp::RELEASE))
+}
+
+pub(crate) fn dev_model_file(gigaam: &Path) -> PathBuf {
+    gigaam.join(DEV_MODEL_DIR).join(DEV_MODEL_FILE)
+}
+
+fn runtime_installed(gigaam: &Path) -> bool {
+    runtime_dir(gigaam).join(transcribe_cpp::library_name()).is_file()
+}
+
 pub static GIGAAM_ENGINE: Mutex<Option<Arc<GigaAmEngine>>> = Mutex::new(None);
 static MODELS_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub struct GigaAmEngine {
     models_dir: PathBuf,
-    model: tokio::sync::Mutex<Option<GigaAMModel>>,
+    model: tokio::sync::Mutex<Option<LoadedModel>>,
     downloading: AtomicBool,
-    last_known_provider: std::sync::Mutex<Option<crate::gigaam_onnx::ActiveProvider>>,
+    downloading_dev: AtomicBool,
+    last_known_provider: std::sync::Mutex<Option<(GigaAmVariant, ActiveProvider)>>,
 }
 
 impl GigaAmEngine {
@@ -41,8 +107,44 @@ impl GigaAmEngine {
             models_dir,
             model: tokio::sync::Mutex::new(None),
             downloading: AtomicBool::new(false),
+            downloading_dev: AtomicBool::new(false),
             last_known_provider: std::sync::Mutex::new(None),
         })
+    }
+
+    fn download_flag(&self, variant: GigaAmVariant) -> &AtomicBool {
+        match variant {
+            GigaAmVariant::V3 => &self.downloading,
+            GigaAmVariant::Dev => &self.downloading_dev,
+        }
+    }
+
+    fn dev_model_info(&self) -> ModelInfo {
+        let file = dev_model_file(&self.models_dir);
+        let bytes = std::fs::metadata(&file).map(|metadata| metadata.len()).ok();
+        let status = if self.downloading_dev.load(Ordering::Acquire) {
+            ModelStatus::Downloading { progress: 0 }
+        } else {
+            match bytes {
+                Some(DEV_MODEL_BYTES) if runtime_installed(&self.models_dir) => {
+                    ModelStatus::Available
+                }
+                Some(DEV_MODEL_BYTES) | None => ModelStatus::Missing,
+                Some(file_size) => ModelStatus::Corrupted {
+                    file_size,
+                    expected_min_size: DEV_MODEL_BYTES,
+                },
+            }
+        };
+        ModelInfo {
+            name: DEV_MODEL_NAME.to_string(),
+            path: self.models_dir.join(DEV_MODEL_DIR),
+            size_mb: DEV_MODEL_SIZE_MB,
+            quantization: QuantizationType::Int8,
+            speed: "Fast".to_string(),
+            status,
+            description: "Russian speech with English IT terms.".to_string(),
+        }
     }
 
     fn model_path(&self) -> PathBuf {
@@ -75,7 +177,7 @@ impl GigaAmEngine {
             }
         };
 
-        vec![ModelInfo {
+        let v3 = ModelInfo {
             name: MODEL_NAME.to_string(),
             path,
             size_mb: MODEL_SIZE_MB,
@@ -83,31 +185,53 @@ impl GigaAmEngine {
             speed: "Fast".to_string(),
             status,
             description: "Russian speech recognition. Fast and accurate.".to_string(),
-        }]
+        };
+        let mut models = vec![v3];
+        if transcribe_cpp::RUNTIME.is_some() {
+            models.push(self.dev_model_info());
+        }
+        models
     }
 
     pub async fn load_model(&self, model_name: &str) -> Result<()> {
-        if model_name != MODEL_NAME {
-            return Err(anyhow!("Unknown GigaAM model: {model_name}"));
-        }
-        if self.model.lock().await.is_some() {
-            return Ok(());
+        let variant = GigaAmVariant::parse(model_name)?;
+        {
+            let mut model = self.model.lock().await;
+            if model.as_ref().is_some_and(|loaded| loaded.variant() == variant) {
+                return Ok(());
+            }
+            model.take();
         }
 
-        let path = self.model_path();
-        Self::validate_model(&path)?;
-        crate::ensure_onnx_runtime_available()?;
-        let loaded = tokio::task::spawn_blocking(move || {
-            GigaAMModel::load(&path, &Quantization::Int8).map_err(|error| error.to_string())
-        })
-        .await
+        let loaded = match variant {
+            GigaAmVariant::V3 => {
+                let path = self.model_path();
+                Self::validate_model(&path)?;
+                crate::ensure_onnx_runtime_available()?;
+                tokio::task::spawn_blocking(move || {
+                    GigaAMModel::load(&path, &Quantization::Int8).map(LoadedModel::V3)
+                })
+                .await
+            }
+            GigaAmVariant::Dev => {
+                let file = dev_model_file(&self.models_dir);
+                if !file.is_file() || !runtime_installed(&self.models_dir) {
+                    return Err(anyhow!("GigaAM v4 Dev is not downloaded"));
+                }
+                let runtime = runtime_dir(&self.models_dir);
+                tokio::task::spawn_blocking(move || {
+                    GgufModel::load(&runtime, &file).map(LoadedModel::Dev)
+                })
+                .await
+            }
+        }
         .context("GigaAM model load task failed")?
         .map_err(|error| anyhow!("Failed to load GigaAM model: {error}"))?;
 
         *self
             .last_known_provider
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(loaded.active_provider().clone());
+            .unwrap_or_else(|e| e.into_inner()) = Some((variant, loaded.active_provider()));
 
         *self.model.lock().await = Some(loaded);
         Ok(())
@@ -126,19 +250,17 @@ impl GigaAmEngine {
     /// and whether the model is loaded right now vs this being carried over
     /// from the last time it was. `None` only when nothing has ever loaded
     /// this session.
-    pub async fn active_provider_status(
-        &self,
-    ) -> Option<(crate::gigaam_onnx::ActiveProvider, bool)> {
+    async fn active_provider_status(&self) -> Option<(GigaAmVariant, ActiveProvider, bool)> {
         if let Some(model) = self.model.lock().await.as_ref() {
-            return Some((model.active_provider().clone(), true));
+            return Some((model.variant(), model.active_provider(), true));
         }
 
-        let last_known = self
+        let (variant, last_known) = self
             .last_known_provider
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()?;
-        Some((last_known, false))
+        Some((variant, last_known, false))
     }
 
     pub async fn transcribe_audio(&self, audio: Vec<f32>) -> Result<String> {
@@ -153,29 +275,99 @@ impl GigaAmEngine {
         let model = model
             .as_mut()
             .ok_or_else(|| anyhow!("No GigaAM model loaded"))?;
-        model
-            .transcribe(&audio, &TranscribeOptions::default())
-            .map_err(|error| anyhow!("GigaAM transcription failed: {error}"))
+        match model {
+            LoadedModel::V3(model) => model.transcribe(&audio, &TranscribeOptions::default()),
+            LoadedModel::Dev(model) => model.transcribe(&audio),
+        }
+        .map_err(|error| anyhow!("GigaAM transcription failed: {error}"))
     }
 
     async fn download_model<F>(&self, model_name: &str, progress: F) -> Result<()>
     where
         F: Fn(DownloadProgress) + Send + Sync + 'static,
     {
-        if model_name != MODEL_NAME {
-            return Err(anyhow!("Unknown GigaAM model: {model_name}"));
-        }
-        if self
-            .downloading
+        let variant = GigaAmVariant::parse(model_name)?;
+        let downloading = self.download_flag(variant);
+        if downloading
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_err()
         {
             return Err(anyhow!("GigaAM model download is already in progress"));
         }
 
-        let result = self.download_model_inner(progress).await;
-        self.downloading.store(false, Ordering::Release);
+        let result = match variant {
+            GigaAmVariant::V3 => self.download_model_inner(progress).await,
+            GigaAmVariant::Dev => self.download_dev_model(progress).await,
+        };
+        downloading.store(false, Ordering::Release);
         result
+    }
+
+    async fn download_dev_model<F>(&self, progress: F) -> Result<()>
+    where
+        F: Fn(DownloadProgress) + Send + Sync + 'static,
+    {
+        use crate::audio::tts::install::{download, unpack_runtime};
+
+        let archive = transcribe_cpp::RUNTIME
+            .ok_or_else(|| anyhow!("GigaAM v4 Dev is not available on this platform"))?;
+        let file = dev_model_file(&self.models_dir);
+        let directory = self.models_dir.join(DEV_MODEL_DIR);
+        fs::create_dir_all(&directory).await?;
+        let runtime_missing = !runtime_installed(&self.models_dir);
+        let model_missing =
+            !std::fs::metadata(&file).is_ok_and(|metadata| metadata.len() == DEV_MODEL_BYTES);
+        let runtime_bytes = if runtime_missing { archive.size } else { 0 };
+        let total = runtime_bytes + if model_missing { DEV_MODEL_BYTES } else { 0 };
+        let started = Instant::now();
+        let report = |downloaded: u64| {
+            let speed =
+                downloaded as f64 / started.elapsed().as_secs_f64().max(0.001) / 1_048_576.0;
+            progress(DownloadProgress::new(downloaded, total, speed));
+        };
+        let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(3600))
+            .build()?;
+
+        if runtime_missing {
+            let packed = self.models_dir.join(format!(".{}", archive.name));
+            download(
+                &client,
+                &transcribe_cpp::runtime_url(&archive),
+                &packed,
+                archive.size,
+                Some(archive.sha256),
+                &mut |bytes| report(bytes),
+            )
+            .await?;
+            let target = runtime_dir(&self.models_dir);
+            tokio::task::spawn_blocking(move || {
+                let result = unpack_runtime(
+                    &packed,
+                    archive.name,
+                    &target,
+                    transcribe_cpp::library_name(),
+                    transcribe_cpp::keep_runtime_file,
+                );
+                let _ = std::fs::remove_file(&packed);
+                result
+            })
+            .await??;
+        }
+        if model_missing {
+            download(
+                &client,
+                DEV_MODEL_URL,
+                &file,
+                DEV_MODEL_BYTES,
+                Some(DEV_MODEL_SHA256),
+                &mut |bytes| report(runtime_bytes + bytes),
+            )
+            .await?;
+        }
+        progress(DownloadProgress::new(total, total, 0.0));
+        Ok(())
     }
 
     async fn download_model_inner<F>(&self, progress: F) -> Result<()>
@@ -245,11 +437,17 @@ impl GigaAmEngine {
     }
 
     pub async fn delete_model(&self, model_name: &str) -> Result<()> {
-        if model_name != MODEL_NAME {
-            return Err(anyhow!("Unknown GigaAM model: {model_name}"));
+        let variant = GigaAmVariant::parse(model_name)?;
+        {
+            let mut model = self.model.lock().await;
+            if model.as_ref().is_some_and(|loaded| loaded.variant() == variant) {
+                model.take();
+            }
         }
-        self.unload_model().await;
-        let path = self.model_path();
+        let path = match variant {
+            GigaAmVariant::V3 => self.model_path(),
+            GigaAmVariant::Dev => self.models_dir.join(DEV_MODEL_DIR),
+        };
         if path.exists() {
             fs::remove_dir_all(path).await?;
         }
@@ -280,11 +478,15 @@ impl TranscriptionProvider for GigaAmEngine {
     }
 
     async fn get_current_model(&self) -> Option<String> {
-        self.is_model_loaded().await.then(|| MODEL_NAME.to_string())
+        self.model
+            .lock()
+            .await
+            .as_ref()
+            .map(|loaded| loaded.variant().name().to_string())
     }
 
     fn provider_name(&self) -> &'static str {
-        "GigaAM v3"
+        "GigaAM"
     }
 }
 
@@ -382,6 +584,7 @@ pub struct ProviderAssignmentStatus {
 /// CPU fallback. The last assignment is retained after the model is unloaded.
 #[derive(serde::Serialize)]
 pub struct ActiveProviderStatus {
+    pub model: Option<String>,
     pub label: Option<String>,
     pub fallback_reason: Option<String>,
     pub provider_assignments: Vec<ProviderAssignmentStatus>,
@@ -390,9 +593,10 @@ pub struct ActiveProviderStatus {
 
 #[command]
 pub async fn gigaam_get_active_provider() -> Result<ActiveProviderStatus, String> {
-    let (label, fallback_reason, provider_assignments, is_live) =
+    let (model, label, fallback_reason, provider_assignments, is_live) =
         match engine()?.active_provider_status().await {
-            Some((provider, is_live)) => (
+            Some((variant, provider, is_live)) => (
+                Some(variant.name().to_string()),
                 Some(provider.label().to_string()),
                 provider.reason().map(str::to_string),
                 provider
@@ -405,9 +609,10 @@ pub async fn gigaam_get_active_provider() -> Result<ActiveProviderStatus, String
                     .collect(),
                 is_live,
             ),
-            None => (None, None, Vec::new(), false),
+            None => (None, None, None, Vec::new(), false),
         };
     Ok(ActiveProviderStatus {
+        model,
         label,
         fallback_reason,
         provider_assignments,
@@ -486,6 +691,37 @@ pub async fn gigaam_delete_model(model_name: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_both_models_and_wants_the_runtime_for_dev() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = GigaAmEngine::new(dir.path().to_path_buf()).unwrap();
+        let gigaam = dir.path().join("gigaam");
+        let dev = |engine: &GigaAmEngine| {
+            engine
+                .discover_models()
+                .into_iter()
+                .find(|model| model.name == DEV_MODEL_NAME)
+                .map(|model| model.status)
+        };
+        assert_eq!(engine.discover_models()[0].name, MODEL_NAME);
+        if transcribe_cpp::RUNTIME.is_none() {
+            assert!(dev(&engine).is_none());
+            return;
+        }
+        assert!(matches!(dev(&engine), Some(ModelStatus::Missing)));
+
+        std::fs::create_dir_all(gigaam.join(DEV_MODEL_DIR)).unwrap();
+        let file = std::fs::File::create(dev_model_file(&gigaam)).unwrap();
+        file.set_len(10).unwrap();
+        assert!(matches!(dev(&engine), Some(ModelStatus::Corrupted { .. })));
+        file.set_len(DEV_MODEL_BYTES).unwrap();
+        assert!(matches!(dev(&engine), Some(ModelStatus::Missing)));
+
+        std::fs::create_dir_all(runtime_dir(&gigaam)).unwrap();
+        std::fs::write(runtime_dir(&gigaam).join(transcribe_cpp::library_name()), []).unwrap();
+        assert!(matches!(dev(&engine), Some(ModelStatus::Available)));
+    }
 
     #[test]
     fn validates_required_gigaam_files() {

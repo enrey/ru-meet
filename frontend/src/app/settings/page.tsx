@@ -1,34 +1,26 @@
 'use client';
 
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { ArrowLeft, Settings2, Mic, Database as DatabaseIcon, SparkleIcon, FlaskConical, NotebookText, UsersRound } from 'lucide-react';
+import { ArrowLeft, Settings2, Mic, SparkleIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { motion, useReducedMotion } from 'framer-motion';
-import { TranscriptSettings } from '@/components/TranscriptSettings';
+import { AssistantModels } from '@/components/AssistantModels';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
-import { SummaryModelSettings } from '@/components/SummaryModelSettings';
-import { SummarySpeechSettings } from '@/components/SummarySpeechSettings';
-import { RecapModelSettings } from '@/components/RecapModelSelect';
-import { BetaSettings } from '@/components/BetaSettings';
-import { DiarizationSettings } from '@/components/DiarizationSettings';
+import { SummaryPreferences } from '@/components/SummaryPreferences';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useI18n } from '@/lib/i18n';
 
 const TABS = [
   { value: 'general', label: 'General', icon: Settings2 },
   { value: 'recording', label: 'Recordings', icon: Mic },
-  { value: 'Transcriptionmodels', label: 'Transcription', icon: DatabaseIcon },
-  { value: 'summaryModels', label: 'Summary', icon: SparkleIcon },
-  { value: 'diarization', label: 'Diarization', icon: UsersRound },
-  { value: 'recaps', label: 'Lecture recaps', icon: NotebookText },
-  { value: 'beta', label: 'Beta', icon: FlaskConical }
+  { value: 'summary', label: 'Summary', icon: SparkleIcon }
 ] as const;
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { transcriptModelConfig, setTranscriptModelConfig } = useConfig();
+  const { setTranscriptModelConfig } = useConfig();
   const { t } = useI18n();
 
   const [activeTab, setActiveTab] = useState('general');
@@ -191,23 +183,14 @@ export default function SettingsPage() {
               <h2 id={`settings-heading-${tab.value}`} className="text-xl font-semibold text-slate-900 mb-6">
                 {t(tab.label)}
               </h2>
-              {tab.value === 'general' && <PreferenceSettings />}
-              {tab.value === 'recording' && <RecordingSettings />}
-              {tab.value === 'Transcriptionmodels' && (
-                <TranscriptSettings
-                  transcriptModelConfig={transcriptModelConfig}
-                  setTranscriptModelConfig={setTranscriptModelConfig}
-                />
-              )}
-              {tab.value === 'summaryModels' && <SummaryModelSettings />}
-              {tab.value === 'diarization' && <DiarizationSettings />}
-              {tab.value === 'recaps' && (
-                <div className="flex flex-col gap-4">
-                  <RecapModelSettings />
-                  <SummarySpeechSettings />
+              {tab.value === 'general' && (
+                <div className="space-y-6">
+                  <AssistantModels />
+                  <PreferenceSettings />
                 </div>
               )}
-              {tab.value === 'beta' && <BetaSettings />}
+              {tab.value === 'recording' && <RecordingSettings />}
+              {tab.value === 'summary' && <SummaryPreferences />}
             </section>
           ))}
         </div>
