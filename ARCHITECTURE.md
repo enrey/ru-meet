@@ -251,7 +251,7 @@ graph LR
 Без оценки серьёзности.
 
 1. Устаревший `docs/architecture.md` из Meetily (UI, Whisper/Parakeet, Summary через Ollama) удалён 2026-12-05; ссылки ведут на этот документ.
-2. ADR 0003 выбирал `vosk-tts`; он помечен заменённым ADR 0010 и 0012. В коде TTS — Qwen3-TTS через `llama-tts` и Higgs Audio через audio.cpp.
+2. ADR 0003 выбирал `vosk-tts`; он помечен заменённым ADR 0010 и 0012. В коде TTS — Qwen3-TTS через `llama-tts` и Higgs Audio через audio.cpp: на Windows — наш форк с озвучкой пакетами (ADR 0044), на macOS — официальный релиз.
 3. ADR 0003 описывает модули `summary::speech` и `TtsEngine`. В коде их нет; подготовка текста находится в `audio/tts/text.rs`.
 4. ADR 0005 предлагал раздельную транскрипцию; ADR 0008 её отменил. Код следует ADR 0008.
 5. В `src` лежат файлы, не входящие в дерево модулей: `lib_old_complex.rs`, `audio/core-old.rs`, `audio/recording_saver_old.rs`, `audio/recording_commands.rs.backup`, каталог `audio_v2/`. Они не компилируются.
