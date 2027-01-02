@@ -2,6 +2,7 @@ pub mod data_root;
 pub mod folder;
 pub mod recap_folder;
 pub mod meeting;
+pub mod phone;
 pub mod recording;
 pub mod search;
 pub mod setting;

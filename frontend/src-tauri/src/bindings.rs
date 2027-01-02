@@ -17,6 +17,8 @@ use crate::audio::interrupted_recordings::{
     InterruptedLineDto, InterruptedRecordingDto, RecoveredRecordingDto,
 };
 use crate::audio::voiceprint::{SpeakerProfileLinkDto, VoiceProfileDto, VoiceSampleDto};
+use crate::phone::route::{PhoneConnectionDto, PhoneRouteDto, PhoneRoutesDto};
+use crate::phone::{PhoneStatusDto, PhoneSyncDto, PhoneVoiceoverDto};
 use crate::recap_folders::{RecapFolderAssignmentDto, RecapFolderDto, RecapLibraryDto};
 use crate::recaps::{RecapCost, RecapSourceDto, RecapVoiceoverDto, SourceKindDto};
 use crate::recording_folders::{
@@ -24,7 +26,7 @@ use crate::recording_folders::{
     RecordingLibraryDto,
 };
 use crate::summary::links::SummaryLinkDto;
-use crate::summary::task_marks::{LibraryTaskDto, MeetingTasksDto, SummaryTaskMarkDto};
+use crate::summary::task_marks::SummaryTaskMarkDto;
 use crate::system_load::{AppLoadDto, GpuLoadDto, SystemLoadDto};
 
 /// Every exported type with its generated file; a new DTO goes here.
@@ -51,6 +53,12 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<LibrarySearchDto>(&cfg),
         file::<MeetingDetails>(&cfg),
         file::<MeetingTranscript>(&cfg),
+        file::<PhoneConnectionDto>(&cfg),
+        file::<PhoneRouteDto>(&cfg),
+        file::<PhoneRoutesDto>(&cfg),
+        file::<PhoneStatusDto>(&cfg),
+        file::<PhoneSyncDto>(&cfg),
+        file::<PhoneVoiceoverDto>(&cfg),
         file::<RecapFolderAssignmentDto>(&cfg),
         file::<RecapFolderDto>(&cfg),
         file::<RecapLibraryDto>(&cfg),
@@ -66,8 +74,6 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<SpeakerProfileLinkDto>(&cfg),
         file::<SummaryLinkDto>(&cfg),
         file::<SummaryTaskMarkDto>(&cfg),
-        file::<LibraryTaskDto>(&cfg),
-        file::<MeetingTasksDto>(&cfg),
         file::<SystemLoadDto>(&cfg),
         file::<TranscriptMatchDto>(&cfg),
         file::<TranscriptSearchDto>(&cfg),

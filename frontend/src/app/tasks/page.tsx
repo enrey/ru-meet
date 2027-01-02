@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { invoke } from '@tauri-apps/api/core';
-import { AlertCircle, AudioLines, PenLine, CheckCircle2, Clock3, CloudDownload, Download, FileText, FileVideo, ListTodo, Loader2, Pause, RotateCcw, ScanSearch, Upload, UsersRound, Volume2, X, XCircle, type LucideIcon } from 'lucide-react';
+import { AlertCircle, AudioLines, PenLine, CheckCircle2, Clock3, CloudDownload, Download, FileText, FileVideo, ListTodo, Loader2, Pause, RotateCcw, ScanSearch, Smartphone, Upload, UsersRound, Volume2, X, XCircle, type LucideIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { TASK_KIND_LABELS, useTasks, type BackgroundTask, type TaskStatus, formatCost } from '@/contexts/TasksContext';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -21,6 +21,7 @@ const KINDS: Record<BackgroundTask['kind'], { label: string; icon: LucideIcon }>
   'recap-transcription': { label: TASK_KIND_LABELS['recap-transcription'], icon: FileVideo },
   'recap-audio': { label: TASK_KIND_LABELS['recap-audio'], icon: Download },
   'recap-scenario': { label: TASK_KIND_LABELS['recap-scenario'], icon: PenLine },
+  'phone-send': { label: TASK_KIND_LABELS['phone-send'], icon: Smartphone },
 };
 const STATUSES: Record<TaskStatus, { label: string; icon: LucideIcon; style: string }> = {
   scheduled: { label: 'Scheduled retry', icon: Clock3, style: 'bg-sky-50 text-sky-700' },

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useMeetingSpeakers } from '@/contexts/MeetingSpeakersContext';
 import { namedSpeakers } from '@/lib/clipboard-text';
 import { SummaryReader } from './SummaryReader';
+import { type SummaryOutlineState } from '@/hooks/meeting-details/useSummaryOutline';
 import type { ShowMoment } from './SummaryReader/MomentLink';
 import { useSummaryProgress } from '@/hooks/meeting-details/useSummaryProgress';
 import { hasVisibleSummaryContent } from '@/lib/summary-content';
@@ -27,6 +28,7 @@ interface SummaryPanelProps {
   meetingTitle: string;
   summaryRef: RefObject<BlockNoteSummaryViewRef | null>;
   aiSummary: MeetingSummary | null;
+  outline: SummaryOutlineState;
   summaryStatus: SummaryStatus;
   modelConfig: ModelConfig;
   onGenerateSummary: (customPrompt: string) => Promise<void>;
@@ -48,6 +50,7 @@ export function SummaryPanel({
   meetingTitle,
   summaryRef,
   aiSummary,
+  outline,
   summaryStatus,
   modelConfig,
   onGenerateSummary,
@@ -139,6 +142,7 @@ export function SummaryPanel({
                 createdAt={meeting.created_at}
                 participants={namedSpeakers(speakers?.speakers ?? [])}
                 markdown={markdown}
+                outline={outline}
                 onCopy={onCopySummary}
                 onEdit={() => setIsEditing(true)}
                 onShowMoment={onShowMoment}

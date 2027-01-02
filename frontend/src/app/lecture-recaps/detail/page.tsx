@@ -9,6 +9,7 @@ import { ArrowLeft, AudioLines, ClipboardList, Loader2, Sparkles } from 'lucide-
 import { VoiceoverSourceFilter } from '../voiceover-source-filter';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { PhoneToggle } from '@/components/Phone/PhoneSync';
 import { EditablePageTitle } from '@/components/EditablePageTitle';
 import { Button } from '@/components/ui/button';
 import { useMeetingPlayer } from '@/contexts/MeetingPlaybackContext';
@@ -228,10 +229,13 @@ function RecapDetails({ id, openVoiceovers, openVoiceover }: { id: string | null
             {t('Lecture recaps')}
           </Link>
         </Button>
-        <div className="flex min-w-0">
-          {recap
-            ? <EditablePageTitle title={recap.title} renameLabel={t('Rename recap')} onRename={rename} />
-            : <h1 className="text-lg font-semibold tracking-tight text-slate-900">{t('Recap')}</h1>}
+        <div className="flex min-w-0 items-center justify-between gap-3">
+          <div className="flex min-w-0">
+            {recap
+              ? <EditablePageTitle title={recap.title} renameLabel={t('Rename recap')} onRename={rename} />
+              : <h1 className="text-lg font-semibold tracking-tight text-slate-900">{t('Recap')}</h1>}
+          </div>
+          {recap && id && <div className="shrink-0"><PhoneToggle recapId={id} title={recap.title} /></div>}
         </div>
         <Dialog open={leaving !== null} onOpenChange={(open) => { if (!open && !savingToLeave) setLeaving(null); }}>
           <DialogContent className="max-w-md rounded-2xl border-slate-200">

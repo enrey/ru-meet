@@ -220,7 +220,7 @@ function MeetingDetailsContent() {
     onJumpToTranscript={jumpToTranscript}
     initialSearchQuery={searchQuery}
     initialSearchLine={searchLine}
-    initialTab={openedView === 'summary' ? 'summary' : 'transcript'}
+    initialTab={openedView === 'summary' || openedView === 'promises' ? openedView : 'transcript'}
     initialTime={openedTime ? Number(openedTime) : undefined}
     onSpeakerRenamed={renameSpeakerLocally}
   />;

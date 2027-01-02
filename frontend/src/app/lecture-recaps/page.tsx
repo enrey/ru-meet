@@ -6,6 +6,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { toast } from 'sonner';
 import { FileText, Loader2, NotebookText, Pause, Pencil, Play, Search, Volume2, X, type LucideIcon } from 'lucide-react';
 import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { PhoneToggle } from '@/components/Phone/PhoneSync';
 import { VisuallyHidden } from '@/components/ui/visually-hidden';
 import { formatPlaybackTime, useMeetingPlayer } from '@/contexts/MeetingPlaybackContext';
 import { groupByDate } from '@/lib/date-groups';
@@ -27,7 +28,7 @@ const STATUS: Record<RecapStatus, { label: string; icon: LucideIcon; badge: stri
 const SOURCE_KINDS = Object.keys(SOURCE_TYPES) as SourceKind[];
 const isSourceKind = (kind: string): kind is SourceKind => kind in SOURCE_TYPES;
 
-const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_108px] md:grid-cols-[minmax(0,1fr)_110px_130px_108px] xl:grid-cols-[minmax(0,1fr)_120px_90px_130px_120px_108px] items-center gap-3 px-4 xl:gap-4 xl:px-5';
+const ROW_GRID = 'grid grid-cols-[minmax(0,1fr)_176px_108px] lg:grid-cols-[minmax(0,1fr)_120px_176px_108px] xl:grid-cols-[minmax(0,1fr)_110px_120px_176px_108px] 2xl:grid-cols-[minmax(0,1fr)_110px_80px_110px_120px_176px_108px] items-center gap-3 px-4 xl:gap-4 xl:px-5';
 
 const recapHref = (id: string) => `/lecture-recaps/detail?id=${encodeURIComponent(id)}`;
 
@@ -201,10 +202,11 @@ export default function LectureRecapsPage() {
       <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <div className={`${ROW_GRID} h-10 shrink-0 border-b border-slate-200 bg-slate-100/80 text-[11px] font-bold uppercase tracking-wider text-slate-500`}>
           <div>{t('Title and folder')}</div>
-          <div className="hidden md:block">{t('Date')}</div>
-          <div className="hidden xl:block">{t('Duration')}</div>
-          <div className="hidden xl:block">{t('Sources')}</div>
-          <div className="hidden md:block">{t('Status')}</div>
+          <div className="hidden xl:block">{t('Date')}</div>
+          <div className="hidden 2xl:block">{t('Duration')}</div>
+          <div className="hidden 2xl:block">{t('Sources')}</div>
+          <div className="hidden lg:block">{t('Status')}</div>
+          <div>{t('Phone')}</div>
           <div />
         </div>
 
@@ -286,21 +288,24 @@ export default function LectureRecapsPage() {
                           </span>
                         </div>
                       </div>
-                      <div className="hidden text-sm tabular-nums text-slate-800 md:block">
+                      <div className="hidden text-sm tabular-nums text-slate-800 xl:block">
                         {timeFormat.format(created)}
                         <div className="text-xs text-slate-500">{dateFormat.format(created)}</div>
                       </div>
-                      <div className="hidden text-sm tabular-nums text-slate-700 xl:block">
+                      <div className="hidden text-sm tabular-nums text-slate-700 2xl:block">
                         {audio ? formatPlaybackTime(audio.duration) : <span className="text-slate-400">—</span>}
                       </div>
-                      <div className="hidden min-w-0 xl:block">
+                      <div className="hidden min-w-0 2xl:block">
                         <SourcesCell recap={recap} t={t} />
                       </div>
-                      <div className="hidden md:block">
+                      <div className="hidden lg:block">
                         <span className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${status.badge}`}>
                           <StatusIcon aria-hidden className="h-3 w-3" />
                           {t(status.label)}
                         </span>
+                      </div>
+                      <div className="min-w-0">
+                        <PhoneToggle recapId={id} title={title} />
                       </div>
                       <div className="flex items-center justify-end gap-1">
                         {moveMenu(id)}

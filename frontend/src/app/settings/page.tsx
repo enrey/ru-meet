@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { ArrowLeft, Settings2, Mic, SparkleIcon } from 'lucide-react';
+import { ArrowLeft, RefreshCw, Settings2, Mic, SparkleIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { motion, useReducedMotion } from 'framer-motion';
 import { AssistantModels } from '@/components/AssistantModels';
 import { McpSettings } from '@/components/McpSettings';
+import { PhoneSettings } from '@/components/Phone/PhoneSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
 import { SummaryPreferences } from '@/components/SummaryPreferences';
@@ -16,7 +17,8 @@ import { useI18n } from '@/lib/i18n';
 const TABS = [
   { value: 'general', label: 'General', icon: Settings2 },
   { value: 'recording', label: 'Recordings', icon: Mic },
-  { value: 'summary', label: 'Summary', icon: SparkleIcon }
+  { value: 'summary', label: 'Summary', icon: SparkleIcon },
+  { value: 'sync', label: 'Sync', icon: RefreshCw }
 ] as const;
 
 export default function SettingsPage() {
@@ -193,6 +195,7 @@ export default function SettingsPage() {
               )}
               {tab.value === 'recording' && <RecordingSettings />}
               {tab.value === 'summary' && <SummaryPreferences />}
+              {tab.value === 'sync' && <PhoneSettings />}
             </section>
           ))}
         </div>

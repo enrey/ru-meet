@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { applyRecapEdits, parseRecapBlocks } from '../../src/lib/recap-blocks';
+import { applyRecapEdits, parseRecapBlocks, recapBlockShown, recapBlockText } from '../../src/lib/recap-blocks';
 
 test('keeps wrapped lines together and splits prose on blank lines', () => {
   expect(parseRecapBlocks('Первая строка\r\nПродолжение\r\n \r\nВторой абзац')).toMatchObject([
@@ -49,4 +49,10 @@ test('applies out-of-order edits while preserving speaker markers and blank line
       { speaker: 'Борис', text: '' },
     ],
   });
+});
+
+test('a shown dialogue names its speakers, a spoken one does not', () => {
+  const [dialogue] = parseRecapBlocks('Анна: Начнём.\n[Борис] Да.');
+  expect(recapBlockShown(dialogue)).toBe('Анна: Начнём.\nБорис: Да.');
+  expect(recapBlockText(dialogue)).toBe('Начнём.\n\nДа.');
 });

@@ -19,6 +19,8 @@ import { MeetingActionBar } from '@/components/MeetingDetails/MeetingActionBar';
 import { MeetingSpeakersProvider } from '@/contexts/MeetingSpeakersContext';
 import { TranscriptSearchBar } from '@/components/MeetingDetails/TranscriptSearchBar';
 import { useTranscriptSearch } from '@/hooks/meeting-details/useTranscriptSearch';
+import { MeetingPromises } from '@/components/MeetingDetails/MeetingPromises';
+import { useSummaryOutline } from '@/hooks/meeting-details/useSummaryOutline';
 import { SummaryPanel } from '@/components/MeetingDetails/SummaryPanel';
 import { ModelConfig } from '@/components/ModelSettingsModal';
 
@@ -100,6 +102,8 @@ export default function PageContent({
   const { modelConfig, setModelConfig, isModelConfigLoading, isAutoSummary, toggleIsAutoSummary } = useConfig();
 
   const meetingData = useMeetingData({ meeting, summaryData, onMeetingUpdated });
+  const summaryMarkdown = meetingData.aiSummary?.markdown;
+  const summaryOutline = useSummaryOutline(meeting.id, typeof summaryMarkdown === 'string' ? summaryMarkdown : '');
   const templates = useTemplates();
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -342,6 +346,7 @@ export default function PageContent({
             activeTab={activeTab}
             onTabChange={setActiveTab}
             transcriptCount={totalCount}
+            openTasks={summaryState === 'ready' ? summaryOutline.marks.tasks.filter((task) => !task.done).length : 0}
             summaryMissing={summaryState === 'none' || summaryState === 'error'}
             summaryAction={(
               <div className="flex items-center gap-0.5">
@@ -396,6 +401,7 @@ export default function PageContent({
               meetingTitle={meetingData.meetingTitle}
               summaryRef={meetingData.blockNoteSummaryRef}
               aiSummary={meetingData.aiSummary}
+              outline={summaryOutline}
               summaryStatus={summaryGeneration.summaryStatus}
               modelConfig={modelConfig}
               onGenerateSummary={summaryGeneration.handleGenerateSummary}
@@ -409,6 +415,20 @@ export default function PageContent({
               summaryError={summaryGeneration.summaryError}
               onRegenerateSummary={summaryGeneration.handleRegenerateSummary}
               getSummaryStatusMessage={summaryGeneration.getSummaryStatusMessage}
+            />
+          </div>
+          <div
+            id="meeting-panel-promises"
+            role="tabpanel"
+            aria-labelledby="meeting-tab-promises"
+            className={`${activeTab === 'promises' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1 flex-col`}
+          >
+            <MeetingPromises
+              meetingId={meeting.id}
+              outline={summaryOutline}
+              summaryState={summaryState}
+              createSummary={<SummaryTabAction summaryState={summaryState} busy={processing.busy} onCreate={createSummary} />}
+              onShowMoment={showMoment}
             />
           </div>
         </section>

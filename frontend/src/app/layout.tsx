@@ -3,6 +3,7 @@
 import './globals.css'
 import TopNav from '@/components/TopNav'
 import { TasksProvider } from '@/contexts/TasksContext'
+import { PhoneSyncProvider } from '@/components/Phone/PhoneSync'
 import { SidebarProvider } from '@/components/Sidebar/SidebarProvider'
 import MainContent from '@/components/MainContent'
 import { Toaster, toast } from 'sonner'
@@ -232,12 +233,12 @@ export default function RootLayout({
                                 <OnboardingFlow onComplete={handleOnboardingComplete} />
                               ) : (
                                 <TranscriptRecoveryProvider>
-                                  <TasksProvider>
+                                  <TasksProvider><PhoneSyncProvider>
                                   <div className="flex h-screen flex-col">
                                     <TopNav />
                                     <MainContent>{children}</MainContent>
                                   </div>
-                                  </TasksProvider>
+                                  </PhoneSyncProvider></TasksProvider>
                                   <OnboardingPreview />
                                 </TranscriptRecoveryProvider>
                               )}

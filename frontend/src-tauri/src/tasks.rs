@@ -76,6 +76,7 @@ pub(crate) enum Action {
     },
     /// Write a recap's voiceover with a model from its scenario.
     RecapScenario(crate::recaps::ScenarioRequest),
+    PhoneSend(crate::phone::SendRequest),
 }
 
 const INTERRUPTED: &str = "The app closed before the task finished";
@@ -98,6 +99,7 @@ impl Action {
             Self::RecapMedia { .. } => "recap-transcription",
             Self::RecapAudio { .. } => "recap-audio",
             Self::RecapScenario(_) => "recap-scenario",
+            Self::PhoneSend(_) => "phone-send",
         }
     }
     fn meeting_id(&self) -> Option<&str> {
@@ -112,7 +114,8 @@ impl Action {
             | Self::RecapLink { .. }
             | Self::RecapMedia { .. }
             | Self::RecapAudio { .. }
-            | Self::RecapScenario(_) => None,
+            | Self::RecapScenario(_)
+            | Self::PhoneSend(_) => None,
         }
     }
     /// The recap the task works for, so its page can show it.
@@ -122,6 +125,7 @@ impl Action {
                 Some(recap_id)
             }
             Self::RecapScenario(request) => Some(&request.recap_id),
+            Self::PhoneSend(request) => Some(&request.recap_id),
             _ => None,
         }
     }
@@ -133,6 +137,7 @@ impl Action {
             }
             Self::RecapAudio { recap_id, .. } => recap_id.clone(),
             Self::RecapScenario(request) => request.recap_id.clone(),
+            Self::PhoneSend(request) => request.voiceover_id.clone(),
             _ => self.meeting_id().unwrap_or_default().to_owned(),
         };
         format!("{}:{target}", self.kind())
@@ -146,6 +151,7 @@ impl Action {
                 Some(title.clone())
             }
             Self::RecapScenario(request) => Some(request.title.clone()),
+            Self::PhoneSend(request) => Some(request.title.clone()),
             _ => None,
         }
     }
@@ -703,6 +709,7 @@ async fn retry<R: Runtime>(app: AppHandle<R>, action: Action) -> Result<(), Stri
             crate::audio::tts::summary_audio::queue_recap_audio(app, recap_id, title, texts, options, path)
         }
         Action::RecapScenario(request) => crate::recaps::queue_scenario(app, request),
+        Action::PhoneSend(request) => crate::phone::queue_send(app, request),
         Action::RecapLink { ref recap_id, ref source_id, .. } | Action::RecapMedia { ref recap_id, ref source_id, .. } => {
             if !crate::recaps::retry_media_source(&app, recap_id, source_id).await? {
                 recovery::completed(action, Status::Cancelled, None);

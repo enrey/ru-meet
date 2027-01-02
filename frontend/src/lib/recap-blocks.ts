@@ -17,6 +17,10 @@ export function recapBlockText(block: RecapBlock, textAt: (span: RecapTextSpan) 
   return block.kind === 'paragraph' ? textAt(block) : block.turns.map(textAt).join('\n\n');
 }
 
+export function recapBlockShown(block: RecapBlock, textAt: (span: RecapTextSpan) => string = (span) => span.text): string {
+  return block.kind === 'paragraph' ? textAt(block) : block.turns.map((turn) => `${turn.speaker}: ${textAt(turn)}`).join('\n');
+}
+
 const BRACKETED_SPEAKER = /^\[([^\]\n]+)\][ \t]+(.*)$/u;
 /** Every word of a name is capitalized: `Итог прост:` and `И последнее:` are not names. */
 const NAMED_SPEAKER = /^(\p{Lu}[\p{L}\p{M}\d.'’-]*(?:[ \t]+\p{Lu}[\p{L}\p{M}\d.'’-]*){0,3}):[ \t]+(.*)$/u;

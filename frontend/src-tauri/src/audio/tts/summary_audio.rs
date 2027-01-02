@@ -477,6 +477,7 @@ pub async fn tts_recap_block_audio<R: Runtime>(
             if !built {
                 bail!("The block audio could not be prepared");
             }
+            let _ = tauri::Emitter::emit(&app, "recap-block-voiced", ());
         }
         let (path, duration) =
             saved_audio_in(&folder).context("The block audio could not be prepared")?;
@@ -674,6 +675,56 @@ async fn export_recap_audio<R: Runtime>(
     output: PathBuf,
     task: Option<u64>,
 ) -> Result<(), String> {
+    let blocks = voiced_blocks(app, texts, options, task).await?;
+    tokio::task::spawn_blocking(move || {
+        join_blocks(&blocks, &output, &["-c:a", "libmp3lame", "-b:a", "128k"]).map(|_| ())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) struct VoicedBlock {
+    pub(crate) path: PathBuf,
+    pub(crate) duration: f32,
+    pub(crate) words: Vec<SpokenWord>,
+}
+
+pub(crate) fn blocks_digest<'a>(files: impl IntoIterator<Item = &'a Path>) -> String {
+    let mut digest = md5::Context::new();
+    for file in files {
+        let changed = std::fs::metadata(file).and_then(|data| data.modified()).ok();
+        digest.consume(format!("{}\0{changed:?}\0", file.display()));
+    }
+    format!("{:x}", digest.compute())
+}
+
+pub(crate) async fn ready_blocks_digest<R: Runtime>(
+    app: AppHandle<R>,
+    texts: Vec<String>,
+    options: SpeechOptions,
+) -> Result<Option<String>, String> {
+    let variant = speaking_variant(&app);
+    let Some(blocks) = block_speech(&app, texts, options, variant, false).await? else {
+        return Ok(None);
+    };
+    tokio::task::spawn_blocking(move || {
+        let files: Option<Vec<PathBuf>> = blocks
+            .iter()
+            .map(|block| Some(saved_audio_in(&block.folder(&app, variant, options).ok()?)?.0))
+            .collect();
+        files.map(|files| blocks_digest(files.iter().map(PathBuf::as_path)))
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) async fn voiced_blocks<R: Runtime>(
+    app: &AppHandle<R>,
+    texts: Vec<String>,
+    options: SpeechOptions,
+    task: Option<u64>,
+) -> Result<Vec<VoicedBlock>, String> {
     let variant = speaking_variant(app);
     let blocks = block_speech(app, texts, options, variant, true)
         .await?
@@ -694,7 +745,7 @@ async fn export_recap_audio<R: Runtime>(
         references.insert(block.voice.clone(), reference);
     }
     let app = app.clone();
-    tokio::task::spawn_blocking(move || -> Result<()> {
+    tokio::task::spawn_blocking(move || -> Result<Vec<VoicedBlock>> {
         let total = blocks.len() as u32;
         let mut files = Vec::with_capacity(blocks.len());
         for (index, block) in blocks.iter().enumerate() {
@@ -723,54 +774,88 @@ async fn export_recap_audio<R: Runtime>(
                     bail!("The block audio could not be prepared");
                 }
             }
-            let (file, _) = saved_audio_in(&folder).context("The block audio could not be prepared")?;
-            files.push(file);
+            let (path, duration) = saved_audio_in(&folder).context("The block audio could not be prepared")?;
+            files.push(VoicedBlock { path, duration, words: saved_words(&folder) });
         }
         if let Some(task) = task {
             crate::tasks::set_progress(task, total, total);
         }
-        join_as_mp3(&files, &output)
+        Ok(files)
     })
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())
 }
 
-/// The files one after another, a paragraph's pause between them, as an MP3.
-fn join_as_mp3(files: &[PathBuf], output: &Path) -> Result<()> {
-    let ffmpeg = crate::audio::ffmpeg::find_ffmpeg_path().context("ffmpeg is needed to save the recap audio")?;
+const JOINED_RATE: u32 = 24_000;
+
+fn ffmpeg_command(ffmpeg: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(ffmpeg);
     command.args(["-y", "-loglevel", "error"]);
-    for file in files {
-        command.arg("-i").arg(file);
-    }
-    let mut filter = String::new();
-    let mut parts = String::new();
-    for index in 0..files.len() {
-        filter.push_str(&format!("[{index}:a]aresample=24000,aformat=sample_fmts=fltp:channel_layouts=mono"));
-        if index + 1 < files.len() {
-            filter.push_str(&format!(",apad=pad_dur={PARAGRAPH_GAP_SECONDS}"));
-        }
-        filter.push_str(&format!("[a{index}];"));
-        parts.push_str(&format!("[a{index}]"));
-    }
-    filter.push_str(&format!("{parts}concat=n={}:v=0:a=1[out]", files.len()));
-    let partial = output.with_extension("partial.mp3");
-    command
-        .args(["-filter_complex", &filter, "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "128k"])
-        .arg(&partial);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let result = command.output().context("Could not run ffmpeg");
-    let saved = match result {
-        Ok(out) if out.status.success() => std::fs::rename(&partial, output).context("Could not save the recap audio"),
-        Ok(out) => Err(anyhow!("ffmpeg could not save the recap audio: {}", String::from_utf8_lossy(&out.stderr).trim())),
-        Err(error) => Err(error),
+    command
+}
+
+pub(crate) fn join_blocks(blocks: &[VoicedBlock], output: &Path, codec: &[&str]) -> Result<Vec<f32>> {
+    use std::process::Stdio;
+    let ffmpeg = crate::audio::ffmpeg::find_ffmpeg_path().context("ffmpeg is needed to save the recap audio")?;
+    let extension = output.extension().and_then(|extension| extension.to_str()).unwrap_or("mp3");
+    let partial = output.with_extension(format!("partial.{extension}"));
+    let rate = JOINED_RATE.to_string();
+    let raw = ["-f", "s16le", "-ar", rate.as_str(), "-ac", "1"];
+    let write = || -> Result<Vec<f32>> {
+        let mut encoder = ffmpeg_command(&ffmpeg)
+            .args(raw)
+            .args(["-i", "-"])
+            .args(codec)
+            .arg(&partial)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("Could not run ffmpeg")?;
+        let mut input = encoder.stdin.take().context("Could not run ffmpeg")?;
+        let fed = (|| -> Result<Vec<f32>> {
+            use std::io::Write;
+            let mut starts = Vec::with_capacity(blocks.len());
+            let mut written = 0usize;
+            for (index, block) in blocks.iter().enumerate() {
+                let decoded = ffmpeg_command(&ffmpeg)
+                    .arg("-i")
+                    .arg(&block.path)
+                    .args(raw)
+                    .arg("-")
+                    .output()
+                    .context("Could not run ffmpeg")?;
+                if !decoded.status.success() {
+                    bail!("ffmpeg could not read a block: {}", String::from_utf8_lossy(&decoded.stderr).trim());
+                }
+                starts.push(written as f32 / JOINED_RATE as f32);
+                let gap = if index + 1 < blocks.len() { PARAGRAPH_GAP_SECONDS } else { 0.0 };
+                let speech = (block.duration * JOINED_RATE as f32).round() as usize;
+                let mut samples = decoded.stdout;
+                samples.resize(speech * 2, 0);
+                samples.resize((speech + (gap * JOINED_RATE as f32) as usize) * 2, 0);
+                written += samples.len() / 2;
+                input.write_all(&samples).context("ffmpeg stopped before the end")?;
+            }
+            Ok(starts)
+        })();
+        drop(input);
+        let result = encoder.wait_with_output().context("Could not run ffmpeg")?;
+        if !result.status.success() {
+            bail!("ffmpeg could not save the recap audio: {}", String::from_utf8_lossy(&result.stderr).trim());
+        }
+        let starts = fed?;
+        std::fs::rename(&partial, output).context("Could not save the recap audio")?;
+        Ok(starts)
     };
+    let saved = write();
     if saved.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
@@ -1326,6 +1411,31 @@ mod tests {
         samples.extend(vec![0i16; 1000]);
         let (from, to) = speech_span(&samples, 10_000);
         assert_eq!((from, to), (1000, 2000));
+    }
+
+    #[test]
+    fn joined_blocks_start_where_they_are_heard() {
+        if crate::audio::ffmpeg::find_ffmpeg_path().is_none() {
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let blocks: Vec<VoicedBlock> = [12_000usize, 24_000, 6_000]
+            .iter()
+            .enumerate()
+            .map(|(index, length)| {
+                let path = folder.path().join(format!("{index}.wav"));
+                write_wav(&path, &vec![1000; *length], JOINED_RATE).unwrap();
+                VoicedBlock { path, duration: *length as f32 / JOINED_RATE as f32, words: Vec::new() }
+            })
+            .collect();
+        let output = folder.path().join("all.wav");
+        let starts = join_blocks(&blocks, &output, &["-c:a", "pcm_s16le"]).unwrap();
+        for (start, expected) in starts.iter().zip([0.0, 1.3, 3.1]) {
+            assert!((start - expected).abs() < 0.001, "{starts:?}");
+        }
+        let size = std::fs::metadata(&output).unwrap().len() as f32 / 2.0 / JOINED_RATE as f32;
+        assert!((size - 3.35).abs() < 0.01, "{size}");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 4);
     }
 
     #[test]

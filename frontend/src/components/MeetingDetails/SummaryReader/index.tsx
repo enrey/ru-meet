@@ -1,22 +1,14 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, ListChecks, Pencil, Printer } from 'lucide-react';
-import { toast } from 'sonner';
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Copy, Pencil, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { MarkdownText } from '@/components/shared/MarkdownText';
-import { useSummaryTaskMarks } from '@/hooks/meeting-details/useSummaryTaskMarks';
-import {
-  isEmptyAnswer,
-  parseSummaryOutline,
-  readingMinutes,
-  tasksClipboardText,
-  type SummarySection,
-} from '@/lib/summary-outline';
+import { type SummaryOutlineState } from '@/hooks/meeting-details/useSummaryOutline';
+import { isEmptyAnswer, readingMinutes } from '@/lib/summary-outline';
 import { summaryListItems } from '@/lib/summary-links';
 import { useSummaryLinks } from '@/hooks/meeting-details/useSummaryLinks';
 import { useI18n } from '@/lib/i18n';
 import { MomentLink, type ShowMoment } from './MomentLink';
 import { SummaryPrint } from './SummaryPrint';
-import { SummaryTasks } from './SummaryTasks';
 
 interface SummaryReaderProps {
   meetingId: string;
@@ -24,6 +16,7 @@ interface SummaryReaderProps {
   createdAt: string;
   participants: string[];
   markdown: string;
+  outline: SummaryOutlineState;
   onCopy: () => Promise<void>;
   onEdit: () => void;
   onShowMoment: ShowMoment;
@@ -37,17 +30,11 @@ function Prose({ children, itemEnd }: { children: string; itemEnd: (text: string
   );
 }
 
-export function SummaryReader({ meetingId, title, createdAt, participants, markdown, onCopy, onEdit, onShowMoment }: SummaryReaderProps) {
+export function SummaryReader({ meetingId, title, createdAt, participants, markdown, outline: { outline, taskSections, tasksFor }, onCopy, onEdit, onShowMoment }: SummaryReaderProps) {
   const { t } = useI18n();
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [printing, setPrinting] = useState(false);
-  const outline = useMemo(() => parseSummaryOutline(markdown), [markdown]);
-  const allTasks = useMemo(() => outline.sections.flatMap((section) => section.tasks), [outline]);
-  const marks = useSummaryTaskMarks(meetingId, allTasks);
-  const linkable = useMemo(
-    () => Array.from(new Set([...allTasks.map((task) => task.text), ...summaryListItems(markdown)])),
-    [allTasks, markdown],
-  );
+  const linkable = useMemo(() => Array.from(new Set(summaryListItems(markdown))), [markdown]);
   const findLink = useSummaryLinks(meetingId, linkable);
   const moment = (text: string): ReactNode => {
     const link = findLink(text);
@@ -55,13 +42,9 @@ export function SummaryReader({ meetingId, title, createdAt, participants, markd
   };
 
   const gist = outline.sections.filter((section) => section.kind === 'gist');
-  const taskSections = outline.sections.filter((section) => section.tasks.length > 0);
   const rest = outline.sections.filter((section) => !gist.includes(section) && !taskSections.includes(section));
   const foldable = rest.flatMap((section) => [section.id, ...section.topics.map((topic) => topic.id)]);
   const allClosed = foldable.length > 0 && foldable.every((id) => closed.has(id));
-
-  const tasksFor = (section: SummarySection) =>
-    marks.tasks.filter((_, index) => section.tasks.includes(allTasks[index]));
 
   const toggleFold = (id: string) => setClosed((current) => {
     const next = new Set(current);
@@ -73,15 +56,6 @@ export function SummaryReader({ meetingId, title, createdAt, participants, markd
     setClosed((current) => new Set(Array.from(current).filter((id) => id !== sectionId && id !== targetId)));
     window.requestAnimationFrame(() =>
       document.getElementById(targetId)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
-  };
-
-  const copyTasks = async () => {
-    try {
-      await navigator.clipboard.writeText(tasksClipboardText(marks.tasks));
-      toast.success(t('Tasks copied to clipboard'));
-    } catch (error) {
-      toast.error(t('Failed to copy tasks'), { description: String(error) });
-    }
   };
 
   const closePrint = useCallback(() => setPrinting(false), []);
@@ -107,9 +81,6 @@ export function SummaryReader({ meetingId, title, createdAt, participants, markd
           {t('{count} min read', { count: readingMinutes(markdown) })}
         </span>
         <Button variant="ghost" size="sm" onClick={() => void onCopy()}><Copy />{t('Copy')}</Button>
-        {marks.tasks.length > 0 && (
-          <Button variant="ghost" size="sm" disabled={!marks.ready} onClick={() => void copyTasks()}><ListChecks />{t('Copy tasks')}</Button>
-        )}
         {foldable.length > 0 && (
           <Button variant="ghost" size="sm" onClick={() => setClosed(new Set(allClosed ? [] : foldable))}>
             {allClosed ? <ChevronsUpDown /> : <ChevronsDownUp />}
@@ -127,20 +98,6 @@ export function SummaryReader({ meetingId, title, createdAt, participants, markd
           <section key={section.id} className="rounded-xl border border-indigo-500 bg-indigo-50 px-5 py-4">
             <h2 className="text-lg font-semibold text-slate-900">{section.title}</h2>
             <Prose itemEnd={moment}>{section.markdown}</Prose>
-          </section>
-        ))}
-
-        {taskSections.map((section, index) => (
-          <section key={section.id} className="rounded-xl border border-slate-200 bg-white px-5 py-4">
-            <h2 className="mb-1 text-lg font-semibold text-slate-900">{section.title}</h2>
-            <SummaryTasks
-              tasks={tasksFor(section)}
-              lost={index === 0 ? marks.lost : []}
-              disabled={!marks.ready}
-              moment={moment}
-              onToggle={(task) => void marks.toggle(task)}
-              onDismiss={(task) => void marks.dismiss(task)}
-            />
           </section>
         ))}
 

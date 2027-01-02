@@ -8,11 +8,12 @@ import { getIntlLocale, useI18n, type TranslateFn } from '@/lib/i18n';
 import { useMeetingSpeakers } from '@/contexts/MeetingSpeakersContext';
 
 export type MeetingSummaryState = 'none' | 'processing' | 'ready' | 'error';
-export type MeetingDetailsTab = 'summary' | 'transcript';
+export type MeetingDetailsTab = 'transcript' | 'summary' | 'promises';
 
 const TABS: { value: MeetingDetailsTab; label: string }[] = [
   { value: 'transcript', label: 'Transcript' },
   { value: 'summary', label: 'Summary' },
+  { value: 'promises', label: 'Promised' },
 ];
 
 interface MeetingHeaderProps {
@@ -170,6 +171,7 @@ export function MeetingTabs({
   activeTab,
   onTabChange,
   transcriptCount,
+  openTasks = 0,
   summaryMissing = false,
   summaryAction,
   tools,
@@ -177,6 +179,7 @@ export function MeetingTabs({
   activeTab: MeetingDetailsTab;
   onTabChange: (tab: MeetingDetailsTab) => void;
   transcriptCount?: number;
+  openTasks?: number;
   /** No summary yet: the tab is drawn dashed, as something optional to create. */
   summaryMissing?: boolean;
   /** Small action right after the summary tab: create it, or listen to it. */
@@ -189,7 +192,8 @@ export function MeetingTabs({
       <div role="tablist" aria-label={t('Meeting sections')} className="flex items-center gap-1">
         {TABS.map(({ value, label }) => {
           const selected = activeTab === value;
-          const dashed = value === 'summary' && summaryMissing && !selected;
+          const dashed = value !== 'transcript' && summaryMissing && !selected;
+          const count = value === 'transcript' ? transcriptCount : value === 'promises' ? openTasks : 0;
           return (
             <div key={value} className="flex items-center gap-0.5">
             <button
@@ -206,9 +210,9 @@ export function MeetingTabs({
               }`}
             >
               {t(label)}
-              {value === 'transcript' && Boolean(transcriptCount) && (
+              {Boolean(count) && (
                 <span className={`rounded-full px-1.5 font-mono text-[11px] tabular-nums ${selected ? 'bg-white text-slate-700' : 'bg-slate-100 text-slate-500'}`}>
-                  {transcriptCount}
+                  {count}
                 </span>
               )}
             </button>

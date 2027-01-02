@@ -11,7 +11,7 @@ import { type RecapVoiceoverDto } from '@/bindings/RecapVoiceoverDto';
 export type TaskStatus = 'queued' | 'scheduled' | 'running' | 'paused' | 'failed' | 'done' | 'cancelled';
 export interface BackgroundTask {
   id: number;
-  kind: 'tts' | 'diarization' | 'summary' | 'import' | 'retranscription' | 'voice-match' | 'recap-download' | 'recap-transcription' | 'recap-audio' | 'recap-scenario';
+  kind: 'tts' | 'diarization' | 'summary' | 'import' | 'retranscription' | 'voice-match' | 'recap-download' | 'recap-transcription' | 'recap-audio' | 'recap-scenario' | 'phone-send';
   meetingId: string | null;
   title: string | null;
   status: TaskStatus;
@@ -60,6 +60,7 @@ export const TASK_KIND_LABELS: Record<BackgroundTask['kind'], string> = {
   'recap-transcription': 'Transcription for a recap',
   'recap-audio': 'Saving recap audio',
   'recap-scenario': 'Writing a recap scenario',
+  'phone-send': 'Sending a recap to the phone',
 };
 interface Snapshot {
   tasks: BackgroundTask[];
@@ -100,6 +101,7 @@ export function TasksProvider({ children }: { children: React.ReactNode }) {
     <TasksContext.Provider value={{ ...snapshot, loading, error, refresh }}>
       <RecapAudioNotifier onDone={refresh} />
       <ScenarioNotifier onDone={refresh} />
+      <PhoneSendNotifier onDone={refresh} />
       {children}
     </TasksContext.Provider>
   );
@@ -121,6 +123,33 @@ function RecapAudioNotifier({ onDone }: { onDone: () => Promise<void> }) {
         toast.error(t('Could not save the audio of «{title}»', { title: payload.title }), { description: t(payload.error) });
       } else {
         toast.success(t('The audio of «{title}» is saved', { title: payload.title }), { description: payload.path });
+      }
+      void done.current();
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+  return null;
+}
+
+function PhoneSendNotifier({ onDone }: { onDone: () => Promise<void> }) {
+  const { t } = useI18n();
+  const translate = useRef(t);
+  translate.current = t;
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<{ title: string; error: string | null }>('phone-voiceover-sent', ({ payload }) => {
+      const t = translate.current;
+      if (payload.error) {
+        toast.error(t('Could not send «{title}» to the phone', { title: payload.title }), { description: t(payload.error) });
       }
       void done.current();
     }).then((stop) => {

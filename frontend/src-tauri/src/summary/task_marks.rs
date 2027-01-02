@@ -11,51 +11,6 @@ pub struct SummaryTaskMarkDto {
     pub done: bool,
 }
 
-#[derive(Debug, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct LibraryTaskDto {
-    pub text: String,
-    pub owner: Option<String>,
-    pub due: Option<String>,
-    pub done: bool,
-    pub mark: Option<String>,
-}
-
-#[derive(Debug, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct MeetingTasksDto {
-    pub id: String,
-    pub title: String,
-    pub created_at: String,
-    pub tasks: Vec<LibraryTaskDto>,
-}
-
-#[tauri::command]
-pub async fn summary_tasks_library(state: tauri::State<'_, AppState>) -> Result<Vec<MeetingTasksDto>, String> {
-    let library = SummaryTasksRepository::library(state.db_manager.pool())
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(library
-        .into_iter()
-        .map(|meeting| MeetingTasksDto {
-            id: meeting.id,
-            title: meeting.title,
-            created_at: meeting.created_at.to_rfc3339(),
-            tasks: meeting
-                .tasks
-                .into_iter()
-                .map(|task| LibraryTaskDto {
-                    text: task.text,
-                    owner: task.owner,
-                    due: task.due,
-                    done: task.done,
-                    mark: task.mark,
-                })
-                .collect(),
-        })
-        .collect())
-}
-
 #[tauri::command]
 pub async fn summary_task_marks_get(
     state: tauri::State<'_, AppState>,

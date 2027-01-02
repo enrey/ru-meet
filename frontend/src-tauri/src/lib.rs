@@ -54,6 +54,7 @@ pub mod openai;
 pub mod openrouter;
 pub mod parakeet_engine;
 pub mod paths;
+mod phone;
 pub mod processing;
 mod quit;
 mod recap_documents;
@@ -542,6 +543,7 @@ pub fn run() {
             } else {
                 tauri::async_runtime::block_on(recaps::sweep_media_stash(_app.handle()));
                 tasks::initialize(_app.handle().clone());
+                phone::initialize(_app.handle().clone());
 
                 if let Err(error) = audio::recording_sources::initialize(_app.handle()) {
                     log::error!("Could not initialize recording sources: {error}");
@@ -759,7 +761,17 @@ pub fn run() {
             summary::commands::api_get_summary,
             summary::commands::api_save_meeting_summary,
             mcp::mcp_server_path,
-            summary::task_marks::summary_tasks_library,
+            phone::phone_status,
+            phone::phone_login_start,
+            phone::phone_login_finish,
+            phone::phone_disconnect,
+            phone::route::phone_connection_get,
+            phone::route::phone_connection_set,
+            phone::route::phone_connection_test,
+            phone::phone_sync_get,
+            phone::phone_recap_set,
+            phone::phone_audio_changed,
+            phone::phone_voiceover_send,
             summary::task_marks::summary_task_marks_get,
             summary::task_marks::summary_task_mark_set,
             summary::task_marks::summary_task_mark_remove,
