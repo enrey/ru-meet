@@ -115,7 +115,7 @@ pub(super) fn default_voice_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathB
 fn is_installed<R: Runtime>(app: &AppHandle<R>, variant: Variant) -> bool {
     if variant == Variant::Higgs {
         return higgs_paths(app).is_ok_and(|paths| {
-            paths.model.is_file() && paths.runtime.join(super::higgs::executable_name()).is_file()
+            paths.model.is_file() && paths.runtime.join(ru_meet_audiocpp::SERVER).is_file()
         });
     }
     models_root(app)
@@ -324,6 +324,13 @@ pub fn preload<R: Runtime>(app: &AppHandle<R>) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        if speaking_variant(&app) == Variant::Higgs {
+            match super::install::refresh_higgs_runtime(&app).await {
+                Ok(true) => log::info!("The Higgs runtime was updated"),
+                Ok(false) => {}
+                Err(error) => log::warn!("The Higgs runtime could not be updated, the old one goes on: {error:#}"),
+            }
+        }
         let _ = tokio::task::spawn_blocking(move || {
             let started = std::time::Instant::now();
             match engine(&app, speaking_variant(&app), &super::voices::resolve(&app, None), None) {

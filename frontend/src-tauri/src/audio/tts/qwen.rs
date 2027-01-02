@@ -16,7 +16,7 @@
 //! which keeps the models loaded and drives the same libraries through their
 //! C API; `llama-tts` is the fallback when that process cannot start.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -87,7 +87,7 @@ pub struct QwenTts {
 impl QwenTts {
     /// Higgs Audio v3 on audio.cpp's server, cloning `speaker`.
     pub(super) fn load_higgs(paths: super::higgs::Paths, speaker: &Path, reference_text: Option<String>) -> Result<Self> {
-        let executable = paths.runtime.join(super::higgs::executable_name());
+        let executable = paths.runtime.join(ru_meet_audiocpp::SERVER);
         if !executable.is_file() {
             bail!("The Higgs runtime is missing: {}", executable.display());
         }
@@ -156,6 +156,25 @@ impl QwenTts {
     /// The reference recording this engine clones.
     pub fn speaker(&self) -> &Path {
         &self.speaker
+    }
+
+    /// How many sentences `synthesize_many` speaks together; 1 when it cannot.
+    pub(super) fn lanes(&self) -> usize {
+        self.higgs.as_ref().map_or(1, super::higgs::lanes)
+    }
+
+    /// Speak several sentences together, each into its own WAV. `spoken` hears
+    /// of every finished one at once, in any order.
+    pub(super) fn synthesize_many(
+        &self,
+        sentences: &[super::higgs::Wanted],
+        seed: u64,
+        continue_work: &dyn Fn() -> bool,
+        spoken: &mut dyn FnMut(usize) -> Result<()>,
+    ) -> Result<bool> {
+        let paths = self.higgs.as_ref().context("Only Higgs speaks sentences together")?;
+        let reference = super::higgs::Reference { audio: &self.speaker, text: self.reference_text.as_deref() };
+        super::higgs::synthesize_many(paths, sentences, Some(reference), seed, continue_work, spoken)
     }
 
     /// Speak one chunk of text straight into `output`, which receives a WAV.

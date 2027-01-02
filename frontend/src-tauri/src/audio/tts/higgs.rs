@@ -49,20 +49,13 @@ pub(super) struct Reference<'a> {
     pub text: Option<&'a str>,
 }
 
-pub(super) fn executable_name() -> &'static str {
-    if cfg!(windows) {
-        "audiocpp_server.exe"
-    } else {
-        "audiocpp_server"
-    }
-}
-
-fn backend() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "metal"
-    } else {
-        "vulkan"
-    }
+/// Sentences one pass of the model speaks together: the lanes of the pinned
+/// release, or 1 while the folder holds another one.
+pub(super) fn lanes(paths: &Paths) -> usize {
+    ru_meet_audiocpp::RELEASE
+        .as_ref()
+        .filter(|release| release.is_in(&paths.runtime))
+        .map_or(1, |release| release.lanes)
 }
 
 struct Server {
@@ -154,14 +147,11 @@ pub(super) fn synthesize(
         Some(reference) => Some((prepared_reference(&paths.data, reference.audio)?, reference.text)),
         None => None,
     };
-    let chars = super::expression::strip(text).chars().filter(|c| c.is_alphanumeric()).count();
-    let tags = super::expression::tags(text).len();
-    let pace = if tags > 0 { 1.6 } else { 1.0 };
-    let limit = RUNAWAY_PER_CHAR * chars as f64 * pace + RUNAWAY_SLACK + 1.5 * tags as f64;
+    let (chars, limit) = length_limit(text);
     let mut best: Option<(f64, Vec<i16>)> = None;
     let first = first_seed(text, seed);
     for attempt in 0..ATTEMPTS {
-        let seed = (first + u64::from(attempt) * 7919) % (1 << 31);
+        let seed = attempt_seed(first, attempt);
         let Some(samples) = take(paths, text, reference.as_ref().map(|(path, text)| (path.as_path(), *text)), seed, limit, keep_running)? else {
             return Ok(false);
         };
@@ -185,6 +175,240 @@ pub(super) fn synthesize(
     let (_, samples) = best.context("Higgs gave no take")?;
     write_wav(output, &smoothed(samples))?;
     Ok(true)
+}
+
+/// The letters of `text` and the seconds past which its take ran on.
+fn length_limit(text: &str) -> (usize, f64) {
+    let chars = super::expression::strip(text).chars().filter(|c| c.is_alphanumeric()).count();
+    let tags = super::expression::tags(text).len();
+    let pace = if tags > 0 { 1.6 } else { 1.0 };
+    (chars, RUNAWAY_PER_CHAR * chars as f64 * pace + RUNAWAY_SLACK + 1.5 * tags as f64)
+}
+
+fn attempt_seed(first: u64, attempt: u32) -> u64 {
+    (first + u64::from(attempt) * 7919) % (1 << 31)
+}
+
+fn max_tokens(limit: f64) -> u32 {
+    ((((limit + 1.0) * FRAMES_PER_SECOND).ceil() as u32) + CODEBOOK_DELAY).clamp(64, 2048)
+}
+
+/// One sentence of `synthesize_many` and the WAV it goes to.
+pub(super) struct Wanted {
+    pub text: String,
+    pub output: PathBuf,
+}
+
+/// The sentences of one request: the scheduler's permit is held for all of
+/// them, so other background work waits no longer than this takes.
+const SENTENCES_PER_REQUEST: usize = 48;
+
+/// The takes of one sentence so far.
+struct Takes {
+    index: usize,
+    attempt: u32,
+    best: Option<Vec<i16>>,
+}
+
+/// What came of one request.
+enum Round {
+    Done,
+    Cancelled,
+    /// The server went down for a recording; the rest is asked for again.
+    Interrupted,
+}
+
+/// Speak `sentences` together, `lanes` at a time (ADR 0044). Every take is
+/// held to the same length as in `synthesize`, and one that ran on is taken
+/// again with the next seed. `Ok(false)`: cancelled.
+pub(super) fn synthesize_many(
+    paths: &Paths,
+    sentences: &[Wanted],
+    reference: Option<Reference>,
+    seed: u64,
+    keep_running: &dyn Fn() -> bool,
+    spoken: &mut dyn FnMut(usize) -> Result<()>,
+) -> Result<bool> {
+    let reference = match reference {
+        Some(reference) => Some((prepared_reference(&paths.data, reference.audio)?, reference.text)),
+        None => None,
+    };
+    let reference = reference.as_ref().map(|(path, text)| (path.to_string_lossy(), *text));
+    let mut waiting: std::collections::VecDeque<Takes> =
+        (0..sentences.len()).map(|index| Takes { index, attempt: 0, best: None }).collect();
+    while !waiting.is_empty() {
+        let count = waiting.len().min(SENTENCES_PER_REQUEST);
+        let mut asked: Vec<Option<Takes>> = waiting.drain(..count).map(Some).collect();
+        let body = {
+            let asked: Vec<ru_meet_audiocpp::batch::Sentence> = asked
+                .iter()
+                .flatten()
+                .map(|takes| {
+                    let text = sentences[takes.index].text.as_str();
+                    ru_meet_audiocpp::batch::Sentence {
+                        text,
+                        seed: attempt_seed(first_seed(text, seed), takes.attempt),
+                        max_tokens: max_tokens(length_limit(text).1),
+                    }
+                })
+                .collect();
+            let voice = reference
+                .as_ref()
+                .map(|(audio, text)| ru_meet_audiocpp::batch::Voice { audio: audio.as_ref(), text: *text });
+            ru_meet_audiocpp::batch::request(MODEL_ID, voice.as_ref(), &asked)
+        };
+        let round = with_server(paths, keep_running, |server, interrupted| {
+            speak_together(server, &body, keep_running, interrupted, &mut |position, wav| {
+                let Some(mut takes) = asked.get_mut(position).and_then(Option::take) else {
+                    bail!("Higgs answered for a sentence it was not asked for");
+                };
+                let wanted = &sentences[takes.index];
+                let samples = decode_wav(&wav)?;
+                let (chars, limit) = length_limit(&wanted.text);
+                let seconds = samples.len() as f64 / f64::from(REFERENCE_RATE);
+                takes.attempt += 1;
+                if chars > 0 && seconds > limit {
+                    log::warn!(
+                        "Higgs take {} of {ATTEMPTS} ran on: {seconds:.1}s for {chars} letters (limit {limit:.1}s)",
+                        takes.attempt
+                    );
+                    if takes.best.as_ref().is_none_or(|best| samples.len() < best.len()) {
+                        takes.best = Some(samples);
+                    }
+                    if takes.attempt < ATTEMPTS {
+                        waiting.push_back(takes);
+                        return Ok(());
+                    }
+                } else {
+                    takes.best = Some(samples);
+                }
+                let best = takes.best.context("Higgs gave no take")?;
+                write_wav(&wanted.output, &smoothed(best))?;
+                spoken(takes.index)
+            })
+        })?;
+        for takes in asked.into_iter().flatten().rev() {
+            waiting.push_front(takes);
+        }
+        match round {
+            Some(Round::Done) | Some(Round::Interrupted) => {}
+            Some(Round::Cancelled) | None => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// Runs `work` on the running server under a scheduler permit. `None` when
+/// cancelled before it began.
+fn with_server(
+    paths: &Paths,
+    keep_running: &dyn Fn() -> bool,
+    work: impl FnOnce(&Server, &tokio_util::sync::CancellationToken) -> Result<Round>,
+) -> Result<Option<Round>> {
+    loop {
+        let Some(permit) = tauri::async_runtime::block_on(crate::background_work::acquire_while(keep_running)) else {
+            return Ok(None);
+        };
+        let interrupted = permit.interruption();
+        let Some(server) = ensure(paths, keep_running, &interrupted)? else {
+            drop(permit);
+            if !keep_running() {
+                return Ok(None);
+            }
+            continue;
+        };
+        let stop = server.process.clone();
+        permit.stop_on_recording(Arc::new(move || stop.stop()));
+        server.busy.store(true, Ordering::SeqCst);
+        let round = work(&server, &interrupted);
+        server.busy.store(false, Ordering::SeqCst);
+        *server.last_used.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+        drop(permit);
+        return match round {
+            Ok(Round::Interrupted) => {
+                retire(|current| !std::ptr::eq(current, &*server));
+                Ok(Some(Round::Interrupted))
+            }
+            Ok(round) => {
+                server.loaded.store(true, Ordering::SeqCst);
+                Ok(Some(round))
+            }
+            Err(error) if matches!(server.process.try_wait(), Ok(Some(_))) => {
+                retire(|current| !std::ptr::eq(current, &*server));
+                Err(anyhow!("{error:#} ({})", output_tail(&paths.data)))
+            }
+            Err(error) => Err(error),
+        };
+    }
+}
+
+/// Sends one batch and hands over each sentence as it comes. A cancelled one
+/// is only hung up on: the server drops it at the next finished sentence and
+/// keeps the model loaded.
+fn speak_together(
+    server: &Server,
+    body: &serde_json::Value,
+    keep_running: &dyn Fn() -> bool,
+    interrupted: &tokio_util::sync::CancellationToken,
+    on_wav: &mut dyn FnMut(usize, Vec<u8>) -> Result<()>,
+) -> Result<Round> {
+    let stopped = || {
+        if interrupted.is_cancelled() {
+            server.process.stop();
+            Some(Round::Interrupted)
+        } else if !keep_running() {
+            Some(Round::Cancelled)
+        } else {
+            None
+        }
+    };
+    let result = tauri::async_runtime::block_on(async {
+        let mut response = {
+            let request = http()
+                .post(format!("{}{}", server.base, ru_meet_audiocpp::batch::PATH))
+                .timeout(SENTENCE_WITHIN)
+                .json(body)
+                .send();
+            tokio::pin!(request);
+            loop {
+                tokio::select! {
+                    answer = &mut request => break answer?,
+                    _ = tokio::time::sleep(Duration::from_millis(50)) => {
+                        if let Some(round) = stopped() {
+                            return Ok(round);
+                        }
+                    }
+                }
+            }
+        };
+        let status = response.status();
+        if !status.is_success() {
+            bail!("Higgs answered {status}: {}", server_error(&response.bytes().await?));
+        }
+        let mut events = ru_meet_audiocpp::batch::Events::default();
+        loop {
+            let bytes = tokio::select! {
+                bytes = response.chunk() => bytes?,
+                _ = tokio::time::sleep(Duration::from_millis(50)) => {
+                    match stopped() {
+                        Some(round) => return Ok(round),
+                        None => continue,
+                    }
+                }
+            };
+            let Some(bytes) = bytes else { bail!("Higgs stopped in the middle of a batch") };
+            for event in events.push(&bytes)? {
+                match event {
+                    ru_meet_audiocpp::batch::Event::Spoken { index, wav } => on_wav(index, wav)?,
+                    ru_meet_audiocpp::batch::Event::Done => return Ok(Round::Done),
+                }
+            }
+        }
+    });
+    if result.is_err() && interrupted.is_cancelled() {
+        return Ok(Round::Interrupted);
+    }
+    result
 }
 
 /// A take loud from its first 10 ms began mid-sound: Higgs went on from the
@@ -249,7 +473,7 @@ fn take(
                 "top_k": 30,
                 "top_p": 0.8,
                 "seed": seed,
-                "max_tokens": ((((limit + 1.0) * FRAMES_PER_SECOND).ceil() as u32) + CODEBOOK_DELAY).clamp(64, 2048),
+                "max_tokens": max_tokens(limit),
                 "allow_incomplete_generation": true,
             },
         });
@@ -349,17 +573,23 @@ fn ensure(
     super::server::unload_qwen();
     super::server::watch();
 
-    let executable = paths.runtime.join(executable_name());
+    let executable = paths.runtime.join(ru_meet_audiocpp::SERVER);
     if !executable.is_file() {
         bail!("The Higgs runtime is missing: {}", executable.display());
     }
     std::fs::create_dir_all(&paths.data)?;
     let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
     let threads = std::thread::available_parallelism().map_or(8, |count| count.get()).min(16);
+    let lanes = lanes(paths);
+    let session_options = if lanes > 1 {
+        serde_json::json!({ "higgs_audio_tts.batch_lanes": lanes.to_string() })
+    } else {
+        serde_json::json!({})
+    };
     let config = serde_json::json!({
         "host": "127.0.0.1",
         "port": port,
-        "backend": backend(),
+        "backend": ru_meet_audiocpp::BACKEND,
         "device": 0,
         "threads": threads,
         "lazy_load": true,
@@ -367,10 +597,11 @@ fn ensure(
         "log_request_body": false,
         "models": [{
             "id": MODEL_ID,
-            "family": "higgs_audio_tts",
+            "family": ru_meet_audiocpp::FAMILY,
             "path": paths.model,
             "task": "tts",
             "mode": "offline",
+            "session_options": session_options,
         }],
     });
     let config_path = paths.data.join("audiocpp_server.json");
@@ -598,6 +829,43 @@ mod tests {
             let took = started.elapsed().as_secs_f32();
             eprintln!("{index}: {seconds:.1}s of speech in {took:.1}s ({:.2}x real time): {sentence}", seconds / took);
         }
+        let wanted: Vec<super::Wanted> = sentences
+            .iter()
+            .enumerate()
+            .map(|(index, text)| super::Wanted { text: text.to_string(), output: out.join(format!("batch-{index}.wav")) })
+            .collect();
+        let started = std::time::Instant::now();
+        let mut heard = vec![0; wanted.len()];
+        let voice = super::Reference { audio: &reference, text: reference_text.as_deref() };
+        let whole = super::synthesize_many(&paths, &wanted, Some(voice), super::VOICE_SEED, &|| true, &mut |index| {
+            heard[index] += 1;
+            Ok(())
+        });
+        assert!(whole.unwrap());
+        assert!(heard.iter().all(|times| *times == 1));
+        let took = started.elapsed().as_secs_f32();
+        let seconds: f32 = wanted
+            .iter()
+            .map(|wanted| {
+                let (samples, rate) = crate::audio::tts::summary_audio::read_wav(&wanted.output).unwrap();
+                samples.len() as f32 / rate as f32
+            })
+            .sum();
+        eprintln!("together: {seconds:.1}s of speech in {took:.1}s ({:.2}x real time)", seconds / took);
+
+        let heard = std::cell::Cell::new(0);
+        let voice = super::Reference { audio: &reference, text: reference_text.as_deref() };
+        let whole = super::synthesize_many(&paths, &wanted, Some(voice), super::VOICE_SEED, &|| heard.get() == 0, &mut |_| {
+            heard.set(heard.get() + 1);
+            Ok(())
+        });
+        assert!(!whole.unwrap());
+        assert!(super::is_loaded());
+        let started = std::time::Instant::now();
+        let output = out.join("after-cancel.wav");
+        let voice = super::Reference { audio: &reference, text: reference_text.as_deref() };
+        assert!(super::synthesize(&paths, sentences[0], Some(voice), &output, super::VOICE_SEED, &|| true).unwrap());
+        eprintln!("a sentence after a cancelled batch took {:.1}s", started.elapsed().as_secs_f32());
         super::unload();
     }
 

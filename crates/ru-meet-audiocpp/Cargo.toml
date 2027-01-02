@@ -1,0 +1,15 @@
+[package]
+name = "ru-meet-audiocpp"
+version = "0.1.0"
+description = "Ru-Meet's audio.cpp fork: the pinned server builds and its batched speech requests"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+base64 = "0.22"
+serde_json = { workspace = true }
+
+[dev-dependencies]
+sha2 = "0.10"

@@ -7,6 +7,7 @@ use crate::database::models::DateTimeUtc;
 use crate::database::repositories::recap::{MeetingRecap, RecapRepository};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -945,19 +946,38 @@ fn build_audio<R: Runtime>(
         even,
         fresh: folder.join("fresh-sentences"),
         rate: 1.0,
+        said: HashSet::new(),
         synthesized: &mut synthesized,
     };
     drop(preparation_permit);
     let finish_sentence = || true;
-    for (index, (_, chunk)) in chunks.iter().enumerate() {
+    while sentences.len() < total {
         if !keep_running() {
             return Ok(false);
         }
-        let Some(path) = render.chunk(index, chunk, &finish_sentence)? else {
+        let index = sentences.len();
+        let Some(path) = render.chunk(index, &chunks[index].1, &finish_sentence)? else {
             return Ok(false);
         };
         progress(index + 1, total, &path)?;
         sentences.push(path);
+        if index == 0 {
+            let whole = render.say_ahead(&chunks, &keep_running, &mut |render| {
+                while let Some((_, chunk)) = chunks.get(sentences.len()) {
+                    let index = sentences.len();
+                    if !render.is_said(index, chunk)? {
+                        break;
+                    }
+                    let path = render.chunk(index, chunk, &finish_sentence)?.context("A spoken sentence is gone")?;
+                    progress(index + 1, total, &path)?;
+                    sentences.push(path);
+                }
+                Ok(())
+            })?;
+            if !whole {
+                return Ok(false);
+            }
+        }
     }
 
     let spoken_chunks: Vec<(usize, String)> = chunks
@@ -1004,24 +1024,118 @@ struct Render<'a, R: Runtime> {
     fresh: PathBuf,
     /// The tempo set by the last `[rate:…]` of the block.
     rate: f32,
+    /// Files of a regenerated block that `say_ahead` already spoke anew.
+    said: HashSet<PathBuf>,
     synthesized: &'a mut usize,
 }
 
+/// The utterances of chunk `index` under the names `Render::say` knows them by.
+fn utterances(index: usize, chunk: &str) -> Vec<(String, String)> {
+    let pieces = text::pieces(chunk);
+    let whole = matches!(pieces.as_slice(), [text::Piece::Say(_)]);
+    pieces
+        .into_iter()
+        .enumerate()
+        .filter_map(|(part, piece)| match piece {
+            text::Piece::Say(say) if whole => Some((index.to_string(), say.to_string())),
+            text::Piece::Say(say) => Some((format!("{index}-{part}"), say.to_string())),
+            _ => None,
+        })
+        .collect()
+}
+
 impl<R: Runtime> Render<'_, R> {
-    /// The model's audio of one utterance, synthesized when missing.
-    fn say(&mut self, name: &str, text: &str, keep_running: &impl Fn() -> bool) -> Result<Option<PathBuf>> {
+    /// What the model is given for an utterance and the file it goes to.
+    fn utterance(&self, name: &str, text: &str) -> Result<(String, PathBuf)> {
         let text = if self.variant == Variant::Higgs {
             expression::with_block_tags(&self.tags, text)
         } else {
             expression::strip(text)
         };
-        let text = text.as_str();
         let path = if self.regenerate {
             self.fresh.join(format!("{name}.wav"))
         } else {
-            sentence_path(self.app, &self.cache, text)?
+            sentence_path(self.app, &self.cache, &text)?
         };
-        if self.regenerate || !path.is_file() {
+        Ok((text, path))
+    }
+
+    fn has(&self, path: &Path) -> bool {
+        path.is_file() && (!self.regenerate || self.said.contains(path))
+    }
+
+    /// Whether `chunk` needs nothing more of the model.
+    fn is_said(&self, index: usize, chunk: &str) -> Result<bool> {
+        if !self.regenerate && self.made_path(chunk)?.is_file() {
+            return Ok(true);
+        }
+        for (name, text) in utterances(index, chunk) {
+            if !self.has(&self.utterance(&name, &text)?.1) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Has the model speak the utterances `chunks` still lack, many at a time
+    /// when it can (ADR 0044); `advance` runs after each of them. The first
+    /// chunk is spoken before, alone: that way it is heard sooner.
+    fn say_ahead(
+        &mut self,
+        chunks: &[(usize, String)],
+        keep_running: &impl Fn() -> bool,
+        advance: &mut dyn FnMut(&mut Self) -> Result<()>,
+    ) -> Result<bool> {
+        if self.variant != Variant::Higgs {
+            return Ok(true);
+        }
+        let engine = engine(self.app, self.variant, &self.voice, self.reference.as_deref())?;
+        if engine.lanes() < 2 {
+            return Ok(true);
+        }
+        let mut wanted = Vec::new();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for (index, (_, chunk)) in chunks.iter().enumerate().skip(1) {
+            if self.is_said(index, chunk)? {
+                continue;
+            }
+            for (name, text) in utterances(index, chunk) {
+                let (text, path) = self.utterance(&name, &text)?;
+                if self.has(&path) || files.contains(&path) {
+                    continue;
+                }
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                wanted.push(super::higgs::Wanted { text, output: path.with_extension("partial.wav") });
+                files.push(path);
+            }
+        }
+        if wanted.len() < 2 {
+            return Ok(true);
+        }
+        engine.synthesize_many(&wanted, self.seed, keep_running, &mut |index| {
+            self.keep(&wanted[index].text, &files[index])?;
+            advance(self)
+        })
+    }
+
+    /// Takes the finished `partial.wav` of an utterance as its file.
+    fn keep(&mut self, text: &str, path: &Path) -> Result<()> {
+        std::fs::rename(path.with_extension("partial.wav"), path)?;
+        *self.synthesized += 1;
+        if self.regenerate {
+            replace_cached(path, &sentence_path(self.app, &self.cache, text)?)?;
+            self.said.insert(path.to_path_buf());
+        }
+        Ok(())
+    }
+
+    /// The model's audio of one utterance, synthesized when missing.
+    fn say(&mut self, name: &str, text: &str, keep_running: &impl Fn() -> bool) -> Result<Option<PathBuf>> {
+        let (text, path) = self.utterance(name, text)?;
+        let text = text.as_str();
+        if !self.has(&path) {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -1030,11 +1144,7 @@ impl<R: Runtime> Render<'_, R> {
             if !engine.synthesize(text, &partial, self.seed, keep_running)? {
                 return Ok(None);
             }
-            std::fs::rename(&partial, &path)?;
-            *self.synthesized += 1;
-            if self.regenerate {
-                replace_cached(&path, &sentence_path(self.app, &self.cache, text)?)?;
-            }
+            self.keep(text, &path)?;
         }
         Ok(Some(path))
     }

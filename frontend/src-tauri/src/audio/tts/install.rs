@@ -8,6 +8,7 @@
 
 use super::commands::{default_voice_path, higgs_runtime_root, models_root, runtime_root};
 use super::qwen::Variant;
+use ru_meet_audiocpp::{Release, RELEASE as AUDIOCPP};
 use anyhow::{anyhow, bail, Result};
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -21,6 +22,7 @@ use tokio::io::AsyncWriteExt;
 /// released binaries rather than our bindings).
 const LLAMA_RELEASE: &str = "b11120";
 
+#[derive(Clone, Copy)]
 struct RuntimeArchive {
     name: &'static str,
     size: u64,
@@ -51,66 +53,32 @@ const RUNTIME: Option<RuntimeArchive> = Some(RuntimeArchive {
 )))]
 const RUNTIME: Option<RuntimeArchive> = None;
 
-/// audio.cpp, whose server speaks Higgs (ADR 0012): the official release.
-const AUDIOCPP_RELEASE: &str = "v0.9.6";
-
-#[cfg(target_os = "windows")]
-const AUDIOCPP: Option<RuntimeArchive> = Some(RuntimeArchive {
-    name: "audio-v0.9.6-bin-windows-x64-vulkan.zip",
-    size: 87_148_788,
-    sha256: "94c6e1df6d98176eb5f0e3ad6c16e419f548bce3c65ccd8da97abf4c3966a7aa",
-});
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const AUDIOCPP: Option<RuntimeArchive> = Some(RuntimeArchive {
-    name: "audio-v0.9.6-bin-macos-arm64-metal.tar.gz",
-    size: 40_423_741,
-    sha256: "11848bf10d1142f18ec852051ff8dcd90c12b65b95e6f902b487bae565e3dfe0",
-});
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-const AUDIOCPP: Option<RuntimeArchive> = Some(RuntimeArchive {
-    name: "audio-v0.9.6-bin-macos-x64-metal.tar.gz",
-    size: 43_083_262,
-    sha256: "a3e082a554a0e2752aabb610dcd30971a4bd1145d5db1e6e41b9f03e26f58c82",
-});
-#[cfg(not(any(
-    target_os = "windows",
-    all(target_os = "macos", any(target_arch = "aarch64", target_arch = "x86_64"))
-)))]
-const AUDIOCPP: Option<RuntimeArchive> = None;
-
 /// Which runtime a variant speaks with: where it comes from, where it goes
 /// and what of the archive it keeps.
 struct RuntimeKind {
-    archive: &'static RuntimeArchive,
+    archive: RuntimeArchive,
     url: String,
     directory: PathBuf,
     executable: &'static str,
     /// An archive entry (its whole path, its file name) → where it goes
     /// inside the runtime folder, when kept.
     keep: fn(&str, &str) -> Option<PathBuf>,
+    /// The audio.cpp release the folder must hold; a llama.cpp one is not told apart.
+    release: Option<&'static Release>,
+}
+
+impl RuntimeKind {
+    fn is_installed(&self) -> bool {
+        match self.release {
+            Some(release) => release.is_in(&self.directory),
+            None => self.directory.join(self.executable).is_file(),
+        }
+    }
 }
 
 /// llama.cpp: `llama-tts` and the libraries beside it, flattened.
 fn keep_llama(_path: &str, file: &str) -> Option<PathBuf> {
     (file == super::qwen::executable_name() || file.ends_with(".dll") || file.ends_with(".dylib"))
-        .then(|| PathBuf::from(file))
-}
-
-/// audio.cpp: the server, its libraries, the model specs it reads and the licence.
-fn keep_audiocpp(path: &str, file: &str) -> Option<PathBuf> {
-    let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
-    if let Some(index) = parts.iter().position(|part| *part == "model_specs") {
-        return (file.ends_with(".json") && index + 2 == parts.len())
-            .then(|| Path::new("model_specs").join(file));
-    }
-    if parts.len() > 2 || (parts.len() == 2 && parts[0] == "tools") {
-        return None;
-    }
-    (file == super::higgs::executable_name()
-        || file == "LICENSE"
-        || file.ends_with(".dll")
-        || file.ends_with(".dylib")
-        || file.ends_with(".metal"))
         .then(|| PathBuf::from(file))
 }
 
@@ -183,19 +151,17 @@ pub(super) fn is_downloadable(variant: Variant) -> bool {
 fn runtime_kind<R: Runtime>(app: &AppHandle<R>, variant: Variant) -> Result<RuntimeKind> {
     let unavailable = || anyhow!("Reading aloud is not available on this platform");
     Ok(if variant == Variant::Higgs {
-        let archive = AUDIOCPP.as_ref().ok_or_else(unavailable)?;
+        let release = AUDIOCPP.as_ref().ok_or_else(unavailable)?;
         RuntimeKind {
-            archive,
-            url: format!(
-                "https://github.com/0xShug0/audio.cpp/releases/download/{AUDIOCPP_RELEASE}/{}",
-                archive.name
-            ),
+            archive: RuntimeArchive { name: release.archive, size: release.size, sha256: release.sha256 },
+            url: release.url(),
             directory: higgs_runtime_root(app)?,
-            executable: super::higgs::executable_name(),
-            keep: keep_audiocpp,
+            executable: ru_meet_audiocpp::SERVER,
+            keep: ru_meet_audiocpp::keep,
+            release: Some(release),
         }
     } else {
-        let archive = RUNTIME.as_ref().ok_or_else(unavailable)?;
+        let archive = RUNTIME.ok_or_else(unavailable)?;
         RuntimeKind {
             archive,
             url: format!(
@@ -205,6 +171,7 @@ fn runtime_kind<R: Runtime>(app: &AppHandle<R>, variant: Variant) -> Result<Runt
             directory: runtime_root(app)?,
             executable: super::qwen::executable_name(),
             keep: keep_llama,
+            release: None,
         }
     })
 }
@@ -252,7 +219,7 @@ pub(super) async fn install<R: Runtime>(app: &AppHandle<R>, variant: Variant) ->
         .ok_or_else(|| anyhow!("{} cannot be downloaded; install it by hand", variant.label()))?;
 
     let model_dir = models_root(app)?.join(variant.id());
-    let runtime_missing = !runtime.directory.join(runtime.executable).is_file();
+    let runtime_missing = !runtime.is_installed();
     let missing: Vec<&ModelFile> = files
         .iter()
         .filter(|file| !has_size(&model_dir.join(file.local), file.size))
@@ -270,6 +237,9 @@ pub(super) async fn install<R: Runtime>(app: &AppHandle<R>, variant: Variant) ->
         .build()?;
 
     if runtime_missing {
+        if runtime.release.is_some() {
+            super::higgs::unload();
+        }
         install_runtime(&client, &runtime, &mut progress).await?;
     }
     tokio::fs::create_dir_all(&model_dir).await?;
@@ -334,7 +304,22 @@ async fn install_runtime<R: Runtime>(
         let _ = std::fs::remove_file(&archive);
         result
     })
-    .await?
+    .await??;
+    if let Some(release) = runtime.release {
+        release.mark(&runtime.directory)?;
+    }
+    Ok(())
+}
+
+/// Replaces the audio.cpp an earlier version of the app installed: batched
+/// speech needs the pinned release, and the old one goes on speaking until then.
+pub(crate) async fn refresh_higgs_runtime<R: Runtime>(app: &AppHandle<R>) -> Result<bool> {
+    let runtime = runtime_kind(app, Variant::Higgs)?;
+    if runtime.is_installed() || !runtime.directory.join(runtime.executable).is_file() {
+        return Ok(false);
+    }
+    install(app, Variant::Higgs).await?;
+    Ok(true)
 }
 
 /// Unpack into a staging directory next to `runtime_dir` and swap it in
@@ -466,20 +451,6 @@ mod tests {
     }
 
 
-    #[test]
-    fn keeps_the_server_its_libraries_and_model_specs_from_audiocpp() {
-        let server = super::super::higgs::executable_name();
-        assert_eq!(keep_audiocpp(server, server), Some(PathBuf::from(server)));
-        assert_eq!(keep_audiocpp("vcruntime140.dll", "vcruntime140.dll"), Some(PathBuf::from("vcruntime140.dll")));
-        assert_eq!(
-            keep_audiocpp("model_specs/higgs_audio_tts.json", "higgs_audio_tts.json"),
-            Some(Path::new("model_specs").join("higgs_audio_tts.json"))
-        );
-        assert_eq!(keep_audiocpp("tools/model_manager_v2.py", "model_manager_v2.py"), None);
-        assert_eq!(keep_audiocpp("tools/cmake/x.dll", "x.dll"), None);
-        assert_eq!(keep_audiocpp("audiocpp_cli.exe", "audiocpp_cli.exe"), None);
-    }
-
     /// Checks and unpacks the audio.cpp archive fetched separately: set
     /// `AUDIOCPP_ARCHIVE` to its path and run with `--ignored`.
     #[test]
@@ -492,12 +463,12 @@ mod tests {
         assert_eq!(format!("{:x}", Sha256::digest(&bytes)), runtime.sha256);
         let root = tempfile::tempdir().unwrap();
         let runtime_dir = root.path().join("tts-audiocpp");
-        let server = super::super::higgs::executable_name();
-        unpack_runtime(&archive, runtime.name, &runtime_dir, server, keep_audiocpp).unwrap();
+        let server = ru_meet_audiocpp::SERVER;
+        unpack_runtime(&archive, runtime.archive, &runtime_dir, server, ru_meet_audiocpp::keep).unwrap();
         assert!(runtime_dir.join("model_specs").join("higgs_audio_tts.json").is_file());
         let output = std::process::Command::new(runtime_dir.join(server)).arg("--version").output().unwrap();
         let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        assert!(text.contains("0.9.6"), "unexpected audiocpp_server --version output: {text}");
+        assert!(text.contains(runtime.version.trim_start_matches('v')), "unexpected audiocpp_server --version output: {text}");
     }
 
     /// Checks and unpacks a runtime archive fetched separately: set

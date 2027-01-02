@@ -94,6 +94,7 @@ bytemuck = "1.16.1"
 # Resampling, live filters (EBU R128, RNNoise), mixing, mel features, CTC and
 # VAD segmentation. Built at opt-level 3 in dev; see ADR 0009.
 ru-meet-audio = { path = "../../crates/ru-meet-audio" }
+ru-meet-audiocpp = { path = "../../crates/ru-meet-audiocpp" }
 ru-meet-storage = { path = "../../crates/ru-meet-storage" }
 # Loads the llama.cpp libraries of the installed TTS runtime (audio/tts/server.rs).
 libloading = "0.8"

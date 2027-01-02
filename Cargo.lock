@@ -5999,6 +5999,7 @@ dependencies = [
  "reqwest 0.11.27",
  "ringbuf",
  "ru-meet-audio",
+ "ru-meet-audiocpp",
  "ru-meet-storage",
  "rubato",
  "rumorph",
@@ -6054,6 +6055,16 @@ dependencies = [
  "rayon",
  "rubato",
  "rustfft",
+]
+
+[[package]]
+name = "ru-meet-audiocpp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
