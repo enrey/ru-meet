@@ -46,6 +46,7 @@ pub mod i18n;
 mod link_import;
 mod identifier_migration;
 pub mod logging;
+mod mcp;
 pub mod notifications;
 pub mod ollama;
 pub mod onboarding;
@@ -63,6 +64,7 @@ mod recording_folders;
 pub mod release_notes;
 pub use audio::tts::server::run_if_requested as run_tts_server;
 pub use background_worker::run_if_requested as run_background_worker;
+pub use mcp::run_if_requested as run_mcp_server;
 pub mod state;
 pub mod summary;
 mod system_load;
@@ -756,6 +758,8 @@ pub fn run() {
             summary::commands::api_process_transcript,
             summary::commands::api_get_summary,
             summary::commands::api_save_meeting_summary,
+            mcp::mcp_server_path,
+            summary::task_marks::summary_tasks_library,
             summary::task_marks::summary_task_marks_get,
             summary::task_marks::summary_task_mark_set,
             summary::task_marks::summary_task_mark_remove,

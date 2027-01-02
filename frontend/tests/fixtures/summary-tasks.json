@@ -1,0 +1,143 @@
+[
+  {
+    "name": "отчёт из шаблона",
+    "markdown": "**Суть**\n\n- Запуск перенесли на март\n\n**Договорённости и задачи**\n\n- Прислать смету (ответственный: Мария; срок: до пятницы)\n- Проверить стенд (Иван Петров, 12.01)\n- Выбрать хостинг (Jira или GitLab)\n- Созвониться с подрядчиком\n\n**Открытые вопросы**\n\nНет",
+    "tasks": [
+      {
+        "text": "Прислать смету",
+        "owner": "Мария",
+        "due": "до пятницы",
+        "checked": false
+      },
+      {
+        "text": "Проверить стенд",
+        "owner": "Иван Петров",
+        "due": "12.01",
+        "checked": false
+      },
+      {
+        "text": "Выбрать хостинг (Jira или GitLab)",
+        "owner": null,
+        "due": null,
+        "checked": false
+      },
+      {
+        "text": "Созвониться с подрядчиком",
+        "owner": null,
+        "due": null,
+        "checked": false
+      }
+    ]
+  },
+  {
+    "name": "пустые ответственные и сроки",
+    "markdown": "## Задачи\n- Проверить логи (ответственный: не назван; срок: не указан)\n- Обновить API (через API)\n- Раз (Ответственный и срок не названы.)",
+    "tasks": [
+      {
+        "text": "Проверить логи",
+        "owner": null,
+        "due": null,
+        "checked": false
+      },
+      {
+        "text": "Обновить API (через API)",
+        "owner": null,
+        "due": null,
+        "checked": false
+      },
+      {
+        "text": "Раз",
+        "owner": null,
+        "due": null,
+        "checked": false
+      }
+    ]
+  },
+  {
+    "name": "сроки и имена словами",
+    "markdown": "**Задачи**\n\n- Три (27-е число)\n- Четыре (Паша; согласовано с Кириллом)\n- Пять (Макс, в мае)\n- Шесть (Майя)\n- Семь (сегодня, до 18:00).",
+    "tasks": [
+      {
+        "text": "Три",
+        "owner": null,
+        "due": "27-е число",
+        "checked": false
+      },
+      {
+        "text": "Четыре (Паша; согласовано с Кириллом)",
+        "owner": null,
+        "due": null,
+        "checked": false
+      },
+      {
+        "text": "Пять",
+        "owner": "Макс",
+        "due": "в мае",
+        "checked": false
+      },
+      {
+        "text": "Шесть",
+        "owner": "Майя",
+        "due": null,
+        "checked": false
+      },
+      {
+        "text": "Семь",
+        "owner": null,
+        "due": "сегодня, до 18:00",
+        "checked": false
+      }
+    ]
+  },
+  {
+    "name": "заголовки и галочки",
+    "markdown": "# Планёрка\r\n\r\n## Action Items\r\n\r\n*   [x] Send the **report**\r\n\r\n*   [ ] Call Anna\r\n\r\n## Notes\r\n\r\n### Next steps\r\n\r\n- text",
+    "tasks": [
+      {
+        "text": "Send the report",
+        "owner": null,
+        "due": null,
+        "checked": true
+      },
+      {
+        "text": "Call Anna",
+        "owner": null,
+        "due": null,
+        "checked": false
+      }
+    ]
+  },
+  {
+    "name": "таблица",
+    "markdown": "**Next Steps**\n\n| **Owner** | **Action** | **Due Date** |\n| --- | --- | --- |\n| Anna | Send files | Friday |\n| - | Call \\| write | TBD |",
+    "tasks": [
+      {
+        "text": "Send files",
+        "owner": "Anna",
+        "due": "Friday",
+        "checked": false
+      },
+      {
+        "text": "Call | write",
+        "owner": null,
+        "due": null,
+        "checked": false
+      }
+    ]
+  },
+  {
+    "name": "таблица с другими колонками",
+    "markdown": "**Next Steps**\n\n| **Task** | **Status** |\n| --- | --- |\n| Send files | late |",
+    "tasks": []
+  },
+  {
+    "name": "вложенные пункты и пустой раздел",
+    "markdown": "**Задачи**\n\nНет\n\n**Следующие шаги**\n\n- Сделать\n  - подробность",
+    "tasks": []
+  },
+  {
+    "name": "без заголовков",
+    "markdown": "Просто текст\n\n- пункт",
+    "tasks": []
+  }
+]

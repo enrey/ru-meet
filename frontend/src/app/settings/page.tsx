@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { invoke } from '@tauri-apps/api/core';
 import { motion, useReducedMotion } from 'framer-motion';
 import { AssistantModels } from '@/components/AssistantModels';
+import { McpSettings } from '@/components/McpSettings';
 import { RecordingSettings } from '@/components/RecordingSettings';
 import { PreferenceSettings } from '@/components/PreferenceSettings';
 import { SummaryPreferences } from '@/components/SummaryPreferences';
@@ -187,6 +188,7 @@ export default function SettingsPage() {
                 <div className="space-y-6">
                   <AssistantModels />
                   <PreferenceSettings />
+                  <McpSettings />
                 </div>
               )}
               {tab.value === 'recording' && <RecordingSettings />}

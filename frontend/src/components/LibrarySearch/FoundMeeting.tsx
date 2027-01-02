@@ -1,11 +1,11 @@
 import { memo, useMemo, useState } from 'react';
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { FileText } from 'lucide-react';
 import type { FoundLineDto } from '@/bindings/FoundLineDto';
 import type { FoundMeetingDto } from '@/bindings/FoundMeetingDto';
 import type { MeetingListItem } from '@/components/Sidebar/SidebarProvider';
 import { formatPlaybackTime, useMeetingPlayer } from '@/contexts/MeetingPlaybackContext';
 import { SPEAKER_COLORS } from '@/contexts/MeetingSpeakersContext';
+import { useListenToMeeting } from '@/hooks/useListenToMeeting';
 import { highlightWords } from '@/lib/highlight-words';
 import { useI18n } from '@/lib/i18n';
 import { stripMarks, tellingLines } from '@/lib/search-timeline';
@@ -13,7 +13,6 @@ import { speakerDisplayName } from '@/lib/speaker-label';
 
 const SHOWN_LINES = 2;
 const MORE_LINES = 50;
-const PLAY_LEAD_SECONDS = 1;
 
 export const FoundMeeting = memo(function FoundMeeting({ meeting, found, words, folder, date, selected, onOpen }: {
   meeting: MeetingListItem;
@@ -26,6 +25,7 @@ export const FoundMeeting = memo(function FoundMeeting({ meeting, found, words, 
 }) {
   const { t } = useI18n();
   const player = useMeetingPlayer();
+  const listenFrom = useListenToMeeting(meeting);
   const [limit, setLimit] = useState(SHOWN_LINES);
   const { lines, summary } = found;
   const duration = meeting.durationSeconds ?? (lines[lines.length - 1]?.start ?? 0);
@@ -39,19 +39,7 @@ export const FoundMeeting = memo(function FoundMeeting({ meeting, found, words, 
   };
 
   const listen = async (line: FoundLineDto) => {
-    if (!player || line.start === null) return onOpen(meeting, line.id);
-    const from = Math.max(0, line.start - PLAY_LEAD_SECONDS);
-    if (current) return player.play(from);
-    const path = await invoke<string | null>('get_meeting_audio_path', { meetingId: meeting.id }).catch(() => null);
-    if (!path) return onOpen(meeting, line.id);
-    player.open({
-      meetingId: meeting.id,
-      track: 'recording',
-      title: meeting.title,
-      source: convertFileSrc(path),
-      fallbackDuration: meeting.durationSeconds ?? undefined,
-    });
-    player.play(from);
+    if (line.start === null || !await listenFrom(line.start)) onOpen(meeting, line.id);
   };
 
   return (

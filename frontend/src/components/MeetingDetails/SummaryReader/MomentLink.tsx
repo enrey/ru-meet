@@ -9,9 +9,10 @@ export type ShowMoment = (time: number, speaker: string | null) => void;
 
 const QUOTE_LENGTH = 220;
 
-export function MomentLink({ link, onShow }: { link: SummaryLinkDto; onShow: ShowMoment }) {
+export function MomentLink({ link, onShow, onPlay }: { link: SummaryLinkDto; onShow: ShowMoment; onPlay?: (time: number) => void }) {
   const { t } = useI18n();
   const recording = useMeetingPlayback();
+  const play = onPlay ?? (recording?.isAvailable ? recording.play : undefined);
   const time = formatPlaybackTime(link.time);
   const show = () => {
     if (recording?.isAvailable) recording.seek(link.time);
@@ -24,15 +25,15 @@ export function MomentLink({ link, onShow }: { link: SummaryLinkDto; onShow: Sho
     <Tooltip>
       <TooltipTrigger asChild>
         <span className="not-prose ml-1.5 inline-flex divide-x divide-slate-200 overflow-hidden whitespace-nowrap rounded-md border border-slate-200 bg-slate-50 align-[1px] text-xs font-medium tabular-nums">
-          {recording?.isAvailable && (
-            <button type="button" onClick={() => recording.play(link.time)} aria-label={t('Play from {time}', { time })} className={part}>
+          {play && (
+            <button type="button" onClick={() => play(link.time)} aria-label={t('Play from {time}', { time })} className={part}>
               <Play aria-hidden className="h-2.5 w-2.5 fill-current" />
               {time}
             </button>
           )}
           <button type="button" onClick={show} aria-label={t('Show {time} in the transcript', { time })} className={part}>
             <TextSearch aria-hidden className="h-3 w-3" />
-            {!recording?.isAvailable && time}
+            {!play && time}
           </button>
         </span>
       </TooltipTrigger>

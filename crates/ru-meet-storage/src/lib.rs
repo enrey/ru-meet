@@ -11,6 +11,7 @@ mod records;
 pub mod repositories;
 mod search;
 pub mod summary_links;
+pub mod summary_tasks;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod types;
@@ -91,6 +92,15 @@ impl Storage {
         Self::recover_interrupted_summary_processes(&pool).await?;
 
         Ok(Storage { pool })
+    }
+
+    pub async fn open_read_only(db_path: &Path) -> Result<SqlitePool> {
+        migrate::check_compatibility(db_path).await?;
+        let options = SqliteConnectOptions::new()
+            .filename(db_path)
+            .read_only(true)
+            .busy_timeout(Duration::from_secs(15));
+        SqlitePool::connect_with(options).await
     }
 
     /// Create a new database at `db_path`; refuses to touch an existing file.

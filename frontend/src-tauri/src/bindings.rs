@@ -24,7 +24,7 @@ use crate::recording_folders::{
     RecordingLibraryDto,
 };
 use crate::summary::links::SummaryLinkDto;
-use crate::summary::task_marks::SummaryTaskMarkDto;
+use crate::summary::task_marks::{LibraryTaskDto, MeetingTasksDto, SummaryTaskMarkDto};
 use crate::system_load::{AppLoadDto, GpuLoadDto, SystemLoadDto};
 
 /// Every exported type with its generated file; a new DTO goes here.
@@ -66,6 +66,8 @@ fn generated() -> Vec<(PathBuf, String)> {
         file::<SpeakerProfileLinkDto>(&cfg),
         file::<SummaryLinkDto>(&cfg),
         file::<SummaryTaskMarkDto>(&cfg),
+        file::<LibraryTaskDto>(&cfg),
+        file::<MeetingTasksDto>(&cfg),
         file::<SystemLoadDto>(&cfg),
         file::<TranscriptMatchDto>(&cfg),
         file::<TranscriptSearchDto>(&cfg),

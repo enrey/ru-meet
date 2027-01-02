@@ -113,6 +113,11 @@ export default function TopNav() {
           trailing={meetings.length > 0 && <Count value={meetings.length} />}
         />
         <Tab
+          label={t('Promised')}
+          active={pathname === '/promises'}
+          onClick={() => router.push('/promises')}
+        />
+        <Tab
           label={t('Lecture recaps')}
           active={pathname.startsWith('/lecture-recaps')}
           onClick={() => router.push('/lecture-recaps')}

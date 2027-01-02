@@ -24,6 +24,8 @@ function MeetingDetailsContent() {
   const meetingId = searchParams.get('id');
   const searchQuery = searchParams.get('q') ?? '';
   const searchLine = searchParams.get('line');
+  const openedView = searchParams.get('view');
+  const openedTime = searchParams.get('time');
   const { setCurrentMeeting, refetchMeetings } = useSidebar();
   const router = useRouter();
   const { t } = useI18n();
@@ -218,6 +220,8 @@ function MeetingDetailsContent() {
     onJumpToTranscript={jumpToTranscript}
     initialSearchQuery={searchQuery}
     initialSearchLine={searchLine}
+    initialTab={openedView === 'summary' ? 'summary' : 'transcript'}
+    initialTime={openedTime ? Number(openedTime) : undefined}
     onSpeakerRenamed={renameSpeakerLocally}
   />;
 }

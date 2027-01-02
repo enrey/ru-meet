@@ -53,6 +53,8 @@ export default function PageContent({
   onJumpToTranscript,
   initialSearchQuery = '',
   initialSearchLine,
+  initialTab = 'transcript',
+  initialTime,
   onSpeakerRenamed,
 }: {
   meeting: any;
@@ -76,6 +78,8 @@ export default function PageContent({
   /** Transcript search to open with, e.g. coming from the library search. */
   initialSearchQuery?: string;
   initialSearchLine?: string | null;
+  initialTab?: MeetingDetailsTab;
+  initialTime?: number;
   onSpeakerRenamed?: (oldName: string, newName: string) => void;
 }) {
   console.log('📄 PAGE CONTENT: Initializing with data:', {
@@ -86,7 +90,7 @@ export default function PageContent({
 
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const isRecording = false;
-  const [activeTab, setActiveTab] = useState<MeetingDetailsTab>('transcript');
+  const [activeTab, setActiveTab] = useState<MeetingDetailsTab>(initialTab);
   const [transcriptJump, setTranscriptJump] = useState<TranscriptScrollTarget | null>(null);
 
   const autoGenerationStartedMeetingIdRef = useRef<string | null>(null);
@@ -132,6 +136,12 @@ export default function PageContent({
     setActiveTab('transcript');
     void revealTime(time, speaker ?? '', false);
   }, [revealTime]);
+  const openedAtTime = useRef(false);
+  useEffect(() => {
+    if (openedAtTime.current || initialTime === undefined || !Number.isFinite(initialTime)) return;
+    openedAtTime.current = true;
+    showMoment(initialTime, null);
+  }, [initialTime, showMoment]);
   const transcriptSearch = useTranscriptSearch({
     meetingId: meeting.id,
     initialQuery: initialSearchQuery,

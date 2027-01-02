@@ -17,6 +17,7 @@ testing = []
 chrono = { version = "0.4.31", features = ["serde"] }
 futures-util = "0.3"
 log = "0.4"
+regex = "1.11.0"
 rust-stemmers = "1.2"
 serde = { workspace = true }
 serde_json = { workspace = true }

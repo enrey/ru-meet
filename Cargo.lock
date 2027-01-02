@@ -6035,6 +6035,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "log",
+ "regex",
  "rust-stemmers",
  "serde",
  "serde_json",

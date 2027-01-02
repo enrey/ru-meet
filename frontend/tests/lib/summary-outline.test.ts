@@ -90,6 +90,14 @@ describe('summary outline', () => {
   });
 });
 
+test('tasks are read the same way as in Rust', async () => {
+  const cases = await Bun.file(new URL('../fixtures/summary-tasks.json', import.meta.url)).json();
+  for (const { name, markdown, tasks } of cases) {
+    const read = parseSummaryOutline(markdown).sections.flatMap((section) => section.tasks);
+    expect([name, read]).toEqual([name, tasks]);
+  }
+});
+
 describe('task marks', () => {
   test('survive a small rewording and are reported when the task is gone', () => {
     const { tasks, lost } = applyTaskMarks(

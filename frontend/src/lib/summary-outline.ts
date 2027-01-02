@@ -277,7 +277,7 @@ export function applyTaskMarks(tasks: SummaryTask[], marks: TaskMark[]): { tasks
   };
 }
 
-export function tasksClipboardText(tasks: MarkedTask[]): string {
+export function tasksClipboardText(tasks: Pick<MarkedTask, 'text' | 'owner' | 'due' | 'done'>[]): string {
   return tasks.map((task) => {
     const facts = [task.owner, task.due].filter(Boolean).join(', ');
     return `- [${task.done ? 'x' : ' '}] ${task.text}${facts ? ` — ${facts}` : ''}`;

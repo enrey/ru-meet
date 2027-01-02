@@ -6,7 +6,7 @@ type Result<T> = std::result::Result<T, ru_meet_storage::Error>;
 use std::fs;
 use std::path::PathBuf;
 
-const DATABASE_FILE: &str = "meeting_minutes.sqlite";
+pub(crate) const DATABASE_FILE: &str = "meeting_minutes.sqlite";
 /// The database of the removed Python backend, imported on first open.
 const LEGACY_DATABASE_FILE: &str = "meeting_minutes.db";
 
